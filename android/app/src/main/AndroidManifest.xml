@@ -21,10 +21,11 @@
         android:required="false" />
 
     <!-- This app must never hold INTERNET, and saying so takes work rather than
-         silence. ML Kit brings in com.google.android.datatransport:transport-backend-cct,
-         Google's telemetry pipeline, which declares INTERNET and ACCESS_NETWORK_STATE
-         of its own accord, and the manifest merger would fold both into the APK
-         without a word.
+         silence. Libraries can declare network permissions of their own accord, and
+         the manifest merger folds them into the APK without a word. At the time of
+         writing, androidx.media3:media3-common (brought in by CameraX) declares
+         ACCESS_NETWORK_STATE, and nothing declares INTERNET. That changes with
+         dependency bumps, so both lines stay whether or not anyone currently asks.
 
          Removing them here is what makes "nothing leaves the device" enforced rather
          than promised: text recognition runs against a model bundled into the APK and

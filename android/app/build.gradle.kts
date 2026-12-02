@@ -184,10 +184,12 @@ tasks.named("preBuild") {
  * Permissions this app must never ship, whoever asks for them.
  *
  * Everything passauf claims about privacy rests on there being no way off the
- * device, and that is not something the app source can settle on its own: ML Kit
- * pulls in com.google.android.datatransport, which declares INTERNET and
- * ACCESS_NETWORK_STATE, and the manifest merger folds them in silently. They are
- * stripped in AndroidManifest.xml with tools:node="remove".
+ * device, and that is not something the app source can settle on its own: any
+ * dependency can declare a network permission, and the manifest merger folds it in
+ * silently. At the time of writing, androidx.media3:media3-common (through CameraX)
+ * declares ACCESS_NETWORK_STATE. Both permissions are stripped in
+ * AndroidManifest.xml with tools:node="remove", whether or not anything currently
+ * asks for them.
  *
  * A dependency bump could undo that without a word, so the build checks rather
  * than trusts.
