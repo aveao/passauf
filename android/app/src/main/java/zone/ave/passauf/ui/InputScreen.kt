@@ -224,7 +224,8 @@ private fun CanField(form: AccessForm, onChange: ((AccessForm) -> AccessForm) ->
     OutlinedTextField(
         value = form.cardAccessNumber,
         onValueChange = { value ->
-            onChange { it.copy(cardAccessNumber = value.filter { char -> char.isDigit() }) }
+            // '0'..'9' rather than isDigit, which also takes other scripts' digits.
+            onChange { it.copy(cardAccessNumber = value.filter { char -> char in '0'..'9' }) }
         },
         label = { Text("Card Access Number") },
         supportingText = {

@@ -131,6 +131,8 @@ pub enum SessionError {
     CanNeedsPace,
     /// A CAN was given but this build has no PACE support.
     PaceUnavailable,
+    /// The CAN given is not all digits, so it was not tried.
+    InvalidCan,
     /// EF.COM did not come back, so there is no list of what to read.
     NoFileList,
     /// The document stopped answering part way through, almost always because it
@@ -170,6 +172,7 @@ impl SessionError {
             SessionError::AuthenticationFailed(_) => "authentication",
             SessionError::CanNeedsPace => "canNeedsPace",
             SessionError::PaceUnavailable => "paceUnavailable",
+            SessionError::InvalidCan => "invalidCan",
             SessionError::NoFileList => "noFileList",
             SessionError::CardLost => "cardLost",
             SessionError::UnexpectedStatus(_) => "unexpectedStatus",
@@ -193,6 +196,11 @@ impl fmt::Display for SessionError {
             SessionError::PaceUnavailable => write!(
                 f,
                 "A CAN needs PACE, which was disabled at compile time in this build."
+            ),
+            SessionError::InvalidCan => write!(
+                f,
+                "A CAN is the digits 0 to 9 and nothing else, so that one was not tried on \
+                 the document."
             ),
             SessionError::NoFileList => write!(
                 f,
@@ -494,6 +502,18 @@ where
     // anywhere. Say so before touching the card.
     if matches!(options.access_key, AccessKey::Can(_)) && !cfg!(feature = "pace") {
         return Err(SessionError::PaceUnavailable);
+    }
+
+    // A CAN is digits. Anything else cannot be the one printed on the document, and
+    // trying it would spend one of the chip's PACE attempts for nothing.
+    if let AccessKey::Can(ref card_access_number) = options.access_key {
+        if card_access_number.is_empty()
+            || !card_access_number
+                .chars()
+                .all(|character| character.is_ascii_digit())
+        {
+            return Err(SessionError::InvalidCan);
+        }
     }
 
     // Read EF.CardAccess. Only PACE has any use for what's in it.
@@ -1423,6 +1443,30 @@ mod tests {
             require_pace,
             ..Default::default()
         };
+    }
+
+    /// A CAN that is not all ASCII digits is refused before anything is sent.
+    #[test]
+    fn a_can_that_is_not_digits_never_reaches_the_card() {
+        for can in ["", "12345a", "١٢٣٤٥٦", "123 456"] {
+            let sent = std::rc::Rc::new(std::cell::Cell::new(0));
+            let counter = sent.clone();
+            let mut card = Box::new(crate::smartcard_abstractions::CallbackSmartcard::new(
+                move |_: &[u8]| {
+                    counter.set(counter.get() + 1);
+                    None
+                },
+            ));
+            let options = ReadOptions {
+                access_key: AccessKey::Can(can.to_string()),
+                ..Default::default()
+            };
+            let result = read_document(&mut card, &options, &mut |_| {});
+            if cfg!(feature = "pace") {
+                assert!(matches!(result, Err(SessionError::InvalidCan)), "{:?}", can);
+            }
+            assert_eq!(sent.get(), 0, "{:?} was sent to the card", can);
+        }
     }
 
     /// By default a refused PACE is followed by BAC, as before.

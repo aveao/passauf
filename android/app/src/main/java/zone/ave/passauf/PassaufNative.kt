@@ -249,7 +249,7 @@ data class DocumentReport(
     val error: String? = null,
     /**
      * A short, stable name for why a read failed: authentication, canNeedsPace,
-     * paceUnavailable, noFileList, cardLost, unexpectedStatus, paceFailed,
+     * paceUnavailable, invalidCan, noFileList, cardLost, unexpectedStatus, paceFailed,
      * secureMessaging. Absent when it failed
      * some other way.
      *
