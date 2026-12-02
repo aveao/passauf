@@ -344,6 +344,10 @@ pub struct Integrity {
     pub mismatched: Vec<u64>,
     /// Data groups EF.SOD covers that were never read, so nothing was checked.
     pub unchecked: Vec<u64>,
+    /// Data groups that were read but that EF.SOD has no hash for. ICAO 9303 p10 has
+    /// EF.SOD cover every data group a document holds, so nothing vouches for these,
+    /// and adding a data group without touching EF.SOD looks exactly like this.
+    pub uncovered: Vec<u64>,
     /// Data groups EF.SOD covers that EF.COM does not list. EF.COM is not
     /// signed, so this is what removing a data group would look like to a
     /// reader that trusts it.
@@ -357,7 +361,33 @@ impl Integrity {
     /// is not verified, so a document rewritten wholesale still passes. See
     /// the note in android/README.md about certificate chains.
     pub fn consistent(&self) -> bool {
-        return self.security_object_read && !self.checked.is_empty() && self.mismatched.is_empty();
+        return self.security_object_read
+            && !self.checked.is_empty()
+            && self.mismatched.is_empty()
+            && self.uncovered.is_empty();
+    }
+
+    /// File one data group's hash check under the right list.
+    fn record(&mut self, dg_info: &types::DataGroup, hash: &HashCheck, warnings: &mut Vec<String>) {
+        let number = u64::from(dg_info.dg_num);
+        match hash {
+            HashCheck::Matches => self.checked.push(number),
+            HashCheck::Mismatch { .. } => {
+                self.checked.push(number);
+                self.mismatched.push(number);
+            }
+            HashCheck::NotCovered => {
+                self.uncovered.push(number);
+                let warning = format!(
+                    "{} was read, but EF.SOD has no hash for it, so nothing vouches for its \
+                     contents. EF.SOD is meant to cover every data group a document holds.",
+                    dg_info.name
+                );
+                warn!("{}", warning);
+                warnings.push(warning);
+            }
+            HashCheck::NoSecurityObject => {}
+        }
     }
 }
 
@@ -733,15 +763,7 @@ where
         // Hash what was actually read and hold it against EF.SOD.
         if let (Some(ref security_object), Some(ref file_data)) = (&security_object, &file.data) {
             file.hash = check_data_group_hash(security_object, dg_info, file_data);
-            match file.hash {
-                HashCheck::Matches => integrity.checked.push(dg_info.dg_num.into()),
-                HashCheck::Mismatch { .. } => {
-                    integrity.checked.push(dg_info.dg_num.into());
-                    integrity.mismatched.push(dg_info.dg_num.into());
-                }
-                // EF.SOD says nothing about this data group.
-                _ => {}
-            }
+            integrity.record(dg_info, &file.hash, &mut warnings);
         }
 
         // DG14 carries the chip's static Chip Authentication key, which is what
@@ -929,14 +951,7 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
                 continue;
             }
             file.hash = check_data_group_hash(security_object, dg_info, file_data);
-            match file.hash {
-                HashCheck::Matches => integrity.checked.push(dg_info.dg_num.into()),
-                HashCheck::Mismatch { .. } => {
-                    integrity.checked.push(dg_info.dg_num.into());
-                    integrity.mismatched.push(dg_info.dg_num.into());
-                }
-                _ => {}
-            }
+            integrity.record(dg_info, &file.hash, &mut warnings);
         }
 
         integrity.unchecked = security_object
@@ -1495,6 +1510,32 @@ mod tests {
             check_data_group_hash(&sod, named_data_group("EF.DG2"), b"anything"),
             HashCheck::NotCovered
         );
+    }
+
+    /// A data group EF.SOD does not cover is said out loud, and the read is not
+    /// called consistent while one is there.
+    #[test]
+    fn an_uncovered_data_group_is_not_consistent() {
+        let mut integrity = Integrity {
+            security_object_read: true,
+            ..Default::default()
+        };
+        let mut warnings = vec![];
+        integrity.record(
+            named_data_group("EF.DG1"),
+            &HashCheck::Matches,
+            &mut warnings,
+        );
+        assert!(integrity.consistent());
+        integrity.record(
+            named_data_group("EF.DG11"),
+            &HashCheck::NotCovered,
+            &mut warnings,
+        );
+        assert_eq!(integrity.uncovered, vec![11]);
+        assert!(!integrity.consistent());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("EF.DG11"), "{}", warnings[0]);
     }
 
     /// The hash algorithm comes from EF.SOD, so an older SHA-1 document works

@@ -600,6 +600,16 @@ private fun ValidationCard(report: DocumentReport) {
                     title = "No data group hashes were checked",
                     detail = "Nothing EF.SOD covers was read.",
                 )
+                integrity.uncovered.isNotEmpty() -> CheckRow(
+                    icon = Icons.Default.Warning,
+                    tint = StatusColors.bad,
+                    title = "EF.SOD does not cover " +
+                        integrity.uncovered.joinToString(", ") { "DG$it" },
+                    detail = "${integrity.checked.size} data groups match EF.SOD, but " +
+                        "these were read and EF.SOD has no hash for them, so nothing vouches " +
+                        "for what they say. EF.SOD is meant to cover every data group a " +
+                        "document holds; adding one without touching EF.SOD looks like this.",
+                )
                 else -> CheckRow(
                     icon = Icons.Default.CheckCircle,
                     tint = StatusColors.good,

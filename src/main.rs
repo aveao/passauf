@@ -130,6 +130,23 @@ fn print_integrity_summary(integrity: &session::Integrity) {
 
     if integrity.checked.is_empty() {
         warn!("No data group hashes could be checked against EF.SOD.");
+    } else if integrity.mismatched.is_empty() && !integrity.uncovered.is_empty() {
+        warn!(
+            "{} data group hashes match EF.SOD, but EF.SOD has no hash for {}, so nothing \
+             vouches for {}.",
+            integrity.checked.len(),
+            integrity
+                .uncovered
+                .iter()
+                .map(|number| format!("DG{}", number))
+                .collect::<Vec<_>>()
+                .join(", "),
+            if integrity.uncovered.len() == 1 {
+                "it"
+            } else {
+                "them"
+            }
+        );
     } else if integrity.mismatched.is_empty() {
         info!(
             "<green>All {} data group hashes match EF.SOD.</>",

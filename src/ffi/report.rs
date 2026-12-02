@@ -98,6 +98,8 @@ pub struct IntegrityReport {
     pub checked: Vec<u64>,
     pub mismatched: Vec<u64>,
     pub unchecked: Vec<u64>,
+    /// Read, but EF.SOD has no hash for them.
+    pub uncovered: Vec<u64>,
     pub missing_from_ef_com: Vec<u64>,
 }
 
@@ -352,6 +354,7 @@ fn integrity(integrity: &Integrity) -> IntegrityReport {
         checked: integrity.checked.clone(),
         mismatched: integrity.mismatched.clone(),
         unchecked: integrity.unchecked.clone(),
+        uncovered: integrity.uncovered.clone(),
         missing_from_ef_com: integrity.missing_from_ef_com.clone(),
     };
 }
@@ -956,6 +959,7 @@ mod tests {
                 checked: vec![1, 2],
                 mismatched: vec![],
                 unchecked: vec![],
+                uncovered: vec![],
                 missing_from_ef_com: vec![],
             }),
             cryptography: vec![CryptographyEntry {
@@ -1004,6 +1008,7 @@ mod tests {
             "\"securityObjectRead\"",
             "\"hashAlgorithm\"",
             "\"missingFromEfCom\"",
+            "\"uncovered\"",
             "\"cardAccessCheck\"",
             "\"cryptography\"",
             "\"mechanism\"",

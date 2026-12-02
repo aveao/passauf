@@ -81,6 +81,7 @@ class WireFormatTest {
         assertEquals("SHA-256", report.integrity?.hashAlgorithm)
         assertEquals(listOf(1L, 2L), report.integrity?.checked)
         assertEquals(emptyList(), report.integrity?.missingFromEfCom)
+        assertEquals(emptyList(), report.integrity?.uncovered)
 
         assertEquals(1, report.cryptography.size)
         assertEquals("PACE", report.cryptography.first().mechanism)
@@ -156,7 +157,7 @@ class WireFormatTest {
              "chipAuthentication":{"status":"passed","source":"EF.CardSecurity",
                                    "curve":"brainpoolP256r1"},
              "integrity":{"securityObjectRead":true,"hashAlgorithm":"SHA-256","consistent":true,
-                          "checked":[1,2],"mismatched":[],"unchecked":[],"missingFromEfCom":[]},
+                          "checked":[1,2],"mismatched":[],"unchecked":[],"uncovered":[],"missingFromEfCom":[]},
              "cryptography":[{"mechanism":"PACE","description":"PACE-ECDH-Generic Mapping with AES-CBC-CMAC-128 on BrainpoolP256r1 (domain parameter 13)","source":"EF.CardAccess"}],
              "cardAccessCheck":{"status":"matches","sources":["DG14"],"unconfirmed":[],
                                 "missingFromCardAccess":[]},

@@ -304,6 +304,11 @@ data class IntegrityReport(
     val checked: List<Long> = emptyList(),
     val mismatched: List<Long> = emptyList(),
     val unchecked: List<Long> = emptyList(),
+    /**
+     * Read, but EF.SOD has no hash for them. EF.SOD is meant to cover every data group,
+     * so nothing vouches for these.
+     */
+    val uncovered: List<Long> = emptyList(),
     val missingFromEfCom: List<Long> = emptyList(),
 )
 
