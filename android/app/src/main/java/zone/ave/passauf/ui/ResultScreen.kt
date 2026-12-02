@@ -809,14 +809,11 @@ private fun CryptographyCard(entries: List<CryptographyEntry>) {
                     .clickable { open = !open },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Cryptography", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "What the document says it uses. These are read, not verified.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    "Cryptography",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
                 Icon(
                     if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = if (open) "Collapse" else "Expand",
