@@ -476,7 +476,10 @@ fn pace_failed<T>(
     options: &ReadOptions,
     warnings: &mut Vec<String>,
 ) -> Result<Option<T>, SessionError> {
-    if options.require_pace {
+    // A CAN only works through PACE, so there is nothing to fall back to, and
+    // saying the document lacks PACE would be wrong: it offered PACE and the
+    // attempt failed.
+    if options.require_pace || matches!(options.access_key, AccessKey::Can(_)) {
         return Err(SessionError::PaceFailed(detail));
     }
     let warning = format!(
@@ -597,6 +600,15 @@ where
                         Ok((sm, pending)) => Some((sm, pending, algorithm)),
                         // BAC would only find the same card not answering.
                         Err(crate::pace::PaceError::Exchange(error)) => return Err(error.into()),
+                        // The chip refused the password. BAC derives its key from the
+                        // same details, so falling back would only spend a second
+                        // attempt on a key already known to be wrong.
+                        Err(crate::pace::PaceError::AuthenticationFailed) => {
+                            return Err(SessionError::AuthenticationFailed(
+                                "the document refused the key derived from the details given"
+                                    .to_string(),
+                            ))
+                        }
                         Err(error) => pace_failed(error.to_string(), options, &mut warnings)?,
                     }
                 }
@@ -1390,6 +1402,16 @@ mod tests {
     /// and a flag that says whether BAC was tried.
     #[cfg(feature = "pace")]
     fn card_refusing_pace() -> (Box<dyn Smartcard>, std::rc::Rc<std::cell::Cell<bool>>) {
+        return card_failing_pace(false);
+    }
+
+    /// A PACE document that either refuses MSE:Set AT (a protocol failure) or,
+    /// with `wrong_password`, accepts it and then answers the first GENERAL
+    /// AUTHENTICATE with 6300, which is how a chip refuses the password.
+    #[cfg(feature = "pace")]
+    fn card_failing_pace(
+        wrong_password: bool,
+    ) -> (Box<dyn Smartcard>, std::rc::Rc<std::cell::Cell<bool>>) {
         const CARD_ACCESS: [u8; 22] = [
             0x31, 0x14, 0x30, 0x12, 0x06, 0x0A, 0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04,
             0x02, 0x02, 0x02, 0x01, 0x02, 0x02, 0x01, 0x0C,
@@ -1421,7 +1443,10 @@ mod tests {
                 }
                 0xB0 => vec![0x6A, 0x82],
                 // MSE:Set AT, the first step of PACE.
+                0x22 if wrong_password => ok.to_vec(),
                 0x22 => vec![0x6A, 0x80],
+                // GENERAL AUTHENTICATE.
+                0x86 => vec![0x63, 0x00],
                 // GET CHALLENGE, the first step of BAC.
                 0x84 => {
                     flag.set(true);
@@ -1488,6 +1513,60 @@ mod tests {
         assert!(result.is_err());
         assert!(!matches!(result, Err(SessionError::PaceFailed(_))));
         assert!(bac_tried.get(), "BAC was not tried after PACE failed");
+    }
+
+    /// A refused password ends the read: BAC would use a key derived from the
+    /// same details and only spend a second attempt.
+    #[cfg(feature = "pace")]
+    #[test]
+    fn a_refused_pace_password_does_not_fall_back_to_bac() {
+        let (mut card, bac_tried) = card_failing_pace(true);
+        let result = read_document(&mut card, &mrz_options(false), &mut |_| {});
+        assert!(
+            matches!(result, Err(SessionError::AuthenticationFailed(_))),
+            "expected AuthenticationFailed, got {:?}",
+            result.err()
+        );
+        assert!(
+            !bac_tried.get(),
+            "BAC was tried after the password was refused"
+        );
+    }
+
+    /// A wrong CAN is reported as a failed authentication, not as a document
+    /// without PACE.
+    #[cfg(feature = "pace")]
+    #[test]
+    fn a_refused_can_is_reported_as_an_authentication_failure() {
+        let (mut card, _) = card_failing_pace(true);
+        let options = ReadOptions {
+            access_key: AccessKey::Can("123456".to_string()),
+            ..Default::default()
+        };
+        let result = read_document(&mut card, &options, &mut |_| {});
+        assert!(
+            matches!(result, Err(SessionError::AuthenticationFailed(_))),
+            "expected AuthenticationFailed, got {:?}",
+            result.err()
+        );
+    }
+
+    /// A CAN on a document whose PACE fails for another reason is reported as
+    /// a PACE failure, since the document does offer PACE.
+    #[cfg(feature = "pace")]
+    #[test]
+    fn a_can_whose_pace_fails_is_not_blamed_on_the_document() {
+        let (mut card, _) = card_refusing_pace();
+        let options = ReadOptions {
+            access_key: AccessKey::Can("123456".to_string()),
+            ..Default::default()
+        };
+        let result = read_document(&mut card, &options, &mut |_| {});
+        assert!(
+            matches!(result, Err(SessionError::PaceFailed(_))),
+            "expected PaceFailed, got {:?}",
+            result.err()
+        );
     }
 
     /// With require_pace, a refused PACE ends the read, and BAC is never started.
