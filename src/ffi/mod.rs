@@ -148,7 +148,7 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadDocument<'l
     let log = logger::take_capture();
 
     let report = match outcome {
-        Ok(Ok(read)) => report::build(&read, log),
+        Ok(Ok(read)) => build_report(&read, log),
         Ok(Err((kind, error))) => Report {
             log,
             error_kind: Some(kind),
@@ -191,9 +191,16 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeDecodeJpeg2000<
         }
     };
 
-    let image = match crate::images::decode_jpeg2000(&bytes) {
-        Some(image) => image,
-        None => return JObject::null().into_raw(),
+    // The bytes came off a chip or out of an archive, and a decoder fed something
+    // malformed is the likeliest thing in this file to panic. Unwinding out of an
+    // extern "system" function aborts the whole app.
+    let image = match catch_unwind(AssertUnwindSafe(|| crate::images::decode_jpeg2000(&bytes))) {
+        Ok(Some(image)) => image,
+        Ok(None) => return JObject::null().into_raw(),
+        Err(payload) => {
+            log::error!("The JPEG 2000 decoder crashed: {}", panic_message(&payload));
+            return JObject::null().into_raw();
+        }
     };
 
     // Android wants one packed ARGB int per pixel, which is a different byte
@@ -278,7 +285,28 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeParseMrz<'local
     };
 
     let lines: Vec<String> = text.lines().map(|line| line.to_string()).collect();
-    let result = match MRZ::from_recognized_lines(&lines) {
+    // This runs on every camera frame, over whatever the recogniser made of it. A panic
+    // here would unwind out of an extern "system" function and abort the app, so one
+    // misread frame must not be able to do that.
+    let parsed = catch_unwind(AssertUnwindSafe(|| MRZ::from_recognized_lines(&lines)));
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(payload) => {
+            log::error!(
+                "Parsing a recognised MRZ crashed: {}",
+                panic_message(&payload)
+            );
+            let result = MrzScanResult {
+                mrz: None,
+                problem: Some("passauf could not make sense of those lines.".to_string()),
+            };
+            return match serde_json::to_string(&result).map(|json| env.new_string(json)) {
+                Ok(Ok(text)) => text.into_raw(),
+                _ => JObject::null().into_raw(),
+            };
+        }
+    };
+    let result = match parsed {
         Ok(mrz) => MrzScanResult {
             mrz: Some(ScannedMrz {
                 document_code: mrz.document_code().clone(),
@@ -368,7 +396,7 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadFiles<'loca
     let log = logger::take_capture();
 
     let report = match outcome {
-        Ok(read) => report::build(&read, log),
+        Ok(read) => build_report(&read, log),
         Err(payload) => Report {
             log,
             ..Report::failure(format!(
@@ -549,14 +577,35 @@ fn report(env: &mut JNIEnv<'_>, progress: &JObject<'_>, stage: &session::Progres
     let _ = called;
 }
 
+/// Turn a finished read into its report, without letting a panic out.
+///
+/// The report walks every parsed structure again, MRZ check digits included, so input
+/// that got through the read can still trip something here.
+fn build_report(read: &session::DocumentRead, log: Vec<String>) -> Report {
+    let outcome = catch_unwind(AssertUnwindSafe(|| report::build(read, log.clone())));
+    return match outcome {
+        Ok(report) => report,
+        Err(payload) => Report {
+            log,
+            ..Report::failure(format!(
+                "passauf crashed while describing the read: {}",
+                panic_message(&payload)
+            ))
+        },
+    };
+}
+
 /// Serialize the report and hand it to the JVM.
 fn to_java_string(env: &mut JNIEnv, report: &Report) -> jstring {
     let json = serde_json::to_string(report).unwrap_or_else(|error| {
         // Falling back by hand, since the thing that failed is the serializer.
+        // A plain string always serializes, and does its own escaping.
+        let message = serde_json::to_string(&format!("Could not serialize the report: {}", error))
+            .unwrap_or_else(|_| "\"Could not serialize the report.\"".to_string());
         format!(
-            "{{\"ok\":false,\"error\":\"Could not serialize the report: {}\",\
+            "{{\"ok\":false,\"error\":{},\
              \"files\":[],\"portraits\":[],\"warnings\":[],\"log\":[]}}",
-            error.to_string().replace('"', "'")
+            message
         )
     });
 
@@ -569,15 +618,22 @@ fn to_java_string(env: &mut JNIEnv, report: &Report) -> jstring {
     };
 }
 
-/// The message a panic carried, for the report.
+/// The message a panic carried, for the report and the log.
+///
+/// Cut off where the standard library starts quoting the value it panicked over: a
+/// string slicing panic names the whole string, and here that string is document data.
 fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        return message.to_string();
-    }
-    if let Some(message) = payload.downcast_ref::<String>() {
-        return message.clone();
-    }
-    return "no message".to_string();
+    let message = if let Some(message) = payload.downcast_ref::<&str>() {
+        message.to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        return "no message".to_string();
+    };
+    return match message.find(['`', '\'']) {
+        Some(quote) => format!("{}…", message[..quote].trim_end()),
+        None => message,
+    };
 }
 
 #[cfg(test)]
@@ -618,6 +674,18 @@ mod tests {
             AccessKey::Can(value) => assert_eq!(value, "123456"),
             _ => panic!("expected a CAN access key"),
         }
+    }
+
+    #[test]
+    fn a_panic_message_does_not_carry_the_value_it_quoted() {
+        let payload = std::panic::catch_unwind(|| {
+            let text = String::from("L898902Cé");
+            let _ = &text[..text.len() - 1];
+        })
+        .unwrap_err();
+        let message = panic_message(&payload);
+        assert!(!message.contains("L898902C"), "{}", message);
+        assert!(message.contains("byte index"), "{}", message);
     }
 
     #[test]
