@@ -50,7 +50,7 @@ pcsc = { version = "2.9.0", optional = true }
 # JPEG 2000, which is how a good many issuers encode the face in DG2. Pure
 # Rust and memory-safe, which matters when the input comes off a stranger's
 # document.
-hayro-jpeg2000 = { version = "0.4", default-features = false, features = [
+hayro-jpeg2000 = { version = "0.5", default-features = false, features = [
     "std",
 ], optional = true }
 # Android bindings
