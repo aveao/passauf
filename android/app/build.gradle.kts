@@ -231,9 +231,17 @@ androidComponents {
             }
         }
 
-        // onVariants runs before AGP has created the assemble tasks, so this waits for
-        // the one it wants to show up rather than asking for it by name now.
-        tasks.matching { it.name == "assemble$variantName" }.configureEach {
+        // onVariants runs before AGP has created these tasks, so this waits for them
+        // to show up rather than asking for them by name now. Every task that turns
+        // the variant into an APK or bundle is covered, not only assemble: a release
+        // built with bundleRelease, or a debug build put on a phone with installDebug
+        // (which goes through packageDebug), has to be checked just the same.
+        val outputTasks = setOf(
+            "assemble$variantName",
+            "package$variantName",
+            "bundle$variantName",
+        )
+        tasks.matching { it.name in outputTasks }.configureEach {
             dependsOn(verify)
         }
     }
