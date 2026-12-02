@@ -797,14 +797,34 @@ private fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> U
  */
 @Composable
 private fun CryptographyCard(entries: List<CryptographyEntry>) {
+    // Closed to begin with, like the files: it is reference material, and open it
+    // pushes the files themselves well down the screen.
+    var open by remember(entries) { mutableStateOf(false) }
+
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Cryptography", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "What the document says it uses. These are read, not verified.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Cryptography", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "What the document says it uses. These are read, not verified.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (open) "Collapse" else "Expand",
+                )
+            }
+            if (!open) {
+                return@Column
+            }
             entries.forEach { entry ->
                 Column {
                     Text(
