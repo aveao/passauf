@@ -4,8 +4,6 @@ use super::types::{
     PM3PacketResponseMIXInternal, PM3PacketResponseNG, PM3PacketResponseNGInternal,
     PreambleMismatchError, UnexpectedResponse,
 };
-use bincode;
-use core::mem;
 use serialport::{self, SerialPortType};
 use simplelog::{debug, trace, warn};
 use std::str;
@@ -107,7 +105,7 @@ pub fn send_command(
         magic: COMMANDNG_PREAMBLE_MAGIC,
     };
     debug!("> command: {:x?} data: {:02x?}", command, data);
-    let partly_encoded_command = bincode::serialize(&command)?;
+    let partly_encoded_command = command.to_bytes();
     let postamble_vec = COMMANDNG_POSTAMBLE_MAGIC.to_le_bytes().to_vec();
     let serial_buf = vec![partly_encoded_command, data.clone(), postamble_vec].concat();
 
@@ -125,7 +123,7 @@ fn get_response(
 ) -> Result<PM3PacketResponseNG, Box<dyn std::error::Error>> {
     // TODO: handle CMD_WTX
     // TODO: handle things better in case there's multiple queued responses
-    let data_offset = mem::size_of::<PM3PacketResponseNGInternal>();
+    let data_offset = PM3PacketResponseNGInternal::LEN;
     let mut data_length: u16 = 0;
     let mut ng = false;
 
@@ -197,8 +195,9 @@ fn map_ng_to_packet_response(
     sent_cmd: Command,
 ) -> Result<PM3PacketResponseNG, Box<dyn std::error::Error>> {
     let mut data_length = data_length;
-    let mut data_offset = mem::size_of::<PM3PacketResponseNGInternal>();
-    let partial_response: PM3PacketResponseNGInternal = bincode::deserialize(&serial_buf)?;
+    let mut data_offset = PM3PacketResponseNGInternal::LEN;
+    let partial_response = PM3PacketResponseNGInternal::from_bytes(&serial_buf)
+        .ok_or_else(|| unexpected("A response too short for its header."))?;
     trace!("< partial_response: {:02x?}", partial_response);
 
     if partial_response.magic != RESPONSENG_PREAMBLE_MAGIC {
@@ -248,8 +247,9 @@ fn map_mix_to_packet_response(
     data_length: u16,
     sent_cmd: Command,
 ) -> Result<PM3PacketResponseNG, Box<dyn std::error::Error>> {
-    let data_offset = mem::size_of::<PM3PacketResponseMIXInternal>();
-    let partial_response: PM3PacketResponseMIXInternal = bincode::deserialize(&serial_buf)?;
+    let data_offset = PM3PacketResponseMIXInternal::LEN;
+    let partial_response = PM3PacketResponseMIXInternal::from_bytes(&serial_buf)
+        .ok_or_else(|| unexpected("A response too short for its header."))?;
     trace!("< partial_response: {:02x?}", partial_response);
 
     if partial_response.magic != RESPONSENG_PREAMBLE_MAGIC {
@@ -340,6 +340,35 @@ mod tests {
         assert!(
             map_mix_to_packet_response(frame(28, &body), 28, Command::HfIso14443AReader).is_err()
         );
+    }
+
+    /// The command header bincode used to write: magic, length and NG, command, all
+    /// little-endian with no padding.
+    #[test]
+    fn encodes_the_command_header_as_the_firmware_reads_it() {
+        let command = PM3PacketCommandInternal {
+            magic: COMMANDNG_PREAMBLE_MAGIC,
+            length_and_ng: 0x8003,
+            cmd: Command::Ping as u16,
+        };
+        assert_eq!(
+            command.to_bytes(),
+            vec![0x50, 0x4D, 0x33, 0x61, 0x03, 0x80, 0x09, 0x01]
+        );
+    }
+
+    #[test]
+    fn reads_the_mix_arguments_in_order() {
+        let mut body = vec![];
+        for arg in [1u64, 2, 0x0102030405060708] {
+            body.extend_from_slice(&arg.to_le_bytes());
+        }
+        let header = PM3PacketResponseMIXInternal::from_bytes(&frame(24, &body)).unwrap();
+        assert_eq!(
+            (header.arg0, header.arg1, header.arg2),
+            (1, 2, 0x0102030405060708)
+        );
+        assert!(PM3PacketResponseMIXInternal::from_bytes(&[0u8; 20]).is_none());
     }
 
     #[test]

@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
 use strum::{FromRepr, IntoStaticStr};
 
@@ -144,7 +143,11 @@ pub enum Command {
     HfIso14443BCommand = 0x0305,
 }
 
-#[derive(Serialize, Debug)]
+// The frame headers are little-endian and packed, as the Proxmark firmware lays
+// them out (include/pm3_cmd.h). Encoded and decoded by hand: there are three of
+// them, all fixed-size.
+
+#[derive(Debug)]
 pub(crate) struct PM3PacketCommandInternal {
     pub magic: u32,
     pub length_and_ng: u16, // length is 15b, ng is 1b
@@ -153,9 +156,19 @@ pub(crate) struct PM3PacketCommandInternal {
     // postamble: u16,
 }
 
-#[derive(Deserialize, Debug)]
+impl PM3PacketCommandInternal {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        return [
+            &self.magic.to_le_bytes()[..],
+            &self.length_and_ng.to_le_bytes(),
+            &self.cmd.to_le_bytes(),
+        ]
+        .concat();
+    }
+}
+
+#[derive(Debug)]
 #[allow(dead_code)]
-#[repr(packed)] // If disabling this, hardcode data_offset to 10.
 pub(crate) struct PM3PacketResponseMIXInternal {
     pub magic: u32,
     pub length_and_ng: u16, // length is 15b, ng is 1b
@@ -169,9 +182,31 @@ pub(crate) struct PM3PacketResponseMIXInternal {
     // postamble: u16,
 }
 
-#[derive(Deserialize, Debug)]
+impl PM3PacketResponseMIXInternal {
+    /// The header's size on the wire: the NG header and three u64 arguments.
+    pub const LEN: usize = PM3PacketResponseNGInternal::LEN + 24;
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let header = PM3PacketResponseNGInternal::from_bytes(bytes)?;
+        let arg = |index: usize| -> Option<u64> {
+            let start = PM3PacketResponseNGInternal::LEN + index * 8;
+            return Some(u64::from_le_bytes(bytes.get(start..start + 8)?.try_into().ok()?));
+        };
+        return Some(PM3PacketResponseMIXInternal {
+            magic: header.magic,
+            length_and_ng: header.length_and_ng,
+            status: header.status,
+            reason: header.reason,
+            cmd: header.cmd,
+            arg0: arg(0)?,
+            arg1: arg(1)?,
+            arg2: arg(2)?,
+        });
+    }
+}
+
+#[derive(Debug)]
 #[allow(dead_code)]
-#[repr(packed)] // If disabling this, hardcode data_offset to 10.
 pub(crate) struct PM3PacketResponseNGInternal {
     pub magic: u32,
     pub length_and_ng: u16, // length is 15b, ng is 1b
@@ -180,6 +215,22 @@ pub(crate) struct PM3PacketResponseNGInternal {
     pub cmd: u16,
     // data: Vec<u8>,
     // postamble: u16,
+}
+
+impl PM3PacketResponseNGInternal {
+    /// The header's size on the wire.
+    pub const LEN: usize = 10;
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let bytes = bytes.get(..Self::LEN)?;
+        return Some(PM3PacketResponseNGInternal {
+            magic: u32::from_le_bytes(bytes[0..4].try_into().ok()?),
+            length_and_ng: u16::from_le_bytes([bytes[4], bytes[5]]),
+            status: bytes[6] as i8,
+            reason: bytes[7] as i8,
+            cmd: u16::from_le_bytes([bytes[8], bytes[9]]),
+        });
+    }
 }
 
 #[derive(Debug)]

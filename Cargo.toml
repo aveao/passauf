@@ -20,7 +20,6 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [dependencies]
-bincode = { version = "1.3", optional = true }
 serialport = { version = "4.7", optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 bitflags = { version = "2.8", optional = true }
@@ -66,7 +65,7 @@ log = { version = "0.4", optional = true }
 # to make development easier, all features are on by default. this will change later.
 default = ["proxmark", "pcsc", "cli", "pace"]
 # Proxmark support
-proxmark = ["dep:serialport", "dep:serde", "serde/derive", "dep:bincode", "dep:bitflags"]
+proxmark = ["dep:serialport", "dep:bitflags"]
 # PCSC support
 pcsc = ["dep:pcsc"]
 # cli tool inclusion
