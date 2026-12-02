@@ -3,8 +3,13 @@
 Training a Tesseract model that reads OCR-B, so passauf can get a machine readable zone
 off a document with a camera instead of asking for it to be typed.
 
-Its own package rather than part of the passauf crate. Nothing shipped depends on it,
-and it is never built as part of the app or the CLI.
+Its own package rather than part of the passauf crate, and never built as part of the
+app or the CLI. What the app ships is its output, `android/app/src/main/assets/tessdata/
+ocrb.traineddata`, not this code.
+
+That model is fine-tuned from `eng` in [tessdata_best](https://github.com/tesseract-ocr/tessdata_best),
+which is under the Apache License 2.0, and so is distributed under it too. The app lists
+it with the rest of its open-source notices.
 
 ## Why not an off-the-shelf model
 

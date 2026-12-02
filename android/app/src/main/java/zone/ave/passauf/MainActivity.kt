@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import zone.ave.passauf.ui.SettingsScreen
+import zone.ave.passauf.ui.LicencesScreen
 import zone.ave.passauf.ui.InputScreen
 import zone.ave.passauf.ui.PassaufTheme
 import zone.ave.passauf.ui.ReadingScreen
@@ -180,14 +181,31 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
     // Local rather than a ReadState: settings are somewhere you step aside to, not a
     // stage of reading a document, and the back stack should treat them that way.
     var settings by remember { mutableStateOf(false) }
+    // One step further aside, reached only from settings.
+    var licences by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (settings) "Settings" else "passauf") },
+                title = {
+                    Text(
+                        when {
+                            licences -> "Open-source licences"
+                            settings -> "Settings"
+                            else -> "passauf"
+                        },
+                    )
+                },
                 navigationIcon = {
                     // Only the screens that came from the form can go back to it.
-                    if (settings) {
+                    if (licences) {
+                        IconButton(onClick = { licences = false }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
+                    } else if (settings) {
                         IconButton(onClick = { settings = false }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
@@ -220,13 +238,21 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
         // which throws away a read the user is still looking at.
         BackHandler(enabled = state !is ReadState.Editing, onBack = viewModel::backToForm)
         BackHandler(enabled = settings) { settings = false }
+        // Registered last, so it is asked first.
+        BackHandler(enabled = licences) { licences = false }
 
         val modifier = Modifier
             .fillMaxSize()
             .padding(padding)
 
+        if (licences) {
+            LicencesScreen(modifier)
+            return@Scaffold
+        }
+
         if (settings) {
             SettingsScreen(
+                onShowLicences = { licences = true },
                 blockScreenshots = blockScreenshots,
                 onBlockScreenshotsChange = viewModel::setBlockScreenshots,
                 detailedLog = form.detailedLog,

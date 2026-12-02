@@ -44,6 +44,7 @@ private const val SOURCE = "https://github.com/aveao/passauf"
  */
 @Composable
 fun SettingsScreen(
+    onShowLicences: () -> Unit,
     blockScreenshots: Boolean,
     onBlockScreenshotsChange: (Boolean) -> Unit,
     detailedLog: Boolean,
@@ -84,6 +85,10 @@ fun SettingsScreen(
         )
 
         SourceLink()
+
+        TextButton(onClick = onShowLicences, modifier = Modifier.fillMaxWidth()) {
+            Text("Open-source licences")
+        }
 
         // Which build this is, so a report of something going wrong can name it. The
         // code is here as well as the name because it is what an install is compared
