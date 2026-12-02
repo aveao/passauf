@@ -256,6 +256,9 @@ fun ScanMrzScreen(
     // Off by default: this puts what is printed on the document on the screen, which is
     // wanted while working out why a scan will not land and not otherwise.
     var showDiagnostics by remember { mutableStateOf(false) }
+    // The camera runs either way, so without saying so a scanner that cannot read
+    // looks exactly like one that has not managed to yet.
+    var unavailable by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf<ScanDiagnostics?>(null) }
 
     // A document under glass or laminate is often easiest to read with the light on, and
@@ -284,6 +287,7 @@ fun ScanMrzScreen(
                 onFound = { scanned -> if (found == null) found = scanned },
                 onDiagnostics = { latest -> diagnostics = latest },
                 onCamera = { bound -> camera = bound },
+                onRecognizerUnavailable = { unavailable = true },
                 modifier = Modifier.fillMaxSize(),
             )
             GuideOverlay(shape = shape, modifier = Modifier.fillMaxSize())
@@ -353,8 +357,13 @@ fun ScanMrzScreen(
                 }
             }
             Text(
-                "Fill the box with the rows of letters and chevrons at the bottom of the " +
-                    "document. Only what is inside it is read.",
+                if (unavailable) {
+                    "The text recogniser would not start on this phone, so nothing here " +
+                        "can be read. Type the details in instead."
+                } else {
+                    "Fill the box with the rows of letters and chevrons at the bottom of " +
+                        "the document. Only what is inside it is read."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White,
                 textAlign = TextAlign.Center,
@@ -479,6 +488,7 @@ private fun Viewfinder(
     onFound: (PassaufNative.ScannedMrz) -> Unit,
     onDiagnostics: (ScanDiagnostics) -> Unit,
     onCamera: (Camera?) -> Unit,
+    onRecognizerUnavailable: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -498,6 +508,7 @@ private fun Viewfinder(
     val currentOnFound by rememberUpdatedState(onFound)
     val currentOnDiagnostics by rememberUpdatedState(onDiagnostics)
     val currentOnCamera by rememberUpdatedState(onCamera)
+    val currentOnUnavailable by rememberUpdatedState(onRecognizerUnavailable)
 
     DisposableEffect(lifecycleOwner) {
         // The provider arrives whenever it arrives, which can be after this screen has
@@ -532,7 +543,13 @@ private fun Viewfinder(
                 // between what the camera sees and what gets recognised.
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
-            executor.execute { recognizer.value = MrzRecognizer.open(context) }
+            executor.execute {
+                val opened = MrzRecognizer.open(context)
+                recognizer.value = opened
+                if (opened == null) {
+                    ContextCompat.getMainExecutor(context).execute { currentOnUnavailable() }
+                }
+            }
             analysis.setAnalyzer(
                 executor,
                 MrzAnalyzer(

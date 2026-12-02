@@ -47,13 +47,18 @@ class MrzRecognizer private constructor(private val tesseract: TessBaseAPI) {
         fun open(context: Context): MrzRecognizer? {
             val dataPath = context.filesDir
             val target = File(dataPath, "tessdata/$LANGUAGE.traineddata")
+            // Which build unpacked the copy on disk. An update can ship a retrained
+            // model, and without this the copy from the first install would be used
+            // for as long as the app stays installed.
+            val marker = File(dataPath, "tessdata/$LANGUAGE.version")
+            val build = BuildConfig.VERSION_CODE.toString()
 
-            if (!target.exists() || target.length() == 0L) {
+            val current = target.exists() &&
+                runCatching { marker.readText() }.getOrNull() == build
+            if (!current) {
                 try {
-                    target.parentFile?.mkdirs()
-                    context.assets.open("tessdata/$LANGUAGE.traineddata").use { source ->
-                        target.outputStream().use { destination -> source.copyTo(destination) }
-                    }
+                    unpack(context, target)
+                    marker.writeText(build)
                 } catch (error: Exception) {
                     Log.e(TAG, "Could not unpack the OCR-B model.", error)
                     return null
@@ -64,6 +69,10 @@ class MrzRecognizer private constructor(private val tesseract: TessBaseAPI) {
             if (!tesseract.init(dataPath.absolutePath, LANGUAGE)) {
                 Log.e(TAG, "Tesseract would not start with the OCR-B model.")
                 tesseract.recycle()
+                // Whatever is on disk is not a model Tesseract can use, so it goes, and
+                // the next attempt unpacks a fresh one rather than failing the same way.
+                target.delete()
+                marker.delete()
                 return null
             }
 
@@ -77,6 +86,26 @@ class MrzRecognizer private constructor(private val tesseract: TessBaseAPI) {
             tesseract.setVariable("load_freq_dawg", "0")
 
             return MrzRecognizer(tesseract)
+        }
+
+        /**
+         * Copy the model out of the APK, all or nothing.
+         *
+         * Into a temporary file first and renamed into place, which within one directory
+         * either happens or does not. Written straight to the target, a process killed
+         * half way left a truncated model that was never replaced, and the scanner
+         * showed a live camera that could not read anything.
+         */
+        private fun unpack(context: Context, target: File) {
+            target.parentFile?.mkdirs()
+            val partial = File(target.parentFile, "${target.name}.partial")
+            context.assets.open("tessdata/$LANGUAGE.traineddata").use { source ->
+                partial.outputStream().use { destination -> source.copyTo(destination) }
+            }
+            if (!partial.renameTo(target)) {
+                partial.delete()
+                throw java.io.IOException("Could not move the unpacked model into place.")
+            }
         }
     }
 
