@@ -189,7 +189,7 @@ impl std::fmt::Display for DocumentHashAlgorithm {
 
 /// Calculates E.IFD and M.IFD for BAC
 ///
-/// Returns K.enc, E.ifd and M.ifd
+/// Returns K.enc, K.mac, E.ifd and M.ifd
 pub fn calculate_bac_eifd_and_mifd(
     rnd_ic: &[u8],
     rnd_ifd: &[u8],
@@ -197,7 +197,7 @@ pub fn calculate_bac_eifd_and_mifd(
     document_number: &String,
     date_of_birth: &String,
     date_of_expiry: &String,
-) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut sha1_hasher = Sha1::new();
     // Glossary of terms for the authentication:
     // RND. = Random Number
@@ -237,26 +237,42 @@ pub fn calculate_bac_eifd_and_mifd(
     let m_ifd = retail_mac(&k_mac, &padding_method_2_pad(&e_ifd, 8));
     trace!("M.ifd: {:02x?}", m_ifd);
 
-    return (k_enc, e_ifd, m_ifd);
+    return (k_enc, k_mac, e_ifd, m_ifd);
 }
 
 /// Calculate session keys for BAC
+///
+/// `auth_resp` is the 40 bytes EXTERNAL AUTHENTICATE answered with: E.IC, then M.IC.
 ///
 /// Returns KS.enc and KS.mac, or None if the document did not authenticate itself back.
 pub fn calculate_bac_session_keys(
     auth_resp: &[u8],
     k_enc: &[u8],
+    k_mac: &[u8],
+    rnd_ic: &[u8],
     rnd_ifd: &[u8],
     k_ifd: &[u8],
 ) -> Option<(Vec<u8>, Vec<u8>)> {
+    if auth_resp.len() < 40 {
+        return None;
+    }
+    let (e_ic, m_ic) = (&auth_resp[0..32], &auth_resp[32..40]);
+
+    // ICAO 9303 p11 section 9.7.2 has the terminal check M.IC before anything else: it
+    // is the chip proving it holds K.mac as well as K.enc.
+    if retail_mac(k_mac, &padding_method_2_pad(e_ic, 8)) != m_ic {
+        warn!("The document's authentication response does not carry a valid MAC.");
+        return None;
+    }
+
     // Decrypt data we receive as response to BAC EXTERNAL_AUTHENTICATE
-    let dec_resp = tdes_dec(k_enc, &auth_resp);
+    let dec_resp = tdes_dec(k_enc, e_ic);
     trace!("Decoded auth response: {:x?}", dec_resp);
-    // The document echoes our own random back, encrypted under the key it derived. Any
-    // other answer means it derived a different key from the one we did, and nothing
-    // after this point would decrypt to anything.
-    if dec_resp.len() < 32 || &dec_resp[8..16] != rnd_ifd {
-        warn!("The document did not echo our challenge back, so the keys do not match.");
+    // The document answers R = RND.IC || RND.IFD || K.IC. Both randoms have to be the
+    // ones this exchange used: ours shows it derived the same key, and its own shows
+    // the answer belongs to this challenge rather than an earlier one.
+    if &dec_resp[0..8] != rnd_ic || &dec_resp[8..16] != rnd_ifd {
+        warn!("The document did not echo the challenges back, so the keys do not match.");
         return None;
     }
 
@@ -321,7 +337,7 @@ pub fn do_bac_authentication(
     rand::rng().fill(&mut k_ifd[..]);
 
     // Calculate K.ENC, E.IFD and M.IFD
-    let (k_enc, e_ifd, m_ifd) = calculate_bac_eifd_and_mifd(
+    let (k_enc, k_mac, e_ifd, m_ifd) = calculate_bac_eifd_and_mifd(
         rnd_ic,
         &rnd_ifd,
         &k_ifd,
@@ -354,6 +370,8 @@ pub fn do_bac_authentication(
     let (ks_enc, ks_mac) = match calculate_bac_session_keys(
         &rapdu[0..40],
         k_enc.as_slice(),
+        k_mac.as_slice(),
+        rnd_ic,
         rnd_ifd.as_slice(),
         k_ifd.as_slice(),
     ) {
@@ -430,7 +448,7 @@ mod tests {
             0x4F, 0x0B,
         ];
 
-        let (k_enc, e_ifd, m_ifd) = calculate_bac_eifd_and_mifd(
+        let (k_enc, _, e_ifd, m_ifd) = calculate_bac_eifd_and_mifd(
             &rnd_ic,
             &rnd_ifd,
             &k_ifd,
@@ -460,5 +478,78 @@ mod tests {
             ]
         );
         assert_eq!(m_ifd, vec![0x5F, 0x14, 0x48, 0xEE, 0xA8, 0xAD, 0x90, 0xA7]);
+    }
+
+    /// The chip's half of Appendix D: its answer to EXTERNAL AUTHENTICATE, and the
+    /// session keys it implies.
+    #[test]
+    fn bac_session_keys_match_worked_example() {
+        let (document_number, date_of_birth, date_of_expiry) = worked_example_fields();
+        let rnd_ic = vec![0x46, 0x08, 0xF9, 0x19, 0x88, 0x70, 0x22, 0x12];
+        let rnd_ifd = vec![0x78, 0x17, 0x23, 0x86, 0x0C, 0x06, 0xC2, 0x26];
+        let k_ifd = vec![
+            0x0B, 0x79, 0x52, 0x40, 0xCB, 0x70, 0x49, 0xB0, 0x1C, 0x19, 0xB3, 0x3E, 0x32, 0x80,
+            0x4F, 0x0B,
+        ];
+        let (k_enc, k_mac, _, _) = calculate_bac_eifd_and_mifd(
+            &rnd_ic,
+            &rnd_ifd,
+            &k_ifd,
+            &document_number,
+            &date_of_birth,
+            &date_of_expiry,
+        );
+        let response: Vec<u8> = (0..80)
+            .step_by(2)
+            .map(|i| {
+                u8::from_str_radix(
+                    &"46B9342A41396CD7386BF5803104D7CEDC122B9132139BAF2EEDC94EE178534F\
+                      2F2D235D074D7449"[i..i + 2],
+                    16,
+                )
+                .unwrap()
+            })
+            .collect();
+
+        let (ks_enc, ks_mac) =
+            calculate_bac_session_keys(&response, &k_enc, &k_mac, &rnd_ic, &rnd_ifd, &k_ifd)
+                .unwrap();
+        let without_parity = |key: &[u8]| -> Vec<u8> {
+            return key.iter().map(|byte| byte & 0xFE).collect();
+        };
+        assert_eq!(
+            without_parity(&ks_enc),
+            without_parity(&[
+                0x97, 0x9E, 0xC1, 0x3B, 0x1C, 0xBF, 0xE9, 0xDC, 0xD0, 0x1A, 0xB0, 0xFE, 0xD3, 0x07,
+                0xEA, 0xE5
+            ])
+        );
+        assert_eq!(
+            without_parity(&ks_mac),
+            without_parity(&[
+                0xF1, 0xCB, 0x1F, 0x1F, 0xB5, 0xAD, 0xF2, 0x08, 0x80, 0x6B, 0x89, 0xDC, 0x57, 0x9D,
+                0xC1, 0xF8
+            ])
+        );
+
+        // A response whose MAC does not verify is refused.
+        let mut bad_mac = response.clone();
+        bad_mac[39] ^= 0x01;
+        assert!(
+            calculate_bac_session_keys(&bad_mac, &k_enc, &k_mac, &rnd_ic, &rnd_ifd, &k_ifd)
+                .is_none()
+        );
+        // And so is one answering a different challenge.
+        let mut other_challenge = rnd_ic.clone();
+        other_challenge[0] ^= 0x01;
+        assert!(calculate_bac_session_keys(
+            &response,
+            &k_enc,
+            &k_mac,
+            &other_challenge,
+            &rnd_ifd,
+            &k_ifd
+        )
+        .is_none());
     }
 }
