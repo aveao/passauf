@@ -14,7 +14,10 @@ val skipRustBuild = (project.findProperty("passauf.skipRustBuild") as String?).t
 
 android {
     namespace = "zone.ave.passauf"
-    compileSdk = 36
+    // 37.1 rather than 37: Compose 1.13 asks for the minor release. Only what the app is
+    // compiled against; targetSdk, which changes how it behaves, is separate.
+    compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "zone.ave.passauf"
