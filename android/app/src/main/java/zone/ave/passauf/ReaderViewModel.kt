@@ -150,6 +150,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     /** A save being written, which the files it reads from must outlast. */
     private var exportJob: Job? = null
 
+    /**
+     * A discard still waiting to sweep. A read waits for it before taking its own
+     * directory, or the late sweep would delete the new read's files mid-dump.
+     */
+    private var discardJob: Job? = null
+
     fun beginExport(export: PendingExport) {
         pendingExport = export
     }
@@ -260,6 +266,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             // See onTagDiscovered: the directory below sweeps the old one away.
             previous?.join()
             exportJob?.join()
+            discardJob?.join()
             val directory = documentDirectory(name = "imported")
             val report = try {
                 val files = Exporting.importFrom(getApplication(), source, directory)
@@ -332,8 +339,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         readJob = viewModelScope.launch(Dispatchers.IO) {
             previous?.join()
-            // Likewise a save still reading the last read's files.
+            // Likewise a save still reading the last read's files, and a discard
+            // waiting on that save to sweep them.
             exportJob?.join()
+            discardJob?.join()
             val form = _form.value
             val isoDep = IsoDep.get(tag)
             if (isoDep == null) {
@@ -448,7 +457,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _state.value = finished.copy(filesOnDisk = false)
         // After any save in progress, which is reading them.
         val export = exportJob
-        viewModelScope.launch(Dispatchers.IO) {
+        discardJob = viewModelScope.launch(Dispatchers.IO) {
             export?.join()
             sweepDocuments(keep = null)
         }
