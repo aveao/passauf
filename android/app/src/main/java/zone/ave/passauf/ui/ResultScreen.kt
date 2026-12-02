@@ -134,13 +134,27 @@ fun ResultScreen(
         }
     }
 
+    // What the picker suggests. Worked out here rather than where a file is tapped,
+    // because a single file's name depends on the document, not only on the file.
+    val suggestedName: (PendingExport) -> String = { job ->
+        when (job) {
+            is PendingExport.Everything -> job.name
+            is PendingExport.Log -> job.name
+            is PendingExport.One -> Exporting.singleFileName(
+                job.file,
+                report.document?.documentNumber,
+                LocalDate.now(),
+            )
+        }
+    }
+
     // Every export goes through here, so the warning cannot be routed around.
     val export: (PendingExport) -> Unit = { job ->
         if (oweExportWarning(context)) {
             asking = job
         } else {
             pending = job
-            saver.launch(job.name)
+            saver.launch(suggestedName(job))
         }
     }
 
@@ -150,7 +164,7 @@ fun ResultScreen(
                 asking = null
                 rememberExportWarningShown(context)
                 pending = job
-                saver.launch(job.name)
+                saver.launch(suggestedName(job))
             },
             onDismiss = { asking = null },
         )
@@ -914,7 +928,7 @@ private fun FileCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onExport(PendingExport.One(saved.name, saved)) }
+                            .clickable { onExport(PendingExport.One(saved)) }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -967,7 +981,7 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable {
                         files.getOrNull(index)?.let {
-                            onExport(PendingExport.One(it.name, it))
+                            onExport(PendingExport.One(it))
                         }
                     },
             )
@@ -1186,11 +1200,10 @@ private fun formatDate(isoDate: String?): String? {
  * work as anything else here.
  */
 private sealed interface PendingExport {
-    val name: String
-
-    data class Everything(override val name: String, val files: List<File>) : PendingExport
-    data class Log(override val name: String, val text: String) : PendingExport
-    data class One(override val name: String, val file: File) : PendingExport
+    data class Everything(val name: String, val files: List<File>) : PendingExport
+    data class Log(val name: String, val text: String) : PendingExport
+    /** Named when it is saved; see [Exporting.singleFileName]. */
+    data class One(val file: File) : PendingExport
 }
 
 /**

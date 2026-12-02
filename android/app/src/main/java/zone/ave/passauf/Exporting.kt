@@ -35,14 +35,36 @@ object Exporting {
      * manager, in whatever syncs the folder, and in any screenshot of a listing. The
      * whole number is inside the zip, where it is already among worse.
      */
-    fun exportName(documentNumber: String?, today: LocalDate): String {
+    fun exportName(documentNumber: String?, today: LocalDate): String =
+        "passauf-export-${numberPrefix(documentNumber)}$today-NEVER-SHARE.zip"
+
+    /**
+     * What one file out of a read is saved as.
+     *
+     * The same scheme as [exportName]. The file on disk is named after the whole document
+     * number, because that is how the library names its dumps, and offering that name
+     * would put the number in Downloads in full and without the marker.
+     *
+     * What comes after the number on disk says which file this is (`EF_DG2-pic1.jpeg`),
+     * and is kept. Anything without that shape is called by its extension alone.
+     */
+    fun singleFileName(file: File, documentNumber: String?, today: LocalDate): String {
+        val name = file.name
+        val described = name.indexOf("EF_").takeIf { it >= 0 }?.let { name.substring(it) }
+        val stem = described?.substringBeforeLast('.') ?: "file"
+        val extension = file.extension.filter { it.isLetterOrDigit() || it == '_' }
+        val suffix = if (extension.isEmpty()) "" else ".$extension"
+        return "passauf-${numberPrefix(documentNumber)}$today-$stem-NEVER-SHARE$suffix"
+    }
+
+    /** The first four characters of the number and a dash, or nothing. */
+    private fun numberPrefix(documentNumber: String?): String {
         val cleaned = documentNumber
             ?.filter { it.isLetterOrDigit() }
             ?.take(4)
             ?.uppercase()
             ?.takeIf { it.isNotEmpty() }
-        val middle = if (cleaned != null) "$cleaned-" else ""
-        return "passauf-export-$middle$today-NEVER-SHARE.zip"
+        return if (cleaned != null) "$cleaned-" else ""
     }
 
     /** What a log is saved as. Same reasoning, and a log can hold more than the files do. */

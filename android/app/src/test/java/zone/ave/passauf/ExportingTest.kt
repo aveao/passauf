@@ -73,4 +73,22 @@ class ExportingTest {
         val later = Exporting.exportName("AAAA", LocalDate.of(2026, 12, 1))
         assert(earlier < later)
     }
+
+    /** A single file is named the same way, never after the whole document number. */
+    @Test
+    fun a_single_file_keeps_what_it_is_but_not_the_number() {
+        val file = java.io.File("/cache/documents/1-L898902C3/L898902C3-EF_DG2-pic1.jpeg")
+        val name = Exporting.singleFileName(file, "L898902C3", day)
+        assertEquals("passauf-L898-2026-08-05-EF_DG2-pic1-NEVER-SHARE.jpeg", name)
+        assertFalse(name.contains("902C"), "the whole document number is in the filename")
+    }
+
+    @Test
+    fun a_file_without_a_data_group_name_is_called_by_its_extension() {
+        val file = java.io.File("/cache/documents/1-x/L898902C3.bin")
+        assertEquals(
+            "passauf-L898-2026-08-05-file-NEVER-SHARE.bin",
+            Exporting.singleFileName(file, "L898902C3", day),
+        )
+    }
 }
