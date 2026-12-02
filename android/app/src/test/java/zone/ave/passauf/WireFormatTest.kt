@@ -82,6 +82,10 @@ class WireFormatTest {
         assertEquals(listOf(1L, 2L), report.integrity?.checked)
         assertEquals(emptyList(), report.integrity?.missingFromEfCom)
 
+        assertEquals(1, report.cryptography.size)
+        assertEquals("PACE", report.cryptography.first().mechanism)
+        assertEquals("EF.CardAccess", report.cryptography.first().source)
+
         assertEquals("matches", report.cardAccessCheck?.status)
         assertEquals(listOf("DG14"), report.cardAccessCheck?.sources)
         assertEquals(emptyList(), report.cardAccessCheck?.missingFromCardAccess)
@@ -153,6 +157,7 @@ class WireFormatTest {
                                    "curve":"brainpoolP256r1"},
              "integrity":{"securityObjectRead":true,"hashAlgorithm":"SHA-256","consistent":true,
                           "checked":[1,2],"mismatched":[],"unchecked":[],"missingFromEfCom":[]},
+             "cryptography":[{"mechanism":"PACE","description":"PACE-ECDH-Generic Mapping with AES-CBC-CMAC-128 on BrainpoolP256r1 (domain parameter 13)","source":"EF.CardAccess"}],
              "cardAccessCheck":{"status":"matches","sources":["DG14"],"unconfirmed":[],
                                 "missingFromCardAccess":[]},
              "document":{"surname":"MUSTERMANN","personalDetails":[],"documentDetails":[]},

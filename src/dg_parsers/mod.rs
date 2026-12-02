@@ -1,3 +1,5 @@
+#[cfg(feature = "pace")]
+pub mod certificates;
 pub mod cms;
 #[cfg(feature = "pace")]
 pub mod ef_cardaccess;
@@ -9,11 +11,15 @@ pub mod ef_dg11;
 pub mod ef_dg12;
 #[cfg(feature = "pace")]
 pub mod ef_dg14;
+#[cfg(feature = "pace")]
+pub mod ef_dg15;
 pub mod ef_dg2_3_4;
 pub mod ef_dg5;
 pub mod ef_dg7;
 pub mod ef_sod;
 pub mod generic;
 pub mod helpers;
+#[cfg(feature = "pace")]
+pub mod public_keys;
 #[cfg(feature = "pace")]
 pub mod security_infos;

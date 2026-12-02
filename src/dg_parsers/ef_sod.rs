@@ -58,8 +58,69 @@ impl types::EFSOD {
                 pad_len = 15
             );
         }
+        #[cfg(feature = "pace")]
+        self.print_signer();
         info!("<d>The signature on this object is not verified.</>");
         info!("");
+    }
+}
+
+#[cfg(all(feature = "cli", feature = "pace"))]
+impl types::EFSOD {
+    fn print_signer(&self) {
+        use crate::dg_parsers::public_keys::{describe_public_key, describe_signer_key};
+
+        if let Some(certificate) = &self.signer.certificate {
+            info!(
+                "{:>pad_len$} <yellow>{}</>",
+                "Signer",
+                certificate.subject,
+                pad_len = 15
+            );
+            if let Some(public_key) = &certificate.public_key {
+                info!(
+                    "{:>pad_len$} <yellow>{}</>",
+                    "Signer key",
+                    describe_public_key(public_key),
+                    pad_len = 15
+                );
+            }
+            if let (Some(not_before), Some(not_after)) =
+                (&certificate.not_before, &certificate.not_after)
+            {
+                info!(
+                    "{:>pad_len$} <yellow>{} to {}</>",
+                    "Valid",
+                    not_before,
+                    not_after,
+                    pad_len = 15
+                );
+            }
+            info!(
+                "{:>pad_len$} <yellow>{}</>",
+                "Issued by",
+                certificate.issuer,
+                pad_len = 15
+            );
+            let mut issuer_signature = certificate.signature.algorithm.clone();
+            if let Some(key) = describe_signer_key(&certificate.signature) {
+                issuer_signature.push_str(&format!(", {}", key));
+            }
+            info!(
+                "{:>pad_len$} <yellow>{}</>",
+                "Issuer signed",
+                issuer_signature,
+                pad_len = 15
+            );
+        }
+        if let Some(signature) = &self.signer.signature {
+            info!(
+                "{:>pad_len$} <yellow>{}</>",
+                "Signature",
+                signature.algorithm,
+                pad_len = 15
+            );
+        }
     }
 }
 
@@ -123,6 +184,8 @@ fn parse_lds_security_object(e_content: &[u8]) -> Option<types::EFSOD> {
     return Some(types::EFSOD {
         hash_algorithm,
         data_group_hashes,
+        #[cfg(feature = "pace")]
+        signer: Default::default(),
     });
 }
 
@@ -154,13 +217,19 @@ pub fn parser(
         }
     };
 
-    let result = match parse_lds_security_object(&e_content) {
+    #[cfg_attr(not(feature = "pace"), allow(unused_mut))]
+    let mut result = match parse_lds_security_object(&e_content) {
         Some(result) => result,
         None => {
             warn!("Could not parse {}'s LDSSecurityObject.", data_group.name);
             return None;
         }
     };
+    // Who signed it, read from the SignedData around the hashes.
+    #[cfg(feature = "pace")]
+    {
+        result.signer = crate::dg_parsers::certificates::parse_sod_signer(&base_tlv);
+    }
     debug!("EF.SOD: {:02x?}", result);
 
     if print_data {

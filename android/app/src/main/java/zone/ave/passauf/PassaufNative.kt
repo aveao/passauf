@@ -260,6 +260,11 @@ data class DocumentReport(
     val authentication: AuthenticationReport? = null,
     val chipAuthentication: ChipAuthenticationReport? = null,
     val integrity: IntegrityReport? = null,
+    /**
+     * The cryptography the document uses, with algorithm and key size, gathered
+     * from across its files. As the document describes itself; nothing is verified.
+     */
+    val cryptography: List<CryptographyEntry> = emptyList(),
     /** Absent when the document had no EF.CardAccess. */
     val cardAccessCheck: CardAccessCheckReport? = null,
     val document: DocumentDetails? = null,
@@ -299,6 +304,16 @@ data class IntegrityReport(
     val mismatched: List<Long> = emptyList(),
     val unchecked: List<Long> = emptyList(),
     val missingFromEfCom: List<Long> = emptyList(),
+)
+
+@Serializable
+data class CryptographyEntry(
+    /** E.g. "PACE", "Chip Authentication key", "Country Signing CA key". */
+    val mechanism: String,
+    /** Algorithm and size. */
+    val description: String,
+    /** The file it was read from. */
+    val source: String,
 )
 
 /**

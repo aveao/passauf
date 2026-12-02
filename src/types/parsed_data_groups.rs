@@ -83,6 +83,10 @@ pub struct EFSOD {
     // ICAO 9303 part 10, edition 8, 4.6.2
     pub hash_algorithm: crate::icao9303::DocumentHashAlgorithm,
     pub data_group_hashes: Vec<DataGroupHash>,
+    /// The Document Signer's certificate and signature, as far as they say who
+    /// signed with which key. Neither is verified.
+    #[cfg(feature = "pace")]
+    pub signer: crate::dg_parsers::certificates::SodSigner,
 }
 
 #[cfg(feature = "pace")]
@@ -126,6 +130,14 @@ impl EFDG14 {
             &self.security_infos,
         );
     }
+}
+
+#[cfg(feature = "pace")]
+#[derive(Debug)]
+pub struct EFDG15 {
+    // ICAO 9303 part 10, edition 8, 4.7.15
+    /// The Active Authentication public key.
+    pub public_key: crate::dg_parsers::public_keys::PublicKey,
 }
 
 #[derive(Debug)]
@@ -177,6 +189,8 @@ pub enum ParsedDataGroup {
     EFCardSecurity(EFCardSecurity),
     #[cfg(feature = "pace")]
     EFDG14(EFDG14),
+    #[cfg(feature = "pace")]
+    EFDG15(EFDG15),
     EFDG1(EFDG1),
     EFDG2_3_4(EFDG2_3_4),
     EFDG5(EFDG5),

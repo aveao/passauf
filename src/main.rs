@@ -167,6 +167,24 @@ fn print_integrity_summary(integrity: &session::Integrity) {
     }
 }
 
+/// List the cryptography the document uses, gathered from across its files.
+#[cfg(feature = "pace")]
+fn print_cryptography(read: &session::DocumentRead) {
+    let entries = passauf::inventory::cryptography(read);
+    if entries.is_empty() {
+        return;
+    }
+    info!("");
+    info!("Cryptography, as the document describes itself:");
+    for entry in entries.iter() {
+        info!(
+            "  <yellow>{}</>: {} <d>({})</>",
+            entry.mechanism, entry.description, entry.source
+        );
+    }
+    info!("<d>Read, not verified: a forged document can describe itself however it likes.</>");
+}
+
 fn main() {
     let args = CliArgs::parse();
 
@@ -246,6 +264,8 @@ fn main() {
     }
 
     print_integrity_summary(&result.integrity);
+    #[cfg(feature = "pace")]
+    print_cryptography(&result);
 
     drop(smartcard);
 }

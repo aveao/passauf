@@ -57,7 +57,7 @@ impl AccessKey {
 #[derive(Debug, Clone)]
 pub struct ReadOptions {
     pub access_key: AccessKey,
-    /// Read the data groups that hold images (DG2/3/4, DG5, DG15) as well.
+    /// Read the data groups that hold images (DG2/3/4 and DG5) as well.
     /// These are much larger than the rest, so a read that only wants the
     /// printed details is considerably quicker without them.
     pub read_binary_files: bool,
@@ -547,12 +547,15 @@ where
 
     let (mut sm, authentication) = match pace_result {
         Some((mut sm, pending, algorithm)) => {
+            // Still at the master file, and secure messaging is up, so this is
+            // the one moment EF.CardSecurity can be read. It is where ICAO 9303
+            // p11 Appendix I takes the PACE-CAM key from, and a document can
+            // publish a key here that DG14 never mentions. It is read after any
+            // PACE, not only CAM, since it lists the document's cryptography and
+            // is a signed copy of EF.CardAccess. A document without one answers
+            // "not found" under secure messaging, which leaves the session up.
             #[cfg(feature = "pace")]
-            if let Some(pending) = pending {
-                // Still at the master file, and secure messaging is up, so this
-                // is the one moment EF.CardSecurity can be read. It is where
-                // ICAO 9303 p11 Appendix I takes the PACE-CAM key from, and a
-                // document can publish a key here that DG14 never mentions.
+            {
                 progress(Progress::ReadingFile("EF.CardSecurity"));
                 let card_security = read_one_file(
                     smartcard,
@@ -561,23 +564,25 @@ where
                     Some(&mut sm),
                 )?;
 
-                chip_authentication = match card_security.parsed {
-                    Some(ParsedDataGroup::EFCardSecurity(ref parsed)) => {
-                        verify_chip_authentication(
-                            &pending,
-                            &parsed.chip_authentication_public_keys(),
-                            "EF.CardSecurity",
-                        )
+                if let Some(pending) = pending {
+                    chip_authentication = match card_security.parsed {
+                        Some(ParsedDataGroup::EFCardSecurity(ref parsed)) => {
+                            verify_chip_authentication(
+                                &pending,
+                                &parsed.chip_authentication_public_keys(),
+                                "EF.CardSecurity",
+                            )
+                        }
+                        _ => ChipAuthentication::NoKeyAvailable,
+                    };
+
+                    // Not settled yet, so DG14 gets a turn once we are inside LDS1.
+                    if !matches!(chip_authentication, ChipAuthentication::Passed { .. }) {
+                        pending_chip_authentication = Some(pending);
                     }
-                    _ => ChipAuthentication::NoKeyAvailable,
-                };
+                }
 
                 files.push(card_security);
-
-                // Not settled yet, so DG14 gets a turn once we are inside LDS1.
-                if !matches!(chip_authentication, ChipAuthentication::Passed { .. }) {
-                    pending_chip_authentication = Some(pending);
-                }
             }
             #[cfg(not(feature = "pace"))]
             let _ = pending;
@@ -1000,12 +1005,6 @@ where
     });
 }
 
-/// Complete a PACE-CAM check against the keys a file offers.
-///
-/// A pass proves the chip holds the private key for the Chip Authentication key
-/// it presented. It does not prove that key belongs to a genuine document:
-/// ICAO 9303 p11 section 4.4.3.5.2 requires Passive Authentication alongside
-/// CAM for that, and while EF.SOD's hashes are checked, its signature is not.
 /// Hold EF.CardAccess against the signed files that repeat it, and warn about
 /// anything that does not line up.
 ///
@@ -1149,6 +1148,12 @@ fn compare_card_access(
     };
 }
 
+/// Complete a PACE-CAM check against the keys a file offers.
+///
+/// A pass proves the chip holds the private key for the Chip Authentication key
+/// it presented. It does not prove that key belongs to a genuine document:
+/// ICAO 9303 p11 section 4.4.3.5.2 requires Passive Authentication alongside
+/// CAM for that, and while EF.SOD's hashes are checked, its signature is not.
 #[cfg(feature = "pace")]
 fn verify_chip_authentication(
     pending: &crate::pace::PendingChipAuthentication,
@@ -1396,6 +1401,8 @@ mod tests {
                     hash,
                 })
                 .collect(),
+            #[cfg(feature = "pace")]
+            signer: Default::default(),
         };
     }
 

@@ -268,9 +268,14 @@ pub static DATA_GROUPS: [DataGroup; 22] = [
         pace_only: false,
         eac_only: false,
         in_lds1: true,
+        #[cfg(feature = "pace")]
+        parser: dg_parsers::ef_dg15::parser,
+        #[cfg(not(feature = "pace"))]
         parser: dg_parsers::generic::parser,
         dumper: dg_parsers::generic::dumper,
-        is_binary: true,
+        // A key, a few hundred bytes at most, and what the document's Active
+        // Authentication strength is read from, so it is read every time.
+        is_binary: false,
     },
     DataGroup {
         name: "EF.DG16",

@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import zone.ave.passauf.CryptographyEntry
 import zone.ave.passauf.Detail
 import zone.ave.passauf.DocumentDetails
 import zone.ave.passauf.DocumentReport
@@ -199,6 +200,10 @@ fun ResultScreen(
         // ground in two lines for anyone not scrolling this far.
         if (report.ok) {
             item { ValidationCard(report) }
+        }
+
+        if (report.cryptography.isNotEmpty()) {
+            item { CryptographyCard(report.cryptography) }
         }
 
         if (report.files.isNotEmpty()) {
@@ -741,6 +746,41 @@ private fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> U
                 Icon(Icons.Default.DeleteForever, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("Delete them now")
+            }
+        }
+    }
+}
+
+/**
+ * Which algorithms and key sizes the document relies on, one row per mechanism.
+ *
+ * Facts only, no verdicts: what counts as strong enough changes, and someone checking
+ * whether their document uses a given kind of key needs the kind, not a ruling.
+ */
+@Composable
+private fun CryptographyCard(entries: List<CryptographyEntry>) {
+    Card {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Cryptography", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "What the document says it uses. These are read, not verified.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            entries.forEach { entry ->
+                Column {
+                    Text(
+                        entry.mechanism,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(entry.description, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "From ${entry.source}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

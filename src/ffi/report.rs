@@ -35,6 +35,10 @@ pub struct Report {
     pub chip_authentication: Option<ChipAuthenticationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integrity: Option<IntegrityReport>,
+    /// Every cryptographic mechanism the document uses, with algorithm and key
+    /// size, gathered from across its files. As the document describes itself:
+    /// nothing here is verified.
+    pub cryptography: Vec<CryptographyEntry>,
     /// Whether EF.CardAccess agrees with the signed files that repeat it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card_access_check: Option<CardAccessCheckReport>,
@@ -95,6 +99,17 @@ pub struct IntegrityReport {
     pub mismatched: Vec<u64>,
     pub unchecked: Vec<u64>,
     pub missing_from_ef_com: Vec<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CryptographyEntry {
+    /// E.g. "PACE", "Chip Authentication key", "Country Signing CA key".
+    pub mechanism: String,
+    /// Algorithm and size.
+    pub description: String,
+    /// The file it was read from.
+    pub source: String,
 }
 
 #[derive(Serialize)]
@@ -228,6 +243,7 @@ pub fn build(read: &DocumentRead, log: Vec<String>) -> Report {
         authentication: read.authentication.as_ref().map(authentication),
         chip_authentication: Some(chip_authentication(&read.chip_authentication)),
         integrity: Some(integrity(&read.integrity)),
+        cryptography: cryptography(read),
         card_access_check: card_access_check(&read.card_access_check),
         document: Some(document(read)),
         files: read.files.iter().map(file).collect(),
@@ -273,6 +289,23 @@ fn chip_authentication(chip_authentication: &ChipAuthentication) -> ChipAuthenti
             curve: None,
         },
     };
+}
+
+#[cfg(feature = "pace")]
+fn cryptography(read: &DocumentRead) -> Vec<CryptographyEntry> {
+    return crate::inventory::cryptography(read)
+        .into_iter()
+        .map(|entry| CryptographyEntry {
+            mechanism: entry.mechanism,
+            description: entry.description,
+            source: entry.source,
+        })
+        .collect();
+}
+
+#[cfg(not(feature = "pace"))]
+fn cryptography(_read: &DocumentRead) -> Vec<CryptographyEntry> {
+    return vec![];
 }
 
 fn card_access_check(check: &CardAccessCheck) -> Option<CardAccessCheckReport> {
@@ -730,6 +763,8 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
                     session::hex(&data_group_hash.hash),
                 ));
             }
+            #[cfg(feature = "pace")]
+            details.extend(signer_details(&security_object.signer));
         }
         ParsedDataGroup::EFDG1(dg1) => {
             // The zone laid out in the rows it is printed as rather than as one run of
@@ -781,6 +816,40 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
         }
         #[cfg(feature = "pace")]
         ParsedDataGroup::EFDG14(dg14) => details = security_info_details(&dg14.security_infos),
+        #[cfg(feature = "pace")]
+        ParsedDataGroup::EFDG15(dg15) => details.push(Detail::new(
+            "Active Authentication key",
+            crate::dg_parsers::public_keys::describe_public_key(&dg15.public_key),
+        )),
+    }
+    return details;
+}
+
+/// The Document Signer's certificate and signature, as EF.SOD carries them.
+#[cfg(feature = "pace")]
+fn signer_details(signer: &crate::dg_parsers::certificates::SodSigner) -> Vec<Detail> {
+    use crate::dg_parsers::public_keys::{describe_public_key, describe_signer_key};
+
+    let mut details = vec![];
+    if let Some(certificate) = &signer.certificate {
+        details.push(Detail::new("Document Signer", certificate.subject.clone()));
+        if let Some(public_key) = &certificate.public_key {
+            details.push(Detail::new(
+                "Document Signer key",
+                describe_public_key(public_key),
+            ));
+        }
+        details.extend(Detail::optional("Valid from", &certificate.not_before));
+        details.extend(Detail::optional("Valid until", &certificate.not_after));
+        details.push(Detail::new("Issued by", certificate.issuer.clone()));
+        let mut issuer_signature = certificate.signature.algorithm.clone();
+        if let Some(key) = describe_signer_key(&certificate.signature) {
+            issuer_signature.push_str(&format!(", {}", key));
+        }
+        details.push(Detail::new("Issuer's signature", issuer_signature));
+    }
+    if let Some(signature) = &signer.signature {
+        details.push(Detail::new("Signature", signature.algorithm.clone()));
     }
     return details;
 }
@@ -879,6 +948,13 @@ mod tests {
                 unchecked: vec![],
                 missing_from_ef_com: vec![],
             }),
+            cryptography: vec![CryptographyEntry {
+                mechanism: "PACE".to_string(),
+                description: "PACE-ECDH-Generic Mapping with AES-CBC-CMAC-128 on \
+                              BrainpoolP256r1 (domain parameter 13)"
+                    .to_string(),
+                source: "EF.CardAccess".to_string(),
+            }],
             card_access_check: Some(CardAccessCheckReport {
                 status: "matches".to_string(),
                 sources: vec!["DG14".to_string()],
@@ -918,6 +994,8 @@ mod tests {
             "\"hashAlgorithm\"",
             "\"missingFromEfCom\"",
             "\"cardAccessCheck\"",
+            "\"cryptography\"",
+            "\"mechanism\"",
             "\"missingFromCardAccess\"",
             "\"document\"",
             "\"surname\"",

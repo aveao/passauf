@@ -68,24 +68,6 @@ const NAMED_CURVES: &[(&str, EcCurve)] = &[
     ("1.3.36.3.3.2.8.1.1.13", EcCurve::BrainpoolP512r1),
 ];
 
-/// ECDSA signature algorithms, as ActiveAuthenticationInfo names them.
-///
-/// ICAO 9303 p11 section 9.2.4 asks for TR-03111's identifiers, which are the
-/// `ecdsa-plain-*` ones, but X9.62's are what a good many documents carry.
-const SIGNATURE_ALGORITHMS: &[(&str, &str)] = &[
-    ("1.2.840.10045.4.1", "ECDSA with SHA-1"),
-    ("1.2.840.10045.4.3.1", "ECDSA with SHA-224"),
-    ("1.2.840.10045.4.3.2", "ECDSA with SHA-256"),
-    ("1.2.840.10045.4.3.3", "ECDSA with SHA-384"),
-    ("1.2.840.10045.4.3.4", "ECDSA with SHA-512"),
-    ("0.4.0.127.0.7.1.1.4.1.1", "ECDSA (plain) with SHA-1"),
-    ("0.4.0.127.0.7.1.1.4.1.2", "ECDSA (plain) with SHA-224"),
-    ("0.4.0.127.0.7.1.1.4.1.3", "ECDSA (plain) with SHA-256"),
-    ("0.4.0.127.0.7.1.1.4.1.4", "ECDSA (plain) with SHA-384"),
-    ("0.4.0.127.0.7.1.1.4.1.5", "ECDSA (plain) with SHA-512"),
-    ("0.4.0.127.0.7.1.1.4.1.6", "ECDSA (plain) with RIPEMD-160"),
-];
-
 /// A TLV's children, or none for a primitive.
 ///
 /// `helpers::get_tlv_constructed_value` panics on a primitive, which a document
@@ -496,7 +478,7 @@ pub fn identify_curve(public_key: &[u8]) -> Option<EcCurve> {
 }
 
 /// Name a standardized domain parameter ID.
-fn describe_parameter_id(parameter_id: u64) -> String {
+pub fn describe_parameter_id(parameter_id: u64) -> String {
     // TR-03110 Part 3 A.2.1.1: "Usage of the standardized domain parameter IDs
     // 0, 8 and 9 is deprecated."
     let deprecated = if matches!(parameter_id, 0 | 8 | 9) {
@@ -550,15 +532,6 @@ pub fn describe_domain_parameters(
     };
 }
 
-/// Name a signature algorithm, falling back to its dotted form.
-pub fn describe_signature_algorithm(oid_bytes: &[u8]) -> String {
-    let oid = format_oid(oid_bytes);
-    return match SIGNATURE_ALGORITHMS.iter().find(|(known, _)| *known == oid) {
-        Some((_, name)) => name.to_string(),
-        None => oid,
-    };
-}
-
 /// Format a file identifier the way the standards write them, e.g. `011C`.
 fn format_file_id(bytes: &[u8]) -> String {
     return bytes.iter().map(|byte| format!("{:02X}", byte)).collect();
@@ -591,7 +564,7 @@ pub fn describe_security_info(security_info: &SecurityInfo) -> (String, String) 
         ),
         SecurityInfoContent::ActiveAuthentication(info) => format!(
             "{}, version {}",
-            describe_signature_algorithm(&info.signature_algorithm),
+            crate::dg_parsers::public_keys::describe_signature_algorithm(&info.signature_algorithm),
             info.version
         ),
         SecurityInfoContent::ChipAuthentication(info) => {
@@ -905,7 +878,9 @@ mod tests {
             SecurityInfoContent::ActiveAuthentication(aa) => {
                 assert_eq!(aa.version, 1);
                 assert_eq!(
-                    describe_signature_algorithm(&aa.signature_algorithm),
+                    crate::dg_parsers::public_keys::describe_signature_algorithm(
+                        &aa.signature_algorithm
+                    ),
                     "ECDSA with SHA-256"
                 );
             }
