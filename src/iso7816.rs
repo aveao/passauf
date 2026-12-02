@@ -34,6 +34,9 @@ const MAX_SECURE_READ: u16 = 0xDF;
 #[repr(u8)]
 pub enum Command {
     ReadBinary = 0xB0,
+    /// READ BINARY with the offset in a DO'54' instead of P1-P2, for files past
+    /// 32 767 bytes (ICAO 9303 p10 section 3.6.6). Still only a read.
+    ReadBinaryOffset = 0xB1,
     SelectFile = 0xA4,
     GetChallenge = 0x84,
     ExternalAuthentication = 0x82,
@@ -119,7 +122,7 @@ pub enum ExchangeError {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SmError {
     /// The response does not hold the data objects of ICAO 9303 p11 section 9.8.4,
-    /// [DO'87'] [DO'99'] DO'8E', in that order and each at most once.
+    /// [DO'85' or DO'87'] [DO'99'] DO'8E', in that order and each at most once.
     Malformed,
     /// The response carries data, or a status the read would act on, but no MAC.
     MissingMac,
@@ -127,11 +130,8 @@ pub enum SmError {
     MacMismatch,
     /// DO'99' authenticates a different status than the one the response ends with.
     StatusMismatch,
-    /// DO'87' does not decrypt to padded data.
+    /// DO'85' or DO'87' does not decrypt to padded data.
     BadCryptogram,
-    /// The response uses DO'85', which only answers odd INS commands, and passauf
-    /// sends none of those.
-    Unsupported,
 }
 
 impl std::fmt::Display for SmError {
@@ -144,7 +144,6 @@ impl std::fmt::Display for SmError {
                 "the status it authenticates differs from the status it ends with"
             }
             SmError::BadCryptogram => "its encrypted data does not decrypt to padded data",
-            SmError::Unsupported => "it uses DO'85', which passauf does not support",
         });
     }
 }
@@ -283,24 +282,28 @@ impl ApduCommand {
             // Only very few commands in ISO 7816-4 have odd INS numbers.
             // In this context we only use even commands so far, so having only DO'87' may be enough.
 
-            // If instruction is an even number
-            if self.ins % 2 == 0 {
-                let encrypted_data = sm.encrypt(&padded_data);
-                debug!("encrypted_data: {:02x?}", encrypted_data);
+            let encrypted_data = sm.encrypt(&padded_data);
+            debug!("encrypted_data: {:02x?}", encrypted_data);
+            let do_tlv = if self.ins % 2 == 0 {
                 // Tag is 0x87, "Padding-content indicator byte followed by cryptogram".
-                let tag = ber::Tag::try_from(0x87).unwrap();
-                // Value in DO'87' is data prepended with the Padding-content indicator byte.
                 // 0x01 is padding method 2 according to ISO 7816-4-2020+A1-2023, Table 53.
                 let value = vec![[0x01].as_slice(), &encrypted_data].concat();
-
-                let do_87_tlv = ber::Tlv::new(tag, ber::Value::Primitive(value)).unwrap();
-                debug!("do_87_tlv: {:02x?}", do_87_tlv);
-                secure_data.extend_from_slice(&do_87_tlv.to_vec());
-            // If instruction is an odd number
+                ber::Tlv::new(
+                    ber::Tag::try_from(0x87).unwrap(),
+                    ber::Value::Primitive(value),
+                )
             } else {
-                // Tag is 0x85, "Cryptogram (plain value encoded in ber-tlv, but not including SM DOs)".
-                panic!("DO'85' is not implemented.");
+                // Tag is 0x85, "Cryptogram (plain value encoded in ber-tlv, but not
+                // including SM DOs)". No padding-content indicator: the padding is
+                // always method 2.
+                ber::Tlv::new(
+                    ber::Tag::try_from(0x85).unwrap(),
+                    ber::Value::Primitive(encrypted_data),
+                )
             }
+            .unwrap();
+            debug!("do_tlv: {:02x?}", do_tlv);
+            secure_data.extend_from_slice(&do_tlv.to_vec());
         }
 
         if self.max_resp_len != 0 {
@@ -499,17 +502,33 @@ pub fn select_and_read_file(
     loop {
         let offset = total_data.len();
         // P1 bit 8 set means P1 names a short EF, not the high byte of an offset, so
-        // this form of READ BINARY cannot reach past 32 767.
-        if offset > 0x7FFF {
-            warn!(
-                "{} is larger than 32 KiB, and passauf cannot read that far yet.",
-                dg_info.name
-            );
-            return Ok(None);
-        }
-        let mut apdu = apdu_read_binary(offset as u16, bytes_to_read);
+        // plain READ BINARY stops at 32 767 and the odd INS form takes over from
+        // there (ICAO 9303 p10 section 3.6.6). Some documents will not let the two
+        // overlap, so the plain form is never asked past that line either.
+        let extended = offset > 0x7FFF;
+        let mut apdu = if extended {
+            // The data comes back inside a DO'53', whose header Le has to cover.
+            let header = if bytes_to_read < 0x80 { 2 } else { 3 };
+            apdu_read_binary_at_offset(offset, bytes_to_read + header)
+        } else {
+            apdu_read_binary(offset as u16, min(bytes_to_read, (0x8000 - offset) as u16))
+        };
         let (apdu_data, status_code) = apdu.secure_exchange(smartcard, false, sm.as_deref_mut())?;
         let sw1 = (status_code >> 8) as u8;
+        let apdu_data = if extended && !apdu_data.is_empty() {
+            match unwrap_offset_read(&apdu_data) {
+                Some(data) => data,
+                None => {
+                    warn!(
+                        "{} answered a read past 32 KiB without the DO'53' it belongs in.",
+                        dg_info.name
+                    );
+                    return Ok(None);
+                }
+            }
+        } else {
+            apdu_data
+        };
 
         if sw1 != 0x90 && sw1 != 0x61 {
             debug!(
@@ -571,7 +590,12 @@ pub fn select_and_read_file(
             (0x61, available) => available as usize,
             _ => usize::from(MAX_SECURE_READ),
         };
-        bytes_to_read = min(min(available, remaining), usize::from(MAX_SECURE_READ)) as u16;
+        // Past 32 767 the DO'53' header takes up to three bytes of what fits.
+        let most = match total_data.len() > 0x7FFF {
+            true => usize::from(MAX_SECURE_READ) - 3,
+            false => usize::from(MAX_SECURE_READ),
+        };
+        bytes_to_read = min(min(available, remaining), most) as u16;
     }
     debug!("Read file ({:?}b)", total_data.len());
     // The bytes themselves are the document: a face, a name, a date of birth. Knowing a
@@ -677,17 +701,15 @@ pub fn unwrap_secure_response(
     }
 
     let objects = split_sm_objects(body)?;
-    if objects.iter().any(|object| object.tag == 0x85) {
-        return Err(SmError::Unsupported);
-    }
 
-    // [DO'87'] [DO'99'] DO'8E', in that order, each at most once, and nothing else.
+    // [DO'85' or DO'87'] [DO'99'] DO'8E', in that order, each at most once, and
+    // nothing else. DO'85' answers an odd INS, DO'87' an even one.
     let tags: Vec<u8> = objects.iter().map(|object| object.tag).collect();
-    let (do_87, do_99, do_8e) = match tags.as_slice() {
+    let (data_object, do_99, do_8e) = match tags.as_slice() {
         [0x8E] => (None, None, &objects[0]),
-        [0x87, 0x8E] => (Some(&objects[0]), None, &objects[1]),
+        [0x85 | 0x87, 0x8E] => (Some(&objects[0]), None, &objects[1]),
         [0x99, 0x8E] => (None, Some(&objects[0]), &objects[1]),
-        [0x87, 0x99, 0x8E] => (Some(&objects[0]), Some(&objects[1]), &objects[2]),
+        [0x85 | 0x87, 0x99, 0x8E] => (Some(&objects[0]), Some(&objects[1]), &objects[2]),
         tags if !tags.contains(&0x8E) => return Err(SmError::MissingMac),
         _ => return Err(SmError::Malformed),
     };
@@ -708,14 +730,20 @@ pub fn unwrap_secure_response(
         }
     }
 
-    let Some(do_87) = do_87 else {
+    let Some(data_object) = data_object else {
         return Ok(vec![]);
     };
-    // The first byte is the padding-content indicator. ICAO 9303 only allows 0x01,
-    // padding method 2.
-    let value = &body[do_87.value.clone()];
-    let Some((&0x01, cryptogram)) = value.split_first() else {
-        return Err(SmError::BadCryptogram);
+    let value = &body[data_object.value.clone()];
+    let cryptogram = if data_object.tag == 0x87 {
+        // The first byte is the padding-content indicator. ICAO 9303 only allows
+        // 0x01, padding method 2.
+        let Some((&0x01, cryptogram)) = value.split_first() else {
+            return Err(SmError::BadCryptogram);
+        };
+        cryptogram
+    } else {
+        // DO'85' has no indicator; its padding is always method 2.
+        value
     };
     if cryptogram.is_empty() {
         return Err(SmError::BadCryptogram);
@@ -813,6 +841,39 @@ pub fn apdu_read_binary(offset: u16, bytes_to_read: u16) -> ApduCommand {
         data: vec![],
         max_resp_len: bytes_to_read,
     };
+}
+
+/// READ BINARY at an offset past what P1-P2 can hold (ICAO 9303 p10 section 3.6.6).
+///
+/// The offset goes in a DO'54' as short as it can be, and the answer comes back
+/// wrapped in a DO'53', which `bytes_to_read` has to leave room for.
+pub fn apdu_read_binary_at_offset(offset: usize, bytes_to_read: u16) -> ApduCommand {
+    let offset_bytes = (offset as u32).to_be_bytes();
+    let first = offset_bytes
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(offset_bytes.len() - 1);
+    let significant = &offset_bytes[first..];
+    return ApduCommand {
+        cla: 0,
+        ins: Command::ReadBinaryOffset as u8,
+        // Zero in both: the currently selected EF.
+        p1: 0,
+        p2: 0,
+        data: [&[0x54, significant.len() as u8][..], significant].concat(),
+        max_resp_len: bytes_to_read,
+    };
+}
+
+/// The data inside the DO'53' an odd INS READ BINARY answers with.
+fn unwrap_offset_read(response: &[u8]) -> Option<Vec<u8>> {
+    if *response.first()? != 0x53 {
+        return None;
+    }
+    let (field_length, length) = helpers::asn1_parse_len(response.get(1..)?)?;
+    let start = 1 + usize::from(field_length);
+    let end = start.checked_add(usize::try_from(length).ok()?)?;
+    return Some(response.get(start..end)?.to_vec());
 }
 
 pub fn apdu_get_challenge() -> ApduCommand {
@@ -1169,7 +1230,7 @@ mod tests {
             // A length running past the end.
             (&[0x87, 0x10, 0x01], SmError::Malformed),
             (&[0x87], SmError::Malformed),
-            (&[0x85, 0x00, 0x8E, 0x00], SmError::Unsupported),
+            (&[0x85, 0x00, 0x85, 0x00, 0x8E, 0x00], SmError::Malformed),
             // Out of order.
             (&[0x8E, 0x00, 0x99, 0x02, 0x90, 0x00], SmError::Malformed),
             // Twice.
@@ -1229,19 +1290,47 @@ mod tests {
             if apdu[1] == Command::SelectFile as u8 {
                 return Some(vec![0x90, 0x00]);
             }
-            assert_eq!(apdu[1], Command::ReadBinary as u8);
-            let offset = usize::from(u16::from_be_bytes([apdu[2], apdu[3]]));
-            assert!(
-                offset <= 0x7FFF,
-                "offset {:X} would select by short EF",
-                offset
-            );
-            let wanted = match apdu[4] {
+            let wanted = |le: u8| match le {
                 0 => 256,
                 length => usize::from(length),
             };
-            let end = min(offset + wanted, file.len());
-            let mut response = file[offset.min(end)..end].to_vec();
+            let mut response = if apdu[1] == Command::ReadBinary as u8 {
+                let offset = usize::from(u16::from_be_bytes([apdu[2], apdu[3]]));
+                assert!(
+                    offset <= 0x7FFF,
+                    "offset {:X} would select by short EF",
+                    offset
+                );
+                let end = min(offset + wanted(apdu[4]), file.len());
+                // Documents that will not let the two forms overlap.
+                assert!(end <= 0x8000, "plain READ BINARY past 32 767");
+                file[offset.min(end)..end].to_vec()
+            } else {
+                assert_eq!(apdu[1], Command::ReadBinaryOffset as u8);
+                // CLA INS P1 P2 Lc 54 L offset... Le
+                let lc = usize::from(apdu[4]);
+                let data = &apdu[5..5 + lc];
+                assert_eq!(data[0], 0x54);
+                let offset = data[2..]
+                    .iter()
+                    .fold(0usize, |offset, byte| (offset << 8) | usize::from(*byte));
+                assert!(
+                    offset > 0x7FFF,
+                    "odd INS for an offset plain READ BINARY reaches"
+                );
+                let le = wanted(apdu[5 + lc]);
+                let end = min(offset + le - 3, file.len());
+                let chunk = &file[offset.min(end)..end];
+                let mut wrapped = vec![0x53];
+                if chunk.len() < 0x80 {
+                    wrapped.push(chunk.len() as u8);
+                } else {
+                    wrapped.extend_from_slice(&[0x81, chunk.len() as u8]);
+                }
+                wrapped.extend_from_slice(chunk);
+                assert!(wrapped.len() <= le, "the DO'53' overran Le");
+                wrapped
+            };
             response.extend_from_slice(&[0x90, 0x00]);
             return Some(response);
         });
@@ -1260,6 +1349,60 @@ mod tests {
             select_and_read_file(&mut card, some_file(), None),
             Ok(Some(file))
         );
+    }
+
+    /// Past 32 767 bytes plain READ BINARY would select a file by short EF instead,
+    /// so the rest comes through the odd INS form.
+    #[test]
+    fn reads_a_file_past_32_kib() {
+        let length = 40_000usize;
+        let body: Vec<u8> = (0..length).map(|i| (i * 7) as u8).collect();
+        let header = vec![0x75, 0x82, (length >> 8) as u8, length as u8];
+        let file = [header, body].concat();
+        let mut card = file_card(file.clone());
+        assert_eq!(
+            select_and_read_file(&mut card, some_file(), None),
+            Ok(Some(file))
+        );
+    }
+
+    #[test]
+    fn the_offset_object_is_as_short_as_it_can_be() {
+        assert_eq!(
+            apdu_read_binary_at_offset(0x8000, 0x10).data,
+            vec![0x54, 0x02, 0x80, 0x00]
+        );
+        assert_eq!(
+            apdu_read_binary_at_offset(0x012345, 0x10).data,
+            vec![0x54, 0x03, 0x01, 0x23, 0x45]
+        );
+    }
+
+    /// DO'85' answers an odd INS, with no padding-content indicator.
+    #[test]
+    fn a_sealed_do_85_response_decrypts() {
+        let (mut reader, mut card) = session_pair(SmAlgorithm::Aes128);
+        card.bump_ssc();
+        let cryptogram = card.encrypt(&card.pad(&[0x53, 0x02, 0xAB, 0xCD]));
+        let body = seal(
+            &mut card,
+            [tlv(0x85, &cryptogram), tlv(0x99, &[0x90, 0x00])].concat(),
+        );
+        assert_eq!(
+            unwrap_secure_response(&body, 0x9000, &mut reader),
+            Ok(vec![0x53, 0x02, 0xAB, 0xCD])
+        );
+    }
+
+    #[test]
+    fn an_odd_ins_command_is_sent_in_do_85() {
+        let (mut reader, _) = session_pair(SmAlgorithm::Aes128);
+        let apdu = apdu_read_binary_at_offset(0x8000, 0x10).secure_serialize(&mut reader);
+        // CLA INS P1 P2 Lc, then the first data object.
+        assert_eq!(apdu[1], 0xB1);
+        assert_eq!(apdu[5], 0x85);
+        // 16 bytes of cryptogram, no indicator byte.
+        assert_eq!(apdu[6], 0x10);
     }
 
     /// A success with nothing in it used to be asked for again, forever.
