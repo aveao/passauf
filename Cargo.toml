@@ -24,7 +24,7 @@ serialport = { version = "4.7", optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 bitflags = { version = "2.8", optional = true }
 simplelog = { version = "0.12", features = ["paris"] }
-strum = { version = "0.26", features = ["derive"] }
+strum = { version = "0.28", features = ["derive"] }
 rand = "0.10"
 retail-mac = "0.1.0"
 sha1 = "0.11.0"
