@@ -906,7 +906,7 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
     let mut warnings: Vec<String> = vec![];
 
     for dg_info in types::DATA_GROUPS.iter() {
-        let wanted = dg_info.name.replace(".", "_");
+        let wanted = dump_name(dg_info.name);
         let data = files
             .iter()
             .find(|(name, _)| file_stem_names(name) == wanted)
@@ -934,7 +934,7 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
             let base = Path::new(source)
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| dg_info.name.replace(".", "_"));
+                .unwrap_or_else(|| dump_name(dg_info.name));
             match (dg_info.dumper)(file_data, &parsed, dump_path, &base) {
                 Ok(paths) => dumped = paths,
                 Err(error) => warn!("Could not write {} out again: {}", dg_info.name, error),
@@ -1026,6 +1026,13 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
 ///
 /// Taken from after the last dash rather than by searching for a name inside the string,
 /// because "EF_DG1" is a prefix of "EF_DG11" and the wrong one would win.
+/// The name a file is dumped under: its own name with the characters a filename
+/// cannot carry swapped out. The dot would read as an extension, and the slash in
+/// EF.ATR/INFO as a directory that does not exist, so that dump failed outright.
+fn dump_name(name: &str) -> String {
+    return name.replace(['.', '/'], "_");
+}
+
 fn file_stem_names(filename: &str) -> String {
     let stem = filename.rsplit('/').next().unwrap_or(filename);
     let stem = stem.split('.').next().unwrap_or(stem);
@@ -1058,7 +1065,7 @@ where
         parsed = (dg_info.parser)(file_data, dg_info, options.print);
 
         if let Some(ref dump_path) = options.dump_path {
-            let filename = format!("{}-{}", options.file_prefix, dg_info.name).replace(".", "_");
+            let filename = dump_name(&format!("{}-{}", options.file_prefix, dg_info.name));
             match (dg_info.dumper)(file_data, &parsed, dump_path, &filename) {
                 Ok(paths) => dumped = paths,
                 Err(error) => warn!("Could not write {} out: {}", dg_info.name, error),
@@ -1469,6 +1476,22 @@ mod tests {
             require_pace,
             ..Default::default()
         };
+    }
+
+    /// Every file's dump name is a plain filename, with no directory in it.
+    #[test]
+    fn dump_names_have_no_path_separators() {
+        assert_eq!(dump_name("EF.ATR/INFO"), "EF_ATR_INFO");
+        for dg_info in types::DATA_GROUPS.iter() {
+            let name = dump_name(dg_info.name);
+            assert!(
+                !name.contains(['/', '.']),
+                "{} dumps as {}",
+                dg_info.name,
+                name
+            );
+            assert_eq!(file_stem_names(&format!("L898902C3-{}.bin", name)), name);
+        }
     }
 
     #[test]
