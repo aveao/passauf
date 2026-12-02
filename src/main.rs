@@ -142,7 +142,7 @@ fn print_integrity_summary(integrity: &session::Integrity) {
     } else {
         error!(
             "<red>{} of {} data groups do NOT match EF.SOD</> (DG{}). The document has been \
-             altered, or was read incorrectly.",
+             altered, was read incorrectly, or its issuer made a mistake.",
             integrity.mismatched.len(),
             integrity.checked.len(),
             integrity

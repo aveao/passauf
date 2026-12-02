@@ -8,7 +8,7 @@ It is also a library, and there is an Android app built on it under [`android/`]
 
 In late 2020, I wrote an eMRTD implementation for the [Iceman firmware of Proxmark 3](https://github.com/RfidResearchGroup/proxmark3), supporting only BAC. I have been meaning to support PACE since then, but as PACE requires implementing a lot of additional crypto, I didn't really feel like doing it in C anymore². This is me fulfilling that dream, and hopefully making something that looks nicer in the process.
 
-I did most of the main implementation myself, got re-employed (early 2025), then didn't find time to continue. In mid-2026 I came back to it, threw some LLMs at the task of PACE support, many fixes, EF.SOD validation, and the android app. Not quite done with cleaning up after that (incl. this very README) but the current state here is very workable. The original pre-LLM state exists in the `main` branch still.
+I did most of the main implementation myself, got re-employed (early 2025), then didn't find time to continue. In mid-2026 I came back to it, threw some LLMs at the task of PACE support, many fixes, EF.SOD hash checking, and the android app. Not quite done with cleaning up after that (incl. this very README) but the current state here is very workable. The original pre-LLM state exists in the `main` branch still.
 
 ¹: See Terminology section in infodump.md.
 ²: The codebase was starting to look ugly, the memory management was annoying as always. I also was vary of pulling in libraries for handling BER-TLV or ASN.1, which only made writing code for it more complicated.
@@ -144,7 +144,7 @@ The unsupported curves are the ones with no usable Rust crate behind them. Imple
 
 ### Chip Authentication Mapping
 
-PACE-CAM proves the chip holds the private key belonging to the Chip Authentication key it presents, which a cloned chip cannot do. The chip returns `CA_IC = SK_IC⁻¹ · SK_Map,IC` encrypted under the session key, and passauf checks that `CA_IC · PK_IC` reproduces the mapping key the chip used during PACE.
+PACE-CAM proves the chip holds the private key belonging to the Chip Authentication key it presents, which a chip that merely copies another's files cannot do. The chip returns `CA_IC = SK_IC⁻¹ · SK_Map,IC` encrypted under the session key, and passauf checks that `CA_IC · PK_IC` reproduces the mapping key the chip used during PACE.
 
 `PK_IC` is read from **EF.CardSecurity**, which is where ICAO 9303 part 11 Appendix I takes it from, falling back to **DG14** for documents that publish it only there. This matters in practice: a German Reiseausweis für Ausländer publishes only its *Chip Authentication* key in DG14 and keeps the PACE-CAM key in EF.CardSecurity alone, so checking DG14 first finds nothing to match.
 

@@ -1083,7 +1083,7 @@ fn check_card_access(files: &[FileRead], warnings: &mut Vec<String>) -> CardAcce
             }
             for entry in missing_from_card_access.iter() {
                 let warning = format!(
-                    "EF.CardAccess leaves out {}, which a signed file lists. EF.CardAccess is not \
+                    "EF.CardAccess leaves out {}, which a file meant to be signed lists. EF.CardAccess is not \
                      signed, so this is what removing a PACE option from it would look like, \
                      though it can also be the issuer's mistake.",
                     entry

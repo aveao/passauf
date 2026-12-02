@@ -130,9 +130,10 @@ What is checked:
 - **EF.COM and EF.SOD agree about which data groups exist.** EF.COM is not
   covered by EF.SOD's signature, so a data group quietly dropped from its list
   would otherwise go unnoticed. The app says when the two disagree.
-- **The chip is not a copy**, when the document supports PACE with Chip
-  Authentication Mapping. A pass proves the chip holds the private key belonging
-  to the Chip Authentication key it published.
+- **The chip holds the key it published**, when the document supports PACE with
+  Chip Authentication Mapping. A pass rules out a straight copy of another chip's
+  files, but not a chip that publishes a key of its own: nothing checks that key
+  was issued, because EF.SOD's signature is not verified.
 
 What is **not** checked, and this is the important gap:
 

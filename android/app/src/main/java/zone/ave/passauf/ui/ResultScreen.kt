@@ -551,8 +551,10 @@ private fun ValidationCard(report: DocumentReport) {
                         (chip.curve?.let { " on $it" } ?: ""),
                     detail = "Run as part of ${report.authentication?.algorithm ?: "PACE"}. " +
                         "The chip holds the private key for the key it published in " +
-                        "${chip.source ?: "the document"}, which shows it was not cloned. It " +
-                        "does not show that key is trusted.",
+                        "${chip.source ?: "the document"}, so it is not a straight copy of " +
+                        "another chip's files. A chip that published a key of its own would " +
+                        "pass as well: nothing checks that key was issued, because EF.SOD's " +
+                        "signature is not verified.",
                 )
                 "failed" -> CheckRow(
                     icon = Icons.Default.Cancel,
@@ -589,7 +591,7 @@ private fun ValidationCard(report: DocumentReport) {
                     tint = StatusColors.bad,
                     title = "${integrity.mismatched.size} of ${integrity.checked.size} " +
                         "data groups do not match EF.SOD",
-                    detail = "Altered, or read incorrectly: " +
+                    detail = "Altered, read incorrectly, or an issuer's mistake: " +
                         integrity.mismatched.joinToString(", ") { "DG$it" },
                 )
                 integrity.checked.isEmpty() -> CheckRow(
@@ -620,10 +622,13 @@ private fun ValidationCard(report: DocumentReport) {
                     title = "EF.CardAccess matches ${cardAccess.sources.joinToString(" and ")}",
                     detail = "EF.CardAccess, which PACE options are chosen from, is not signed. " +
                         if (cardAccess.exempt.isEmpty()) {
-                            "Every entry in it is repeated in a signed file, and none is missing."
+                            "Every entry in it is repeated in a file that is meant to be " +
+                                "signed, and none is missing. That file's signature is not " +
+                                "checked either."
                         } else {
-                            "Every entry that a signed file is meant to repeat is there, and " +
-                                "none is missing." + exemptNote(cardAccess.exempt)
+                            "Every entry that a file meant to be signed should repeat is " +
+                                "there, and none is missing. That file's signature is not " +
+                                "checked either." + exemptNote(cardAccess.exempt)
                         },
                 )
                 "differs" -> CheckRow(
@@ -642,7 +647,7 @@ private fun ValidationCard(report: DocumentReport) {
                             append(".")
                         }
                         if (cardAccess.unconfirmed.isNotEmpty()) {
-                            append(" Not repeated in any signed file: ")
+                            append(" Not repeated in any file meant to be signed: ")
                             append(cardAccess.unconfirmed.joinToString("; "))
                             append(".")
                         }
