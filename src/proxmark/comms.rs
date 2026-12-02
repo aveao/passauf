@@ -19,6 +19,12 @@ const RESPONSENG_PREAMBLE_MAGIC: u32 = 0x62334d50; // PM3b
 const COMMANDNG_POSTAMBLE_MAGIC: u16 = 0x3361; // a3
 const RESPONSENG_POSTAMBLE_MAGIC: u16 = 0x3362; // b3
 
+fn unexpected(text: &str) -> Box<dyn std::error::Error> {
+    return Box::new(UnexpectedResponse {
+        additional_text: text.to_string(),
+    });
+}
+
 /// Finds a proxmark connected via USB.
 pub fn find_proxmark_serial_port() -> Option<String> {
     let ports = serialport::available_ports().ok()?;
@@ -108,7 +114,8 @@ pub fn send_command(
     trace!("> command (b): {:02x?}", serial_buf);
 
     clear_input_buffer(port)?;
-    port.write(serial_buf.as_slice())?;
+    // write can stop part way; a command cut short is one the Proxmark waits on forever.
+    port.write_all(serial_buf.as_slice())?;
     return Ok(());
 }
 
@@ -124,32 +131,47 @@ fn get_response(
 
     let mut serial_buf: Vec<u8> = vec![0; CMD_MAX_FRAME_SIZE];
     let mut total_read: usize = 0;
-    let mut expected_length: usize = 1;
+    // Until the header is in, all that is known is that there is one.
+    let mut expected_length: usize = data_offset;
+    let mut header_parsed = false;
     while total_read < expected_length {
-        let read_size = port.read(&mut serial_buf[total_read..])?;
-        if total_read == 0 {
+        let read_size = port.read(&mut serial_buf[total_read..expected_length])?;
+        if read_size == 0 {
+            return Err(unexpected(
+                "The Proxmark stopped sending part way through a response.",
+            ));
+        }
+        total_read += read_size;
+        trace!("Total read: {:?}", &total_read);
+
+        // The header can arrive over more than one read, so it is only looked at once
+        // all of it is here.
+        if !header_parsed && total_read >= data_offset {
+            header_parsed = true;
             // ensure that we're at the start of the response
             let first_four_bytes = &serial_buf[0..4];
             let expected_bytes = RESPONSENG_PREAMBLE_MAGIC.to_le_bytes().to_vec();
             if first_four_bytes != expected_bytes {
-                return Err(Box::new(UnexpectedResponse {
-                    additional_text: format!(
-                        "Data on our location in the serial buf ({:02x?}) does not match preamble ({:02x?}).",
-                        first_four_bytes, expected_bytes
-                    ),
-                }));
+                return Err(unexpected(&format!(
+                    "Data on our location in the serial buf ({:02x?}) does not match preamble ({:02x?}).",
+                    first_four_bytes, expected_bytes
+                )));
             }
 
             // split len and ng, as they're 15 and 1 bit respectively.
             let length_and_ng = u16::from_le_bytes(serial_buf[4..6].try_into()?);
             (data_length, ng) = split_len_and_ng(length_and_ng);
+            if data_length as usize > CMD_MAX_DATA_SIZE {
+                return Err(unexpected(&format!(
+                    "The Proxmark announced {} bytes of data, more than a frame holds.",
+                    data_length
+                )));
+            }
 
             // calculate the expected length so that we can read the entire response.
             // (2 bytes for the crc)
             expected_length = data_offset + (data_length as usize) + 2;
         }
-        total_read += read_size;
-        trace!("Total read: {:?}", &total_read);
     }
     trace!(
         "< response (b, {:?}): {:02x?}",
@@ -187,12 +209,22 @@ fn map_ng_to_packet_response(
     if sent_cmd == Command::HfIso14443BCommand {
         // response_byte (u8) + datalen (u16 LE)
         data_offset += 3;
-        data_length -= 3;
+        data_length = data_length
+            .checked_sub(3)
+            .ok_or_else(|| unexpected("A 14b response too short for its own header."))?;
     }
 
     let data_end = data_offset + data_length as usize;
-    let data = serial_buf[data_offset..data_end].to_vec();
-    let crc = u16::from_le_bytes(serial_buf[data_end..data_end + 2].try_into()?);
+    let data = serial_buf
+        .get(data_offset..data_end)
+        .ok_or_else(|| unexpected("A response longer than its frame."))?
+        .to_vec();
+    let crc = u16::from_le_bytes(
+        serial_buf
+            .get(data_end..data_end + 2)
+            .ok_or_else(|| unexpected("A response longer than its frame."))?
+            .try_into()?,
+    );
 
     if crc != RESPONSENG_POSTAMBLE_MAGIC {
         return Err(Box::new(CRCMismatchError {}));
@@ -225,16 +257,35 @@ fn map_mix_to_packet_response(
     }
 
     // - 24 here as 3x u64s for the args
+    let data_field_length = data_length
+        .checked_sub(24)
+        .ok_or_else(|| unexpected("A MIX response too short to hold its arguments."))?;
     let actual_data_length: u16 = match sent_cmd {
-        Command::HfIso14443AReader => partial_response.arg0 as u16,
-        _ => data_length - 24,
+        // 14a says how much of the data field is the card's answer in arg0, and that
+        // cannot be more than the field holds.
+        Command::HfIso14443AReader => {
+            if partial_response.arg0 > u64::from(data_field_length) {
+                return Err(unexpected(
+                    "The Proxmark said the card answered more than the response holds.",
+                ));
+            }
+            partial_response.arg0 as u16
+        }
+        _ => data_field_length,
     };
 
-    // - 24 here as 3x u64s for the args
-    let data_field_end = data_offset + data_length as usize - 24 as usize;
+    let data_field_end = data_offset + data_field_length as usize;
     let actual_data_end = data_offset + actual_data_length as usize;
-    let data = serial_buf[data_offset..actual_data_end].to_vec();
-    let crc = u16::from_le_bytes(serial_buf[data_field_end..data_field_end + 2].try_into()?);
+    let data = serial_buf
+        .get(data_offset..actual_data_end)
+        .ok_or_else(|| unexpected("A response longer than its frame."))?
+        .to_vec();
+    let crc = u16::from_le_bytes(
+        serial_buf
+            .get(data_field_end..data_field_end + 2)
+            .ok_or_else(|| unexpected("A response longer than its frame."))?
+            .try_into()?,
+    );
 
     if crc != RESPONSENG_POSTAMBLE_MAGIC {
         return Err(Box::new(CRCMismatchError {}));
@@ -251,4 +302,49 @@ fn map_mix_to_packet_response(
         cmd: partial_response.cmd,
         data: data,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A response frame: the header, then `body`, then the postamble, padded out to
+    /// the size get_response reads into.
+    fn frame(length_and_ng: u16, body: &[u8]) -> Vec<u8> {
+        let mut frame = RESPONSENG_PREAMBLE_MAGIC.to_le_bytes().to_vec();
+        frame.extend_from_slice(&length_and_ng.to_le_bytes());
+        frame.extend_from_slice(&[0, 0, 0, 0]); // status, reason, cmd
+        frame.extend_from_slice(body);
+        frame.extend_from_slice(&RESPONSENG_POSTAMBLE_MAGIC.to_le_bytes());
+        frame.resize(CMD_MAX_FRAME_SIZE, 0);
+        return frame;
+    }
+
+    #[test]
+    fn short_responses_are_errors_not_underflows() {
+        // A 14b answer too short for the three bytes it opens with.
+        assert!(
+            map_ng_to_packet_response(frame(2, &[0, 0]), 2, Command::HfIso14443BCommand).is_err()
+        );
+        // A MIX answer too short for its three arguments.
+        assert!(map_mix_to_packet_response(frame(10, &[0; 10]), 10, Command::Ping).is_err());
+    }
+
+    #[test]
+    fn a_14a_length_past_the_data_is_an_error() {
+        // 24 bytes of arguments, arg0 first, claiming 200 bytes of answer in a
+        // response that carries 4.
+        let mut body = vec![0u8; 24];
+        body[0] = 200;
+        body.extend_from_slice(&[1, 2, 3, 4]);
+        assert!(
+            map_mix_to_packet_response(frame(28, &body), 28, Command::HfIso14443AReader).is_err()
+        );
+    }
+
+    #[test]
+    fn a_well_formed_ng_response_still_parses() {
+        let response = map_ng_to_packet_response(frame(3, &[7, 8, 9]), 3, Command::Ping).unwrap();
+        assert_eq!(response.data, vec![7, 8, 9]);
+    }
 }

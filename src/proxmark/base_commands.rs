@@ -39,11 +39,12 @@ pub fn check_capabilities(
     let response = send_and_get_command(port, Command::Capabilities, &vec![], true)?;
 
     check_response_status(response.status)?;
-    if response.data[0] != SUPPORTED_CAPABILITIES_VERSION {
+    let version = response.data.first().copied();
+    if version != Some(SUPPORTED_CAPABILITIES_VERSION) {
         return Err(Box::new(UnexpectedResponse {
             additional_text: format!(
-                "Supported capabilities ({}) does not match our supported version ({}).",
-                response.data[0], SUPPORTED_CAPABILITIES_VERSION
+                "Supported capabilities ({:?}) does not match our supported version ({}).",
+                version, SUPPORTED_CAPABILITIES_VERSION
             ),
         }));
     }
