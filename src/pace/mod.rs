@@ -635,6 +635,18 @@ fn map_integrated(
     nonce_s: &[u8],
     nonce_t: &[u8],
 ) -> Result<Vec<u8>, PaceError> {
+    // The PRF's first round encrypts s under t, and its output, as long as s,
+    // keys the next round (4.4.3.3.2). A nonce shorter than the cipher's key
+    // leaves that round without a key; the chip has sent something no
+    // compliant chip would.
+    if nonce_s.len() < cipher.key_length() {
+        return Err(PaceError::Protocol(format!(
+            "The nonce is {} bytes, shorter than the {} byte key Integrated \
+                 Mapping derives from it",
+            nonce_s.len(),
+            cipher.key_length()
+        )));
+    }
     return match agreement {
         Agreement::Ec { ops, curve } => {
             let parameters = curve
@@ -1154,6 +1166,19 @@ mod tests {
     }
 
     /// NIST P-224 cannot be used with the Integrated Mapping.
+    #[test]
+    fn a_nonce_shorter_than_the_key_is_refused_not_a_panic() {
+        let agreement = Agreement::Dh(dh::DhGroupOps::new(&domain::MODP_1024_160));
+        for cipher in [SmAlgorithm::Aes192, SmAlgorithm::Aes256] {
+            let result = map_integrated(&agreement, cipher, &[0x42u8; 16], &[0x24u8; 32]);
+            assert!(
+                matches!(result, Err(PaceError::Protocol(_))),
+                "{:?}",
+                cipher
+            );
+        }
+    }
+
     #[test]
     fn rejects_nist_p224_with_integrated_mapping() {
         let barred = pace_info(0x04, 0x02, Some(10));
