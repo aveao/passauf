@@ -9,9 +9,10 @@ use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
+use jni::errors::LogErrorAndDefault;
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
-use jni::sys::{jintArray, jstring};
-use jni::JNIEnv;
+use jni::sys::{jintArray, jobject, jstring};
+use jni::{jni_sig, jni_str, Env, EnvUnowned};
 use log::LevelFilter;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,34 @@ mod logger;
 mod report;
 
 use report::Report;
+
+/// A JNI reference on its way back to the JVM, null unless something was made.
+///
+/// Each entry point runs its body through [`EnvUnowned::with_env`], which hands out an
+/// [`Env`] and catches anything that would otherwise unwind into the JVM. What comes out
+/// has to have a default to fall back to, and a raw reference does not, so it travels in
+/// this.
+struct Returned(jobject);
+
+impl Default for Returned {
+    fn default() -> Self {
+        return Returned(std::ptr::null_mut());
+    }
+}
+
+/// Run an entry point's body with an [`Env`], and hand its result to the JVM.
+///
+/// The bodies below catch their own panics and turn them into reports; this is the
+/// net under that, so nothing at all unwinds out of an `extern "system"` function.
+fn entry_point<'local>(
+    unowned_env: &mut EnvUnowned<'local>,
+    body: impl FnOnce(&mut Env<'local>) -> jobject,
+) -> jobject {
+    return unowned_env
+        .with_env(|env| -> jni::errors::Result<Returned> { Ok(Returned(body(env))) })
+        .resolve::<LogErrorAndDefault>()
+        .0;
+}
 
 /// What the app asks for, as JSON.
 #[derive(Deserialize)]
@@ -101,19 +130,30 @@ fn log_level(name: &Option<String>) -> LevelFilter {
 /// a null return means the JVM is in no state to be given a string.
 #[no_mangle]
 pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadDocument<'local>(
-    mut env: JNIEnv<'local>,
+    mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     options_json: JString<'local>,
     transceiver: JObject<'local>,
     progress: JObject<'local>,
 ) -> jstring {
+    return entry_point(&mut unowned_env, |env| {
+        read_document(env, &options_json, &transceiver, &progress)
+    });
+}
+
+fn read_document<'local>(
+    env: &mut Env<'local>,
+    options_json: &JString<'local>,
+    transceiver: &JObject<'local>,
+    progress: &JObject<'local>,
+) -> jstring {
     logger::install();
 
-    let options_json: String = match env.get_string(&options_json) {
-        Ok(text) => text.into(),
+    let options_json: String = match options_json.try_to_string(env) {
+        Ok(text) => text,
         Err(error) => {
             return to_java_string(
-                &mut env,
+                env,
                 &Report::failure(format!("Could not read the options: {}", error)),
             )
         }
@@ -123,7 +163,7 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadDocument<'l
         Ok(options) => options,
         Err(error) => {
             return to_java_string(
-                &mut env,
+                env,
                 &Report::failure(format!("Could not understand the options: {}", error)),
             )
         }
@@ -141,10 +181,10 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadDocument<'l
     // as an error now, but plenty of the layers underneath still assert rather
     // than return, and a chip answering something malformed can trip them.
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        read(&env_cell, &transceiver, &progress, options)
+        read(&env_cell, transceiver, progress, options)
     }));
 
-    let mut env = env_cell.into_inner();
+    let env = env_cell.into_inner();
     let log = logger::take_capture();
 
     let report = match outcome {
@@ -163,7 +203,7 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadDocument<'l
         },
     };
 
-    return to_java_string(&mut env, &report);
+    return to_java_string(env, &report);
 }
 
 /// Decode a JPEG 2000 image so the app can draw it.
@@ -177,13 +217,17 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadDocument<'l
 /// arrangement between this function and `PassaufNative.decodeJpeg2000`.
 #[no_mangle]
 pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeDecodeJpeg2000<'local>(
-    env: JNIEnv<'local>,
+    mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     data: JByteArray<'local>,
 ) -> jintArray {
+    return entry_point(&mut unowned_env, |env| decode_jpeg2000(env, &data));
+}
+
+fn decode_jpeg2000<'local>(env: &mut Env<'local>, data: &JByteArray<'local>) -> jintArray {
     logger::install();
 
-    let bytes = match env.convert_byte_array(&data) {
+    let bytes = match env.convert_byte_array(data) {
         Ok(bytes) => bytes,
         Err(error) => {
             log::error!("Could not read the image to decode: {}", error);
@@ -216,14 +260,14 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeDecodeJpeg2000<
         packed.push(argb as i32);
     }
 
-    let array = match env.new_int_array(packed.len() as i32) {
+    let array = match env.new_int_array(packed.len()) {
         Ok(array) => array,
         Err(error) => {
             log::error!("Could not allocate room for the decoded image: {}", error);
             return JObject::null().into_raw();
         }
     };
-    if let Err(error) = env.set_int_array_region(&array, 0, &packed) {
+    if let Err(error) = array.set_region(env, 0, &packed) {
         log::error!("Could not return the decoded image: {}", error);
         return JObject::null().into_raw();
     }
@@ -270,14 +314,18 @@ struct MrzScanResult {
 /// calls just the same. Nothing about how an MRZ is read lives here.
 #[no_mangle]
 pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeParseMrz<'local>(
-    mut env: JNIEnv<'local>,
+    mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     text: JString<'local>,
 ) -> jstring {
+    return entry_point(&mut unowned_env, |env| parse_mrz(env, &text));
+}
+
+fn parse_mrz<'local>(env: &mut Env<'local>, text: &JString<'local>) -> jstring {
     logger::install();
 
-    let text: String = match env.get_string(&text) {
-        Ok(text) => text.into(),
+    let text: String = match text.try_to_string(env) {
+        Ok(text) => text,
         Err(error) => {
             log::error!("Could not read the text to parse: {}", error);
             return JObject::null().into_raw();
@@ -347,18 +395,22 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeParseMrz<'local
 /// like the read above; it is the app asking what a folder of data groups amounts to.
 #[no_mangle]
 pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadFiles<'local>(
-    mut env: JNIEnv<'local>,
+    mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     paths_json: JString<'local>,
 ) -> jstring {
+    return entry_point(&mut unowned_env, |env| read_files(env, &paths_json));
+}
+
+fn read_files<'local>(env: &mut Env<'local>, paths_json: &JString<'local>) -> jstring {
     logger::install();
     logger::begin_capture(LevelFilter::Info);
 
-    let paths_json: String = match env.get_string(&paths_json) {
-        Ok(text) => text.into(),
+    let paths_json: String = match paths_json.try_to_string(env) {
+        Ok(text) => text,
         Err(error) => {
             return to_java_string(
-                &mut env,
+                env,
                 &Report::failure(format!("Could not read the file list: {}", error)),
             )
         }
@@ -368,7 +420,7 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadFiles<'loca
         Ok(paths) => paths,
         Err(error) => {
             return to_java_string(
-                &mut env,
+                env,
                 &Report::failure(format!("Could not understand the file list: {}", error)),
             )
         }
@@ -405,12 +457,12 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadFiles<'loca
             ))
         },
     };
-    return to_java_string(&mut env, &report);
+    return to_java_string(env, &report);
 }
 
 /// Everything that happens between the two JNI conversions.
 fn read<'local>(
-    env_cell: &RefCell<JNIEnv<'local>>,
+    env_cell: &RefCell<&mut Env<'local>>,
     transceiver: &JObject<'local>,
     progress: &JObject<'local>,
     options: Options,
@@ -455,11 +507,11 @@ fn read<'local>(
 /// table overflow` and nothing else useful. The frame gives each exchange its own
 /// scope, so the count returns to zero every APDU rather than climbing all read.
 fn transceive<'local>(
-    env_cell: &RefCell<JNIEnv<'local>>,
+    env_cell: &RefCell<&mut Env<'local>>,
     transceiver: &JObject<'local>,
     apdu: &[u8],
 ) -> Option<Vec<u8>> {
-    let mut env = env_cell.borrow_mut();
+    let env = env_cell.borrow_mut();
 
     // Two references per exchange is the normal case; the rest is headroom.
     let framed: Result<Option<Vec<u8>>, jni::errors::Error> =
@@ -480,7 +532,7 @@ fn transceive<'local>(
 /// is handed over with a fresh, shorter lifetime, while the transceiver object belongs
 /// to the frame outside it — tying them together would demand the outer one live as
 /// long as the inner, which is backwards.
-fn exchange(env: &mut JNIEnv<'_>, transceiver: &JObject<'_>, apdu: &[u8]) -> Option<Vec<u8>> {
+fn exchange(env: &mut Env<'_>, transceiver: &JObject<'_>, apdu: &[u8]) -> Option<Vec<u8>> {
     let command = match env.byte_array_from_slice(apdu) {
         Ok(command) => command,
         Err(error) => {
@@ -491,15 +543,15 @@ fn exchange(env: &mut JNIEnv<'_>, transceiver: &JObject<'_>, apdu: &[u8]) -> Opt
 
     let response = env.call_method(
         transceiver,
-        "transceive",
-        "([B)[B",
+        jni_str!("transceive"),
+        jni_sig!("([B)[B"),
         &[JValue::Object(&command)],
     );
 
     // A tag leaving the field throws, and the exception has to be cleared
     // before anything else touches this environment.
-    if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_clear();
+    if env.exception_check() {
+        env.exception_clear();
         log::warn!("The tag threw while exchanging an APDU, most likely it moved out of range.");
         return None;
     }
@@ -515,7 +567,14 @@ fn exchange(env: &mut JNIEnv<'_>, transceiver: &JObject<'_>, apdu: &[u8]) -> Opt
         return None;
     }
 
-    let response = JByteArray::from(response);
+    // Checked: anything but a byte[] here is the app breaking its side of the contract.
+    let response = match env.cast_local::<JByteArray>(response) {
+        Ok(response) => response,
+        Err(error) => {
+            log::error!("The tag's response was not a byte array: {}", error);
+            return None;
+        }
+    };
     return match env.convert_byte_array(&response) {
         Ok(bytes) => Some(bytes),
         Err(error) => {
@@ -527,14 +586,14 @@ fn exchange(env: &mut JNIEnv<'_>, transceiver: &JObject<'_>, apdu: &[u8]) -> Opt
 
 /// Tell the app where the read has got to, if it asked to be told.
 fn notify_progress<'local>(
-    env_cell: &RefCell<JNIEnv<'local>>,
+    env_cell: &RefCell<&mut Env<'local>>,
     progress: &JObject<'local>,
     stage: &session::Progress,
 ) {
     if progress.is_null() {
         return;
     }
-    let mut env = env_cell.borrow_mut();
+    let env = env_cell.borrow_mut();
 
     // Two strings per call, once per file, for the same reason the exchange above is
     // framed: everything made here would otherwise sit in the local reference table
@@ -547,7 +606,7 @@ fn notify_progress<'local>(
 }
 
 /// The call itself, inside the frame [`notify_progress`] set up.
-fn report(env: &mut JNIEnv<'_>, progress: &JObject<'_>, stage: &session::Progress) {
+fn report(env: &mut Env<'_>, progress: &JObject<'_>, stage: &session::Progress) {
     // The stage name is for the app to branch on, the message for it to show.
     let name = match stage {
         session::Progress::ReadingCardAccess => "readingCardAccess",
@@ -565,14 +624,14 @@ fn report(env: &mut JNIEnv<'_>, progress: &JObject<'_>, stage: &session::Progres
 
     let called = env.call_method(
         progress,
-        "onProgress",
-        "(Ljava/lang/String;Ljava/lang/String;)V",
+        jni_str!("onProgress"),
+        jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
         &[JValue::Object(&name), JValue::Object(&message)],
     );
     // Progress is decoration; an app that throws from it should not take the
     // read down with it.
-    if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_clear();
+    if env.exception_check() {
+        env.exception_clear();
     }
     let _ = called;
 }
@@ -596,7 +655,7 @@ fn build_report(read: &session::DocumentRead, log: Vec<String>) -> Report {
 }
 
 /// Serialize the report and hand it to the JVM.
-fn to_java_string(env: &mut JNIEnv, report: &Report) -> jstring {
+fn to_java_string(env: &mut Env, report: &Report) -> jstring {
     let json = serde_json::to_string(report).unwrap_or_else(|error| {
         // Falling back by hand, since the thing that failed is the serializer.
         // A plain string always serializes, and does its own escaping.
