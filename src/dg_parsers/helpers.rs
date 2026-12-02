@@ -283,56 +283,120 @@ pub fn text_to_numeric(text: &String) -> Option<Vec<u8>> {
     return Some(result_vec);
 }
 
+/// Which way a two-digit year leans.
+///
+/// An MRZ writes YYMMDD, so the century has to be guessed, and the right guess depends
+/// on what the date is of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DateKind {
+    /// Something that has already happened: a date of birth, a date of issue. The
+    /// latest century that does not put it in the future.
+    Past,
+    /// A date of expiry, which can lie a decade or so ahead but not much further.
+    Expiry,
+}
+
+/// How far ahead an expiry date may be before it is taken as last century's. Passports
+/// run ten years and few documents run longer.
+const EXPIRY_HORIZON_YEARS: u16 = 20;
+
 /// Parses a date from a DG. YYYYMMDD, as 9303 has it.
 ///
 /// Six digits are taken as the MRZ's YYMMDD and read the same way. Issuers do
 /// write them: a data group gives four year digits precisely so that nobody has
 /// to guess the century, and one that fills the field with the MRZ's format
 /// instead has thrown that away. Reading it anyway beats dropping a date of
-/// birth on the floor, but it inherits the MRZ's guess along with its format —
-/// see [`parse_mrz_date`] for where the century is cut.
+/// birth on the floor, but it inherits the MRZ's guess along with its format.
+/// The dates a data group holds this way are birth and issue, both in the past.
 ///
-/// Returns (DD, MM, YYYY) if it is in either format, else None.
+/// Returns (DD, MM, YYYY) if it is in either format and a real date, else None.
 pub fn parse_dg_date(text: &String) -> Option<(u8, u8, u16)> {
     if text.len() == 6 {
-        return parse_mrz_date(text);
+        return parse_mrz_date(text, DateKind::Past);
     }
     if text.len() != 8 {
         return None;
     }
     let date_numbers = text_to_numeric(text)?;
-    return Some((
+    return checked_date(
         date_numbers[6] * 10 + date_numbers[7],
         date_numbers[4] * 10 + date_numbers[5],
         (date_numbers[0] as u16 * 1000)
             + (date_numbers[1] as u16 * 100)
             + (date_numbers[2] as u16 * 10)
             + (date_numbers[3] as u16),
-    ));
+    );
 }
 
 /// Parses a date from MRZ. Must be in YYMMDD format.
 ///
-/// Returns (DD, MM, YYYY) if it is in correct format, else None.
-pub fn parse_mrz_date(text: &String) -> Option<(u8, u8, u16)> {
-    // If this is 40, then < 40 is assumed to be 2000s, and > 40 is assumed to be 1900s
-    // This should account for expiry date, so current year + 10 is lowest safeish amount.
-    const CENTURY_CUTOFF: u8 = 40;
+/// Returns (DD, MM, YYYY) if it is in correct format and a real date, else None.
+pub fn parse_mrz_date(text: &String, kind: DateKind) -> Option<(u8, u8, u16)> {
+    return parse_mrz_date_in(text, kind, current_year());
+}
+
+/// [`parse_mrz_date`], as if it were `this_year`.
+pub(crate) fn parse_mrz_date_in(
+    text: &String,
+    kind: DateKind,
+    this_year: u16,
+) -> Option<(u8, u8, u16)> {
     if text.len() != 6 {
         return None;
     }
     let date_numbers = text_to_numeric(text)?;
-    let year_last_two_digits = (date_numbers[0] * 10) + date_numbers[1];
-    let year: u16 = if year_last_two_digits < CENTURY_CUTOFF {
-        2000 + year_last_two_digits as u16
-    } else {
-        1900 + year_last_two_digits as u16
+    let year_last_two_digits = ((date_numbers[0] * 10) + date_numbers[1]) as u16;
+    let latest = match kind {
+        DateKind::Past => this_year,
+        DateKind::Expiry => this_year + EXPIRY_HORIZON_YEARS,
     };
-    return Some((
+    // The latest year ending in these two digits that is not after `latest`.
+    let mut year = latest - latest % 100 + year_last_two_digits;
+    if year > latest {
+        year -= 100;
+    }
+    return checked_date(
         date_numbers[4] * 10 + date_numbers[5],
         date_numbers[2] * 10 + date_numbers[3],
         year,
-    ));
+    );
+}
+
+/// (DD, MM, YYYY), if that day exists. Some issuers write 00 for a day or month
+/// nobody knows, and that is not a date to show as one.
+fn checked_date(day: u8, month: u8, year: u16) -> Option<(u8, u8, u16)> {
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day == 0 || day > days_in_month {
+        return None;
+    }
+    return Some((day, month, year));
+}
+
+/// The current year, by the system clock.
+fn current_year() -> u16 {
+    return year_from_days((helpers::unix_time() / 86_400) as i64);
+}
+
+/// The year a day falls in, counting days from 1970-01-01. Howard Hinnant's
+/// civil_from_days, cut down to the year.
+fn year_from_days(days: i64) -> u16 {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    // The year starts in March here, so January and February belong to the next one.
+    let year = year_of_era + era * 400 + if month_index >= 10 { 1 } else { 0 };
+    return year as u16;
 }
 
 /// Formats a date. Must be in (DD, MM, YYYY) format.
@@ -666,10 +730,10 @@ pub(crate) fn print_string_element_as_name(title: &str, value: &String) {
 }
 
 #[cfg(feature = "cli")]
-pub(crate) fn print_string_element_as_mrz_date(title: &str, value: &String) {
+pub(crate) fn print_string_element_as_mrz_date(title: &str, value: &String, kind: DateKind) {
     // ICAO allows fillers for a part of a date nobody knows, such as 8501<<, so a
     // date that does not parse is still printed as it stands.
-    let date_str = match parse_mrz_date(&value) {
+    let date_str = match parse_mrz_date(&value, kind) {
         Some((dd, mm, yyyy)) => format_date(dd, mm, yyyy),
         None => value.clone(),
     };
@@ -762,6 +826,49 @@ mod tests {
         let children = helpers::get_tlv_constructed_value(&parsed);
         let tlvs = helpers::sort_tlvs_by_tag(&children);
         assert_eq!(tlv_get_byte(&tlvs, &0x82), None);
+    }
+
+    #[test]
+    fn a_date_of_birth_is_never_in_the_future() {
+        let date = |text: &str| parse_mrz_date_in(&text.to_string(), DateKind::Past, 2026);
+        assert_eq!(date("350101"), Some((1, 1, 1935)));
+        assert_eq!(date("260101"), Some((1, 1, 2026)));
+        assert_eq!(date("270101"), Some((1, 1, 1927)));
+        assert_eq!(date("850201"), Some((1, 2, 1985)));
+        assert_eq!(date("030201"), Some((1, 2, 2003)));
+    }
+
+    #[test]
+    fn an_expiry_date_can_lie_ahead() {
+        let date = |text: &str| parse_mrz_date_in(&text.to_string(), DateKind::Expiry, 2026);
+        assert_eq!(date("360101"), Some((1, 1, 2036)));
+        assert_eq!(date("460101"), Some((1, 1, 2046)));
+        assert_eq!(date("470101"), Some((1, 1, 1947)));
+        assert_eq!(date("990101"), Some((1, 1, 1999)));
+    }
+
+    #[test]
+    fn days_that_do_not_exist_are_not_dates() {
+        let date = |text: &str| parse_mrz_date_in(&text.to_string(), DateKind::Past, 2026);
+        assert_eq!(date("001399"), None);
+        assert_eq!(date("850000"), None);
+        assert_eq!(date("850231"), None);
+        assert_eq!(date("000229"), Some((29, 2, 2000)));
+        assert_eq!(date("010229"), None);
+        assert_eq!(parse_dg_date(&"19850431".to_string()), None);
+        assert_eq!(parse_dg_date(&"19740812".to_string()), Some((12, 8, 1974)));
+    }
+
+    #[test]
+    fn counts_years_from_days_since_1970() {
+        assert_eq!(year_from_days(0), 1970);
+        assert_eq!(year_from_days(-1), 1969);
+        // 2000-01-01 and the day before it.
+        assert_eq!(year_from_days(10_957), 2000);
+        assert_eq!(year_from_days(10_956), 1999);
+        // 2026-12-31 and 2027-01-01.
+        assert_eq!(year_from_days(20_818), 2026);
+        assert_eq!(year_from_days(20_819), 2027);
     }
 
     fn code(document_code: &str, country_code: &str) -> String {

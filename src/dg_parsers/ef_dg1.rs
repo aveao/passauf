@@ -23,9 +23,17 @@ impl types::TD1Mrz {
             "Nationality",
             &dg_helpers::format_country_code(&self.nationality),
         );
-        dg_helpers::print_string_element_as_mrz_date("Date of Birth", &self.date_of_birth);
+        dg_helpers::print_string_element_as_mrz_date(
+            "Date of Birth",
+            &self.date_of_birth,
+            dg_helpers::DateKind::Past,
+        );
         dg_helpers::print_string_element("Legal Sex Marker", &dg_helpers::parse_mrz_sex(self.sex));
-        dg_helpers::print_string_element_as_mrz_date("Date of Expiry", &self.date_of_expiry);
+        dg_helpers::print_string_element_as_mrz_date(
+            "Date of Expiry",
+            &self.date_of_expiry,
+            dg_helpers::DateKind::Expiry,
+        );
         if self.optional_data_elements_line_1.len() != 0 {
             dg_helpers::print_string_element(
                 "Optional elements (Line 1)",
@@ -66,9 +74,17 @@ impl types::TD3Mrz {
             "Nationality",
             &dg_helpers::format_country_code(&self.nationality),
         );
-        dg_helpers::print_string_element_as_mrz_date("Date of Birth", &self.date_of_birth);
+        dg_helpers::print_string_element_as_mrz_date(
+            "Date of Birth",
+            &self.date_of_birth,
+            dg_helpers::DateKind::Past,
+        );
         dg_helpers::print_string_element("Legal Sex Marker", &dg_helpers::parse_mrz_sex(self.sex));
-        dg_helpers::print_string_element_as_mrz_date("Date of Expiry", &self.date_of_expiry);
+        dg_helpers::print_string_element_as_mrz_date(
+            "Date of Expiry",
+            &self.date_of_expiry,
+            dg_helpers::DateKind::Expiry,
+        );
         dg_helpers::print_string_element(
             "Optional elements",
             &self.personal_number_or_optional_data_elements,

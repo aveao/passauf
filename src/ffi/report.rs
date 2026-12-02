@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 use crate::dg_parsers::helpers as dg_helpers;
+use crate::dg_parsers::helpers::DateKind;
 use crate::session::{
     self, Authentication, CardAccessCheck, ChipAuthentication, DocumentRead, FileRead, HashCheck,
     Integrity,
@@ -553,8 +554,12 @@ fn fill_from_mrz(document: &mut DocumentReport, mrz: &types::MRZ) {
     document.surname = Some(surname.trim().to_string());
     document.given_names = Some(given_names.trim().to_string());
     document.sex = Some(dg_helpers::parse_mrz_sex(sex));
-    document.date_of_birth = iso_date_from_mrz(date_of_birth);
-    document.date_of_expiry = iso_date_from_mrz(date_of_expiry);
+    // A date that is not one (8501<<, or a 00 for an unknown day) is passed on as
+    // written, which the app shows as it stands rather than as a wrong date.
+    document.date_of_birth =
+        iso_date_from_mrz(date_of_birth, DateKind::Past).or_else(|| raw_date(date_of_birth));
+    document.date_of_expiry =
+        iso_date_from_mrz(date_of_expiry, DateKind::Expiry).or_else(|| raw_date(date_of_expiry));
     document.optional_data = Some(optional_data).filter(|text| !text.is_empty());
 }
 
@@ -630,7 +635,7 @@ fn personal_details(dg11: &types::EFDG11) -> Vec<Detail> {
         &dg11
             .full_date_of_birth
             .as_ref()
-            .and_then(iso_date_from_data_group),
+            .and_then(date_from_data_group),
     ));
     details.extend(Detail::optional("Place of birth", &dg11.place_of_birth));
     details.extend(Detail::optional("Address", &dg11.permanent_address));
@@ -714,10 +719,7 @@ fn document_details(dg12: &types::EFDG12) -> Vec<Detail> {
     ));
     details.extend(Detail::optional(
         "Date of issue",
-        &dg12
-            .date_of_issue
-            .as_ref()
-            .and_then(iso_date_from_data_group),
+        &dg12.date_of_issue.as_ref().and_then(date_from_data_group),
     ));
     if let Some(other_persons) = dg12
         .other_persons
@@ -901,9 +903,19 @@ fn data_group_names(tags: &[u8]) -> Vec<String> {
 }
 
 /// YYMMDD from an MRZ as YYYY-MM-DD.
-fn iso_date_from_mrz(date: &String) -> Option<String> {
-    let (day, month, year) = dg_helpers::parse_mrz_date(date)?;
+fn iso_date_from_mrz(date: &String, kind: DateKind) -> Option<String> {
+    let (day, month, year) = dg_helpers::parse_mrz_date(date, kind)?;
     return Some(format!("{:04}-{:02}-{:02}", year, month, day));
+}
+
+/// A date field as written, when it is not one passauf can read.
+fn raw_date(date: &String) -> Option<String> {
+    return Some(date.clone()).filter(|date| !date.is_empty());
+}
+
+/// YYYYMMDD from a data group as YYYY-MM-DD, or as written when it is not a date.
+fn date_from_data_group(date: &String) -> Option<String> {
+    return iso_date_from_data_group(date).or_else(|| raw_date(date));
 }
 
 /// YYYYMMDD from a data group as YYYY-MM-DD.
@@ -1062,11 +1074,11 @@ mod tests {
     #[test]
     fn renders_dates_the_app_can_parse() {
         assert_eq!(
-            iso_date_from_mrz(&"030201".to_string()),
+            iso_date_from_mrz(&"030201".to_string(), DateKind::Past),
             Some("2003-02-01".to_string())
         );
         assert_eq!(
-            iso_date_from_mrz(&"850201".to_string()),
+            iso_date_from_mrz(&"850201".to_string(), DateKind::Past),
             Some("1985-02-01".to_string())
         );
         assert_eq!(
@@ -1075,8 +1087,14 @@ mod tests {
         );
         // A field the document filled with something else must not become a
         // wrong-looking date.
-        assert_eq!(iso_date_from_mrz(&"".to_string()), None);
-        assert_eq!(iso_date_from_mrz(&"AB0201".to_string()), None);
+        assert_eq!(iso_date_from_mrz(&"".to_string(), DateKind::Past), None);
+        assert_eq!(
+            iso_date_from_mrz(&"AB0201".to_string(), DateKind::Past),
+            None
+        );
+        // But it is still shown, as written.
+        assert_eq!(raw_date(&"8501<<".to_string()), Some("8501<<".to_string()));
+        assert_eq!(raw_date(&"".to_string()), None);
     }
 
     /// EF.COM lists tags, and a tag means nothing to someone reading the screen.
