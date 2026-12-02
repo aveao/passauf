@@ -1,44 +1,51 @@
 # passauf for Android
 
-An Android app that reads eMRTDs over the phone's own NFC radio, using the
-passauf crate in the parent directory as its engine. It authenticates with PACE
-or BAC, reads and parses every file the document offers, checks each data group
-against EF.SOD, and writes the raw files out so you can take them somewhere
-else.
+An Android app that reads eMRTDs (passports, ID cards, residence permits) over the
+phone's NFC radio. The work is done by passauf, the Rust library in the parent
+directory, which also builds a desktop CLI for PC/SC readers and the Proxmark3. It authenticates with PACE or BAC, reads and parses the files the document
+offers, checks each data group against EF.SOD, and can save what it read to a file
+you choose.
 
-The Rust library does all of the eMRTD work. Android only supplies the
-transport: it holds the `IsoDep` connection and hands each APDU to the chip.
+The Rust library does all of the eMRTD work. Android supplies the transport (it
+holds the `IsoDep` connection and passes each APDU to the chip), the camera, and
+the screens.
 
 ## What it does
 
-- **Authenticate.** You type in what is printed on the document: either the
-  document number, date of birth and date of expiry, or the CAN. PACE is used
-  when the document offers a variant passauf supports, and BAC otherwise. A CAN
-  needs PACE, so it will not work on a BAC-only document.
-- **Read.** Every file EF.COM lists, plus EF.CardAccess, EF.CardSecurity,
-  EF.COM and EF.SOD. The image data groups are large and slow, so there is a
+- **Get the access key.** Either point the camera at the machine readable zone
+  (MRZ), the rows of letters and chevrons at the bottom of the document, or type in the document number, date of
+  birth and date of expiry, or the CAN. The scanner only hands over an MRZ once
+  every check digit in it has passed. It reads TD1 (ID card) and TD3 (passport)
+  zones; TD2 has to be typed.
+- **Authenticate.** PACE when the document offers a variant passauf supports
+  (the [main README](../README.md) lists them), BAC otherwise. A CAN needs PACE, so
+  it will not work on a BAC-only document. The app only ever tries the details you
+  give it, once per read.
+- **Read.** EF.CardAccess, EF.CardSecurity, EF.COM, EF.SOD, and every data group
+  EF.COM lists. The image data groups are large and slow to read, so there is a
   switch for leaving them out.
-- **Validate.** Every data group that was read is hashed and held against
-  EF.SOD, PACE-CAM's Chip Authentication check is completed against
-  EF.CardSecurity or DG14 when the document uses it, and the MRZ's check digits
-  are recomputed. See [what this does not prove](#what-validation-does-not-prove).
-- **Dump.** Each file is written to the app's own storage as `.bin`, and the
-  images inside DG2, DG5 and DG7 are written out alongside them as `.jpeg` or
-  `.jp2`. The results screen can share one file or all of them.
+- **Check.** See [what is and is not checked](#what-is-and-is-not-checked) below.
+- **Save.** The result screen saves all the files as one zip, or a single file,
+  or the log, to wherever you pick in the system's file picker. The first save
+  shows a warning about what the files contain.
+- **Open a saved read.** A zip saved earlier can be opened again from the form.
+  The files are parsed and checked again; nothing about the original session
+  (how it authenticated, Chip Authentication) is kept in them.
 
 Android's `BitmapFactory` has no JPEG 2000 decoder, and a great many issuers
-encode DG2 that way, so the app borrows passauf's: each portrait is tried with
-BitmapFactory first, which is hardware-accelerated and covers the JPEG half of
-documents, and then with the library's own decoder. DG2 is preferred over DG5,
-and only an image neither can read shows as saved-but-not-displayable.
+encode DG2 that way, so each image is tried with BitmapFactory first and then
+with the JPEG 2000 decoder in the Rust library.
 
-There is no MRZ scanner yet. Everything is typed in by hand.
+The scanner runs Tesseract (through Tesseract4Android) with a model trained on
+OCR-B, the typeface every MRZ is printed in. The model and how it was trained are
+in [`tesseract-ocrb-passauf/`](../tesseract-ocrb-passauf/). Frames are recognised
+and discarded; none are stored.
 
 ## Building
 
 You need:
 
-- The Android SDK with **NDK** installed (Android Studio: *SDK Manager > SDK
+- The Android SDK with the **NDK** installed (Android Studio: *SDK Manager > SDK
   Tools > NDK (Side by side)*).
 - A **Rust toolchain**, 1.92 or newer. `build-rust.sh` adds the Android targets
   itself if they are missing.
@@ -60,17 +67,33 @@ To install it on a connected phone:
 ./gradlew installDebug
 ```
 
+### Release builds
+
+`./gradlew assembleRelease` builds a minified release APK. It is signed only if
+`~/.gradle/gradle.properties` names a keystore:
+
+```properties
+passauf.storeFile=/path/to/keystore.jks
+passauf.storePassword=...
+passauf.keyAlias=...
+passauf.keyPassword=...
+```
+
+These belong in your user-level Gradle properties, never in the project. The APK
+lands in `app/build/outputs/apk/release/` as `app-release.apk`, or as
+`app-release-unsigned.apk` when no keystore is set.
+
 ### Speeding up the build
 
-By default the Rust library is built for all three shipped ABIs. Building only
-your own device's is much quicker:
+`gradle.properties` builds the Rust library for all three shipped ABIs
+(arm64-v8a, armeabi-v7a and x86_64). Building only your own device's is much
+quicker:
 
 ```bash
 ./gradlew assembleDebug -Ppassauf.rustAbis=arm64-v8a
 ```
 
-Or set `passauf.rustAbis` in `gradle.properties`. To skip the Rust build
-entirely, when you know it is already up to date:
+To skip the Rust build entirely, when you know it is already up to date:
 
 ```bash
 ./gradlew assembleDebug -Ppassauf.skipRustBuild=true
@@ -78,8 +101,8 @@ entirely, when you know it is already up to date:
 
 ### Building the library by hand
 
-`build-rust.sh` works on its own, and is the thing to run when a cargo error
-needs reading properly:
+`build-rust.sh` works on its own, and cargo's errors are easier to read from it
+than from a Gradle build log:
 
 ```bash
 ./build-rust.sh                    # every ABI, release
@@ -87,110 +110,157 @@ needs reading properly:
 ```
 
 It writes `app/src/main/jniLibs/<abi>/libpassauf.so`, which is where Gradle
-picks it up from. That directory is generated, and is not in the repository.
+picks it up from. That directory is generated and is not in the repository.
 
 If the NDK is somewhere unusual, set `ANDROID_NDK_HOME`; otherwise the script
 finds the newest one under `$ANDROID_HOME/ndk`.
 
-## How the two halves fit together
+### Open-source notices
+
+The APK ships the licences of everything built into it, under *Settings >
+Open-source licences*. They come from
+`app/src/main/assets/third_party_notices.txt`, which is generated:
+
+```bash
+python3 tools/third_party_notices.py
+```
+
+Run it after changing dependencies, and commit the result. It fails on any Java or
+Kotlin library whose Maven group is not in its `LICENCES_BY_GROUP` table; check
+what the library is published under and add the group there. The licence texts
+of the C libraries compiled into Tesseract4Android are not included in any
+published package, so copies are kept in `licenses/`.
+
+## The JNI boundary
 
 The Rust side builds with `--no-default-features --features android`: no PC/SC,
-no Proxmark, no CLI, and a JNI entry point instead. It exposes exactly one
-function:
+no Proxmark, no CLI, and JNI entry points instead. There are four, all in
+`src/ffi/mod.rs` at the repository root, with their Kotlin side in
+`PassaufNative.kt`:
 
-```
-Java_zone_ave_passauf_PassaufNative_nativeReadDocument(
-    optionsJson: String,
-    transceiver: Transceiver,
-    progress: ProgressListener?,
-) -> String
-```
+| Function | What it does |
+|---|---|
+| `nativeReadDocument` | Reads a document. Takes the options as JSON, a `Transceiver` and an optional `ProgressListener`, and returns the report as JSON. |
+| `nativeReadFiles` | Builds the same report from files unpacked out of a saved zip. Touches no card. |
+| `nativeParseMrz` | Finds an MRZ in the lines the camera's recogniser produced. Called for every frame. |
+| `nativeDecodeJpeg2000` | Decodes a JPEG 2000 image to ARGB pixels. |
 
 `Transceiver.transceive(ByteArray): ByteArray?` is called for every APDU, and
 `IsoDep.transceive` is what the app puts behind it. Returning `null` rather than
-throwing is how the app says the document left the field. Progress messages come
-back through `ProgressListener` while the read runs, and everything the read
-established comes back as one JSON document, including passauf's own log.
+throwing is how the app says the document left the field, or that the user gave
+up on the read. Each entry point catches panics, so a malformed chip or file ends
+in an error report rather than taking the app down.
 
-Keeping the boundary one string wide means a data group passauf learns to parse
-does not need a matching Kotlin class: unrecognized parser output arrives as
-label/value rows and the app displays it as-is.
+Keeping the boundary to JSON strings means a data group passauf learns to parse
+does not need a matching Kotlin class: unrecognised parser output arrives as
+label/value rows and the app displays it as it is.
 
-`src/ffi/` in the crate root holds the Rust side of this; `PassaufNative.kt`
-holds the Kotlin side.
-
-## What validation does not prove
-
-The app is careful about this on screen, and it is worth repeating here.
+## What is and is not checked
 
 What is checked:
 
-- **The data groups agree with EF.SOD.** Every file that was read is hashed with
-  the digest EF.SOD names and compared. A single altered byte fails.
+- **The data groups agree with EF.SOD.** Every data group that was read is hashed
+  with the digest EF.SOD names and compared. A single altered byte fails. A data
+  group that was read but that EF.SOD has no hash for is flagged as well, since
+  EF.SOD is meant to cover all of them.
 - **EF.COM and EF.SOD agree about which data groups exist.** EF.COM is not
-  covered by EF.SOD's signature, so a data group quietly dropped from its list
-  would otherwise go unnoticed. The app says when the two disagree.
+  covered by EF.SOD's signature, so a data group dropped from its list would
+  otherwise go unnoticed.
+- **EF.CardAccess agrees with DG14 or EF.CardSecurity.** EF.CardAccess lists the
+  PACE options and is not signed; the other two are meant to repeat it. DG14
+  only counts when its hash matches EF.SOD.
 - **The chip holds the key it published**, when the document supports PACE with
   Chip Authentication Mapping. A pass rules out a straight copy of another chip's
   files, but not a chip that publishes a key of its own: nothing checks that key
   was issued, because EF.SOD's signature is not verified.
+- **The MRZ's check digits**, recomputed from DG1.
 
-What is **not** checked, and this is the important gap:
+What is **not** checked:
 
 - **EF.SOD's signature.** Nothing verifies that a country signed this document.
-  Everything above shows the document is internally consistent — that its parts
-  match each other — not that anyone issued it. A document built from scratch,
+  Everything above shows the document is internally consistent, that its parts
+  match each other, not that anyone issued it. A document built from scratch,
   with its own EF.SOD covering its own data groups, passes every check the app
   currently makes.
 - **Certificate chains.** Full Passive Authentication means verifying EF.SOD's
   signature against the Document Signer certificate it carries, verifying that
   against a Country Signing CA certificate from an ICAO masterlist, and checking
-  the whole chain for revocation and validity dates. None of that exists yet, on
-  either side of the JNI boundary. It is the next thing worth building: without
-  it, "all data groups match EF.SOD" is a statement about consistency and
-  nothing more. ICAO 9303 p11 section 4.4.3.5.2 also requires Passive
-  Authentication alongside Chip Authentication Mapping before a CAM pass means
-  the chip is genuine, so the two are tied together.
+  the chain for revocation and validity dates. None of that exists yet. ICAO 9303
+  p11 section 4.4.3.5.2 requires Passive Authentication alongside Chip
+  Authentication Mapping, so until it exists a CAM pass cannot show the chip is
+  genuine either.
+- **Active Authentication** (DG15) and **Terminal Authentication**. Without
+  Terminal Authentication the EAC-protected data groups, fingerprints (DG3) and
+  iris (DG4), cannot be read at all.
 
 ## Privacy
 
-Everything happens on the phone. There is no network permission and nothing
-leaves the device unless you explicitly share a file.
+Everything happens on the phone. The app has no network permission: the manifest
+strips INTERNET and ACCESS_NETWORK_STATE even if a dependency asks for them, and
+every `assemble` task fails if either reaches the merged manifest. To check an
+APK yourself, using `aapt2` from the SDK's build-tools:
 
-A document's data groups carry the holder's name, date of birth and face. A
-face is biometric data, so how long a copy sits on the phone matters, and the
-answer is: not long, and never longer than one document.
+```bash
+aapt2 dump permissions app/build/outputs/apk/release/app-release.apk
+```
+
+It asks for two permissions: NFC, to read the document, and CAMERA, only when you
+choose to scan the MRZ.
+
+A document's data groups carry the holder's name, date of birth and face, and
+the face is biometric data, so the app keeps them on the phone as briefly as it
+can.
 
 A read writes its files to `cache/documents/<timestamp>-<document number>/`,
 under the cache rather than the app's data directory. That means:
 
-- **One document at a time.** Starting a read deletes the previous read's
-  files, and so does opening the app, which also clears anything a crash left
-  behind.
-- **Delete now if you want.** The results screen says how many files are on the
+- **One document at a time.** Starting a read or opening a saved one deletes the
+  previous read's files, and so does starting the app, which also clears anything
+  a crash left behind.
+- **Delete now if you want.** The result screen says how many files are on the
   phone and has a button to remove them immediately.
-- **Never backed up.** Cache is excluded from cloud backup and device transfer
-  by the platform, and `data_extraction_rules.xml` excludes everything anyway.
+- **Never backed up.** `allowBackup` is off, and the backup and data extraction
+  rules exclude everything anyway.
 - **Reclaimable.** The system may delete cache under storage pressure at any
-  time, which is the correct behaviour for files nobody has exported.
+  time, which is the right behaviour for files nobody has saved.
 
-Files are deliberately *not* deleted when you simply navigate back from a
-result. Sharing hands the receiving app a content URI it may not have finished
-reading, and deleting underneath it would break the export you just asked for.
-The next read, the next app start, or the delete button clears them instead.
+Saved files are named like `passauf-export-L898-2026-08-05-NEVER-SHARE.zip`:
+the date, and only the first four characters of the document number.
+
+Settings has two switches that trade convenience for privacy, both explained on
+screen:
+
+- **Block screenshots.** Sets `FLAG_SECURE`. Off by default, and kept once set.
+  The app switcher's preview is hidden either way on Android 13 and later.
+- **Detailed log.** Records the contents of every file, for working out why a
+  read went wrong. It turns itself off the next time the app starts.
 
 ## Layout
 
 ```
 android/
-├── build-rust.sh                    cross-compiles the crate into jniLibs
+├── build-rust.sh                  cross-compiles the crate into jniLibs
+├── licenses/                      licence texts no artifact carries
 ├── app/src/main/
 │   ├── AndroidManifest.xml
+│   ├── assets/
+│   │   ├── tessdata/              the OCR-B model
+│   │   └── third_party_notices.txt
 │   └── java/zone/ave/passauf/
-│       ├── PassaufNative.kt         the JNI binding and the report's shape
-│       ├── ReaderViewModel.kt       form state, NFC tag handling, the read
-│       ├── MainActivity.kt          reader mode and the screen to show
-│       ├── Sharing.kt               handing files to the share sheet
-│       └── ui/                      the three screens and the theme
-└── gradle/libs.versions.toml        dependency versions
+│       ├── MainActivity.kt        NFC reader mode, NFC on/off, which screen to show
+│       ├── ReaderViewModel.kt     form state, the read, opening and saving reads
+│       ├── PassaufNative.kt       the JNI binding and the report's shape
+│       ├── Exporting.kt           saving to and opening from a zip
+│       ├── MrzRecognizer.kt       Tesseract with the OCR-B model
+│       ├── Preferences.kt         keeps the Block screenshots setting
+│       └── ui/
+│           ├── InputScreen.kt     the form
+│           ├── ScanMrzScreen.kt   the camera
+│           ├── ScanScreen.kt      waiting for and reading the document
+│           ├── ResultScreen.kt    what was read and what the checks show
+│           ├── ExportWarning.kt   shown before the first save
+│           ├── SettingsScreen.kt
+│           ├── LicencesScreen.kt
+│           └── Theme.kt
+└── gradle/libs.versions.toml      dependency versions
 ```
