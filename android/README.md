@@ -205,7 +205,10 @@ aapt2 dump permissions app/build/outputs/apk/release/app-release.apk
 ```
 
 It asks for two permissions: NFC, to read the document, and CAMERA, only when you
-choose to scan the MRZ.
+choose to scan the MRZ. `aapt2` also lists
+`zone.ave.passauf.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, which AndroidX declares
+and holds itself so that the receiver for NFC being switched on or off cannot be
+called by other apps.
 
 A document's data groups carry the holder's name, date of birth and face, and
 the face is biometric data, so the app keeps them on the phone as briefly as it
