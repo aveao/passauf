@@ -84,8 +84,12 @@ pub fn mrz_information(
     date_of_birth: &String,
     date_of_expiry: &String,
 ) -> Vec<u8> {
+    // An MRZ has no lowercase. The check digit already folded case, so a lowercase
+    // number typed into the CLI got the right check digit and then the wrong key, and
+    // the document refused it as though a date were wrong.
+    let document_number = document_number.to_uppercase();
     return vec![
-        append_check_digit(&pad_document_number(document_number)).as_bytes(),
+        append_check_digit(&pad_document_number(&document_number)).as_bytes(),
         append_check_digit(date_of_birth).as_bytes(),
         append_check_digit(date_of_expiry).as_bytes(),
     ]
@@ -423,6 +427,19 @@ mod tests {
         assert_eq!(
             calculate_check_digit(&"L898902C".to_string()),
             calculate_check_digit(&"L898902C<".to_string())
+        );
+    }
+
+    #[test]
+    fn mrz_information_folds_the_document_number_to_uppercase() {
+        let (document_number, date_of_birth, date_of_expiry) = worked_example_fields();
+        assert_eq!(
+            mrz_information(
+                &document_number.to_lowercase(),
+                &date_of_birth,
+                &date_of_expiry
+            ),
+            mrz_information(&document_number, &date_of_birth, &date_of_expiry)
         );
     }
 
