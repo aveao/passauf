@@ -570,12 +570,23 @@ private fun ValidationCard(report: DocumentReport) {
                     detail = "There was no usable key to check the chip against. The " +
                         "warnings below say why.",
                 )
-                else -> CheckRow(
-                    icon = Icons.AutoMirrored.Filled.Help,
-                    tint = StatusColors.unknown,
-                    title = "Chip Authentication not attempted",
-                    detail = "This document does not offer PACE with Chip Authentication Mapping.",
-                )
+                else -> if (report.authentication == null) {
+                    CheckRow(
+                        icon = Icons.AutoMirrored.Filled.Help,
+                        tint = StatusColors.unknown,
+                        title = "Chip Authentication not available",
+                        detail = "It runs while the chip is being read, and a saved read " +
+                            "holds the files, not that session, so there is no result to show.",
+                    )
+                } else {
+                    CheckRow(
+                        icon = Icons.AutoMirrored.Filled.Help,
+                        tint = StatusColors.unknown,
+                        title = "Chip Authentication not attempted",
+                        detail = "This document does not offer PACE with Chip Authentication " +
+                            "Mapping.",
+                    )
+                }
             }
 
             val integrity = report.integrity
@@ -1136,12 +1147,16 @@ private fun decodeImage(file: File): Bitmap? {
 
 /** The access mode in one line: the scheme, and for PACE the variant that ran. */
 private fun accessSummary(report: DocumentReport): String {
-    val authentication = report.authentication ?: return "Unknown"
+    val authentication = report.authentication ?: return "Not kept in a saved read"
     return listOfNotNull(authentication.method, authentication.algorithm).joinToString(" · ")
 }
 
 /** Whether Chip Authentication ran, and over what, in one line. */
 private fun chipAuthenticationSummary(report: DocumentReport): String {
+    // A saved read holds the files, not the session, so there is no result to show.
+    if (report.authentication == null) {
+        return "Not kept in a saved read"
+    }
     val chip = report.chipAuthentication ?: return "Not attempted"
     return when (chip.status) {
         "passed" -> listOfNotNull(

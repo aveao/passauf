@@ -246,7 +246,12 @@ pub fn build(read: &DocumentRead, log: Vec<String>) -> Report {
         error_kind: None,
         // Absent for a read rebuilt from files: there was no session to describe.
         authentication: read.authentication.as_ref().map(authentication),
-        chip_authentication: Some(chip_authentication(&read.chip_authentication)),
+        // Likewise: Chip Authentication runs inside the session, so a read rebuilt from
+        // files has no result for it, rather than a result of "not attempted".
+        chip_authentication: read
+            .authentication
+            .as_ref()
+            .map(|_| chip_authentication(&read.chip_authentication)),
         integrity: Some(integrity(&read.integrity)),
         cryptography: cryptography(read),
         card_access_check: card_access_check(&read.card_access_check),
@@ -936,6 +941,9 @@ mod tests {
 
         assert!(json.contains("\"securityObjectRead\":true"), "{}", json);
         assert!(json.contains("\"checked\":[1]"), "{}", json);
+        // No session, so no Chip Authentication result either, not "not attempted".
+        assert!(!json.contains("\"chipAuthentication\""), "{}", json);
+        assert!(!json.contains("\"authentication\""), "{}", json);
     }
 
     #[test]
