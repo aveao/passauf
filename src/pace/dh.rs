@@ -64,6 +64,10 @@ impl DhGroupOps {
     }
 
     /// Encode a group element, left-padded to the width of the prime.
+    ///
+    /// Right for values that stay here, and for the shared secret, which ICAO 9303
+    /// defines as an octet string the width of the prime. A public key going to the
+    /// chip goes through [`minimal`] as well.
     fn encode(&self, value: &BoxedUint) -> Vec<u8> {
         let bytes = value.to_be_bytes();
         let mut encoded = vec![0u8; self.length];
@@ -104,7 +108,11 @@ impl DhGroupOps {
 
     /// Generate an ephemeral key pair over the given generator.
     ///
-    /// Returns the secret exponent and the public value, both encoded.
+    /// Returns the secret exponent, encoded at the width of the prime, and the public
+    /// value encoded as ICAO 9303 p11 section 9.4.1 wants it on the wire: an unsigned
+    /// integer in as few bytes as it takes. About one key in 256 has a leading zero
+    /// byte, and a chip that keeps to the rule MACs the shorter form, so the token
+    /// would not match if this sent the longer one.
     pub fn generate_keypair(&self, generator: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         let generator = self.decode(generator)?;
         let modulus = NonZero::new(self.q.clone()).into_option()?;
@@ -117,7 +125,7 @@ impl DhGroupOps {
             }
         };
         let public = self.pow(&generator, &secret);
-        return Some((self.encode(&secret), self.encode(&public)));
+        return Some((self.encode(&secret), minimal(self.encode(&public))));
     }
 
     /// The Generic Mapping of ICAO 9303 p11 section 4.4.3.3.1 for DH.
@@ -173,6 +181,18 @@ impl DhGroupOps {
         }
         return Some(self.encode(&shared));
     }
+}
+
+/// An unsigned integer in as few bytes as it takes, keeping at least one
+/// (ICAO 9303 p11 section 9.4.1, BSI TR-03110-3 D.2.1.1).
+pub fn minimal(mut bytes: Vec<u8>) -> Vec<u8> {
+    let leading = bytes
+        .iter()
+        .take(bytes.len().saturating_sub(1))
+        .take_while(|byte| **byte == 0)
+        .count();
+    bytes.drain(..leading);
+    return bytes;
 }
 
 #[cfg(test)]
@@ -325,6 +345,30 @@ mod tests {
         let mut not_in_subgroup = valid.clone();
         not_in_subgroup[group.length() - 1] ^= 0x01;
         assert!(!group.validate_public_key(&not_in_subgroup));
+    }
+
+    #[test]
+    fn public_keys_go_out_without_leading_zeros() {
+        assert_eq!(minimal(vec![0x00, 0x00, 0x12, 0x34]), vec![0x12, 0x34]);
+        assert_eq!(minimal(vec![0x12, 0x00]), vec![0x12, 0x00]);
+        assert_eq!(minimal(vec![0x00, 0x00]), vec![0x00]);
+
+        // Draw until a public key would have had a leading zero, which happens about
+        // once in 256, and check it still validates and agrees once shortened.
+        let group = group();
+        let generator = group.encode(&group.g.clone());
+        let found = (0..4096).find_map(|_| {
+            let (secret, public) = group.generate_keypair(&generator).unwrap();
+            (public.len() < group.length()).then_some((secret, public))
+        });
+        let (secret, public) = found.expect("no short public key in 4096 draws");
+        assert_ne!(public[0], 0);
+        assert!(group.validate_public_key(&public));
+        let (other_secret, other_public) = group.generate_keypair(&generator).unwrap();
+        assert_eq!(
+            group.shared_secret(&secret, &other_public),
+            group.shared_secret(&other_secret, &public)
+        );
     }
 
     /// Every group can carry out a full exchange, and both sides agree.

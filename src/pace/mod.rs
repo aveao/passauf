@@ -532,7 +532,8 @@ pub fn do_pace_authentication(
     }
     // 4.4.1 requires the two ephemeral public keys to differ; a chip echoing
     // ours back would hand an attacker a shared secret they already know.
-    if peer_ephemeral_public == ephemeral_public {
+    // Compared as numbers: a chip may pad its DH key where ours is minimal.
+    if dh::minimal(peer_ephemeral_public.clone()) == dh::minimal(ephemeral_public.clone()) {
         return Err(PaceError::Crypto(
             "The chip echoed our own ephemeral public key.".to_string(),
         ));
