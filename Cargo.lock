@@ -64,27 +64,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "asn1"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d8b84b4ea1de2bf1dcd2a759737ddb328fb6695b2a95eb7e44fed67e3406f32"
-dependencies = [
- "asn1_derive",
- "itoa",
-]
-
-[[package]]
-name = "asn1_derive"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a200809d0138620b3dba989f1d08d0620e76248bc1e62a2ec1b2df5eb1ee08ad"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -737,7 +716,6 @@ name = "passauf"
 version = "0.3.0"
 dependencies = [
  "aes",
- "asn1",
  "bitflags 2.13.2",
  "bp256",
  "bp384",
