@@ -578,9 +578,9 @@ org.jetbrains:annotations:23.0.0 - Apache-2.0
 
 org.jetbrains.kotlin:kotlin-bom:1.8.0 - Apache-2.0
 
-org.jetbrains.kotlin:kotlin-stdlib:2.2.21 - Apache-2.0
+org.jetbrains.kotlin:kotlin-stdlib:2.4.21 - Apache-2.0
 
-org.jetbrains.kotlin:kotlin-stdlib-common:2.2.21 - Apache-2.0
+org.jetbrains.kotlin:kotlin-stdlib-common:2.4.21 - Apache-2.0
 
 org.jetbrains.kotlinx:atomicfu:0.28.0 - Apache-2.0
 

@@ -2,7 +2,6 @@ import com.android.build.api.artifact.SingleArtifact
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -149,7 +148,7 @@ dependencies {
  * packaged. Without this, a clean checkout builds an APK with no native library
  * in it, which only fails once you run it.
  */
-val buildRust by tasks.registering(Exec::class) {
+val buildRust = tasks.register<Exec>("buildRust") {
     group = "build"
     description = "Cross-compiles the passauf Rust library for the configured ABIs."
 
