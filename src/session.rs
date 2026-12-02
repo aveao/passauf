@@ -219,7 +219,8 @@ impl fmt::Display for SessionError {
             ),
             SessionError::PaceFailed(detail) => write!(
                 f,
-                "The document offers PACE and PACE failed, so the read stopped instead of                  falling back to BAC: {}",
+                "The document offers PACE and PACE failed, so the read stopped instead of \
+                 falling back to BAC: {}",
                 detail
             ),
             SessionError::SecureMessaging(error) => write!(
@@ -1443,6 +1444,15 @@ mod tests {
             require_pace,
             ..Default::default()
         };
+    }
+
+    #[test]
+    fn the_pace_failed_message_reads_as_one_sentence() {
+        assert_eq!(
+            SessionError::PaceFailed("the chip said no".to_string()).to_string(),
+            "The document offers PACE and PACE failed, so the read stopped instead of \
+             falling back to BAC: the chip said no"
+        );
     }
 
     /// A CAN that is not all ASCII digits is refused before anything is sent.
