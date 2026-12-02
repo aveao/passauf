@@ -190,7 +190,9 @@ impl PM3PacketResponseMIXInternal {
         let header = PM3PacketResponseNGInternal::from_bytes(bytes)?;
         let arg = |index: usize| -> Option<u64> {
             let start = PM3PacketResponseNGInternal::LEN + index * 8;
-            return Some(u64::from_le_bytes(bytes.get(start..start + 8)?.try_into().ok()?));
+            return Some(u64::from_le_bytes(
+                bytes.get(start..start + 8)?.try_into().ok()?,
+            ));
         };
         return Some(PM3PacketResponseMIXInternal {
             magic: header.magic,
