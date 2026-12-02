@@ -24,6 +24,77 @@ pub fn asn1_parse_len(data: &[u8]) -> Option<(u8, u32)> {
     };
 }
 
+/// The deepest nesting [`parse_tlv`] accepts.
+///
+/// The deepest structure passauf reads, a certificate inside EF.SOD's SignedData, is
+/// a dozen or so levels down. iso7816_tlv recurses once per level, so a few thousand
+/// levels of nothing but headers, which fit in a file of a few kilobytes, overflow the
+/// stack, and that aborts the process with no chance to catch it.
+const MAX_TLV_DEPTH: usize = 64;
+
+/// Whether the first TLV in `data` nests no deeper than [`MAX_TLV_DEPTH`].
+///
+/// Walks the headers without recursing. Anything it cannot walk is answered false:
+/// the parser would not have made sense of it either.
+fn tlv_depth_within_limit(data: &[u8]) -> bool {
+    let mut open_ends: Vec<usize> = vec![];
+    let mut position = 0;
+    loop {
+        while open_ends.last().is_some_and(|end| position >= *end) {
+            open_ends.pop();
+        }
+        // Done once the first TLV, and everything inside it, has been walked.
+        if position > 0 && open_ends.is_empty() {
+            return true;
+        }
+        let Some(&first) = data.get(position) else {
+            return false;
+        };
+        position += 1;
+        if first & 0x1F == 0x1F {
+            loop {
+                let Some(&byte) = data.get(position) else {
+                    return false;
+                };
+                position += 1;
+                if byte & 0x80 == 0 {
+                    break;
+                }
+            }
+        }
+        let Some((field_length, length)) = data.get(position..).and_then(asn1_parse_len) else {
+            return false;
+        };
+        position += usize::from(field_length);
+        let end = position + length as usize;
+        if end > data.len() {
+            return false;
+        }
+        if first & 0x20 != 0 {
+            open_ends.push(end);
+            if open_ends.len() > MAX_TLV_DEPTH {
+                return false;
+            }
+        } else {
+            position = end;
+        }
+        // A primitive at the top level is a whole TLV on its own.
+        if open_ends.is_empty() {
+            return true;
+        }
+    }
+}
+
+/// Parse the first BER-TLV in `data`, refusing nesting deep enough to overflow the
+/// stack. Everything a chip or an archive hands over goes through here.
+pub fn parse_tlv(data: &[u8]) -> Option<ber::Tlv> {
+    if !tlv_depth_within_limit(data) {
+        warn!("Refusing to parse a TLV that is malformed or nested too deeply.");
+        return None;
+    }
+    return ber::Tlv::parse(data).0.ok();
+}
+
 /// Read an INTEGER's value as an unsigned integer.
 ///
 /// Returns None for negative or oversized values, neither of which any field
@@ -158,6 +229,40 @@ pub fn unix_time() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_nesting_is_refused_before_it_reaches_the_parser() {
+        fn nest(depth: usize) -> Vec<u8> {
+            let mut data = vec![0x04, 0x00];
+            for _ in 0..depth {
+                data = [vec![0x30], encode_length(data.len()), data].concat();
+            }
+            return data;
+        }
+        fn encode_length(length: usize) -> Vec<u8> {
+            return match length {
+                0..=0x7F => vec![length as u8],
+                0x80..=0xFF => vec![0x81, length as u8],
+                _ => vec![0x82, (length >> 8) as u8, length as u8],
+            };
+        }
+        assert!(parse_tlv(&nest(10)).is_some());
+        assert!(parse_tlv(&nest(MAX_TLV_DEPTH)).is_some());
+        assert!(parse_tlv(&nest(MAX_TLV_DEPTH + 1)).is_none());
+        // Deep enough to overflow a small thread's stack inside iso7816_tlv.
+        let deep = nest(5000);
+        let result = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || parse_tlv(&deep).is_none())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(result);
+        // Trailing bytes after the first TLV are the parser's business, as before.
+        assert!(parse_tlv(&[0x04, 0x01, 0xAA, 0xFF]).is_some());
+        // Two siblings inside one constructed TLV.
+        assert!(parse_tlv(&[0x30, 0x04, 0x04, 0x00, 0x04, 0x00]).is_some());
+    }
 
     #[test]
     fn tags_of_any_length_do_not_panic() {

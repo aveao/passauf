@@ -18,7 +18,6 @@
 /// agree with each other. It does not prove either is genuine: the signature
 /// over this object is *not* verified, which would need the issuing country's
 /// certificates. See the note in the README about Passive Authentication.
-use iso7816_tlv::ber;
 #[cfg(feature = "cli")]
 use simplelog::info;
 use simplelog::{debug, warn};
@@ -126,7 +125,7 @@ impl types::EFSOD {
 
 /// Parse the LDSSecurityObject out of the eContent bytes.
 fn parse_lds_security_object(e_content: &[u8]) -> Option<types::EFSOD> {
-    let lds_security_object = ber::Tlv::parse(e_content).0.ok()?;
+    let lds_security_object = helpers::parse_tlv(e_content)?;
     if helpers::get_tlv_tag(&lds_security_object) != TAG_SEQUENCE {
         return None;
     }
@@ -194,7 +193,7 @@ pub fn parser(
     data_group: &types::DataGroup,
     print_data: bool,
 ) -> Option<types::ParsedDataGroup> {
-    let base_tlv = ber::Tlv::parse(data).0.ok()?;
+    let base_tlv = helpers::parse_tlv(data)?;
     debug!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);

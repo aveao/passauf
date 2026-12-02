@@ -1,4 +1,3 @@
-use iso7816_tlv::ber;
 use simplelog::{debug, warn};
 
 #[cfg(feature = "cli")]
@@ -25,7 +24,7 @@ pub fn parser(
     print_data: bool,
 ) -> Option<types::ParsedDataGroup> {
     // EF.CardAccess is a bare SET, with no enclosing application tag of its own.
-    let base_tlv = ber::Tlv::parse(data).0.ok()?;
+    let base_tlv = helpers::parse_tlv(data)?;
     debug!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);

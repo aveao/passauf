@@ -93,7 +93,7 @@ pub fn parser(
     print_data: bool,
 ) -> Option<types::ParsedDataGroup> {
     // Parse the base TLV
-    let base_tlv = ber::Tlv::parse(data).0.ok()?;
+    let base_tlv = helpers::parse_tlv(data)?;
     debug!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);

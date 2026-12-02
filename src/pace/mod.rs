@@ -248,9 +248,9 @@ fn exchange_step_objects(
     }
 
     // The response is wrapped in a Dynamic Authentication Data object.
-    let parsed = ber::Tlv::parse(&rapdu)
-        .0
-        .map_err(|error| PaceError::Protocol(format!("Could not parse response: {:?}", error)))?;
+    let parsed = helpers::parse_tlv(&rapdu).ok_or_else(|| {
+        PaceError::Protocol("Could not parse the GENERAL AUTHENTICATE response.".to_string())
+    })?;
     if helpers::get_tlv_tag(&parsed) != TAG_DYNAMIC_AUTHENTICATION_DATA {
         return Err(PaceError::Protocol(
             "Response is not a Dynamic Authentication Data object.".to_string(),

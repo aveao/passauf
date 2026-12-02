@@ -224,7 +224,7 @@ pub fn parse_subject_public_key_info(spki: &ber::Tlv) -> Option<PublicKey> {
 
     let kind = if algorithm == OID_RSA_ENCRYPTION || algorithm == OID_RSASSA_PSS {
         // RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
-        let rsa_public_key = ber::Tlv::parse(&key).0.ok()?;
+        let rsa_public_key = helpers::parse_tlv(&key)?;
         let modulus = children(&rsa_public_key)
             .iter()
             .find(|tlv| helpers::get_tlv_tag(tlv) == TAG_INTEGER)
@@ -328,7 +328,7 @@ fn signer_key_bits(family: SignatureFamily, signature: &[u8]) -> Option<usize> {
     return match family {
         SignatureFamily::Rsa if !signature.is_empty() => Some(signature.len() * 8),
         SignatureFamily::Ecdsa => {
-            let sequence = ber::Tlv::parse(signature).0.ok()?;
+            let sequence = helpers::parse_tlv(signature)?;
             let scalars: Vec<usize> = children(&sequence)
                 .iter()
                 .filter(|tlv| helpers::get_tlv_tag(tlv) == TAG_INTEGER)

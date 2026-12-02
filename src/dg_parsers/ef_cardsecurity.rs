@@ -48,7 +48,7 @@ fn find_e_content(tlv: &ber::Tlv) -> Option<Vec<ber::Tlv>> {
             if helpers::get_tlv_tag(tlv) != TAG_OCTET_STRING {
                 return None;
             }
-            let inner = ber::Tlv::parse(bytes).0.ok()?;
+            let inner = helpers::parse_tlv(bytes)?;
             if helpers::get_tlv_tag(&inner) != TAG_SET {
                 return None;
             }
@@ -87,7 +87,7 @@ pub fn parser(
     data_group: &types::DataGroup,
     print_data: bool,
 ) -> Option<types::ParsedDataGroup> {
-    let base_tlv = ber::Tlv::parse(data).0.ok()?;
+    let base_tlv = helpers::parse_tlv(data)?;
     debug!("base_tlv: {:02x?}", &base_tlv);
 
     let security_infos = match find_security_infos(&base_tlv) {
