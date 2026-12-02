@@ -3,17 +3,25 @@ use simplelog::warn;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn asn1_parse_len(data: Vec<u8>) -> (u8, u32) {
-    let result: (u8, u32) = match data[0] {
-        0..=0x7f => (1, data[0].into()),
-        0x80 => (1, 0u32), // TODO: indefinite amount
-        0x81 => (2, data[1].into()),
-        0x82 => (3, u32::from_be_bytes([0, 0, data[1], data[2]])),
-        0x83 => (4, u32::from_be_bytes([0, data[1], data[2], data[3]])),
-        0x84 => (5, u32::from_be_bytes([data[1], data[2], data[3], data[4]])),
-        0x84.. => (0, 0u32),
+/// Parse a BER length field from the start of `data`.
+///
+/// Returns (bytes the field takes, the length it encodes), or None when the field is
+/// cut short, uses the indefinite form, or is longer than four bytes.
+pub fn asn1_parse_len(data: &[u8]) -> Option<(u8, u32)> {
+    let first = *data.first()?;
+    return match first {
+        0..=0x7F => Some((1, first.into())),
+        0x81..=0x84 => {
+            let count = usize::from(first - 0x80);
+            let bytes = data.get(1..1 + count)?;
+            let length = bytes
+                .iter()
+                .fold(0u32, |length, byte| (length << 8) | u32::from(*byte));
+            Some((1 + count as u8, length))
+        }
+        // 0x80 is the indefinite form, and anything past 0x84 cannot fit a u32.
+        _ => None,
     };
-    return result;
 }
 
 /// Read an INTEGER's value as an unsigned integer.

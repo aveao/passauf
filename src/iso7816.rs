@@ -434,6 +434,32 @@ impl ApduCommand {
     }
 }
 
+/// The largest file passauf will read. A face image in DG2 runs to tens of kilobytes;
+/// a length past this is a header that is wrong, and reading it would take forever.
+const MAX_FILE_LENGTH: usize = 1 << 20;
+
+/// How long a file is, from the TLV header it opens with: tag, length, and value.
+///
+/// Returns None when the bytes so far are not a whole header, the length is the
+/// indefinite form (which a file cannot use, having no end-of-contents to find), or the
+/// file would be larger than [`MAX_FILE_LENGTH`].
+fn file_length_from_header(data: &[u8]) -> Option<usize> {
+    // A tag whose low five bits are all set continues while bit 8 of the next is set.
+    let mut tag_length = 1;
+    if data.first()? & 0x1F == 0x1F {
+        while data.get(tag_length)? & 0x80 != 0 {
+            tag_length += 1;
+        }
+        tag_length += 1;
+    }
+    let (field_length, value_length) = helpers::asn1_parse_len(data.get(tag_length..)?)?;
+    let total = tag_length + usize::from(field_length) + usize::try_from(value_length).ok()?;
+    if total > MAX_FILE_LENGTH {
+        return None;
+    }
+    return Some(total);
+}
+
 /// Select a file and read all of it.
 ///
 /// Returns Ok(None) when the document does not have the file or would not hand it
@@ -468,68 +494,84 @@ pub fn select_and_read_file(
     // Once the length is known, the reads below take as much as remains, up to
     // MAX_SECURE_READ. Those can never overrun, which is what makes them safe to enlarge
     // and this one not.
-    let mut bytes_to_read = 0x05;
-    let mut file_len: u16 = 0;
-    while bytes_to_read > 0 {
-        let mut apdu = apdu_read_binary(total_data.len() as u16, bytes_to_read);
-        let (apdu_data, status_code) = apdu.secure_exchange(smartcard, false, sm.as_deref_mut())?;
-        let status_code_bytes = status_code.to_be_bytes();
-
-        // Unfortunately, ICAO 9303 does not allow us to read file sizes.
-        // We must, therefore, read the ASN.1 header to get the size.
-        // I'd love to replace this with a better solution if I find one.
-        if total_data.is_empty() && status_code_bytes[0] == 0x90 {
-            // TODO: this does not account for non-ASN1 files. We can use .is_asn1.
-            let (field_len, asn1_len) = helpers::asn1_parse_len(apdu_data[1..].to_vec());
-            // TODO: rethink this u16.
-            // We should account for u32 even tho its unlikely.
-            // offset by 1 as we're skipping the initial tag.
-            file_len = (1u32 + field_len as u32 + asn1_len) as u16;
-
-            if file_len > 5_000 {
-                info!(
-                    "<d>{} seems quite large ({}b), this may take a bit.</>",
-                    dg_info.name, file_len
-                );
-            }
+    let mut bytes_to_read: u16 = 0x05;
+    let mut file_len: Option<usize> = None;
+    loop {
+        let offset = total_data.len();
+        // P1 bit 8 set means P1 names a short EF, not the high byte of an offset, so
+        // this form of READ BINARY cannot reach past 32 767.
+        if offset > 0x7FFF {
+            warn!(
+                "{} is larger than 32 KiB, and passauf cannot read that far yet.",
+                dg_info.name
+            );
+            return Ok(None);
         }
+        let mut apdu = apdu_read_binary(offset as u16, bytes_to_read);
+        let (apdu_data, status_code) = apdu.secure_exchange(smartcard, false, sm.as_deref_mut())?;
+        let sw1 = (status_code >> 8) as u8;
+
+        if sw1 != 0x90 && sw1 != 0x61 {
+            debug!(
+                "Reading {} stopped with status {:04X} ({}).",
+                dg_info.name,
+                status_code,
+                status_text(status_code)
+            );
+            return Ok(None);
+        }
+        // A success that moves nothing would ask for the same bytes again forever.
+        if apdu_data.is_empty() {
+            warn!("{} answered a read with no data.", dg_info.name);
+            return Ok(None);
+        }
+        total_data.extend(apdu_data);
+
+        // ICAO 9303 gives no way to ask how long a file is, so the length comes
+        // from the TLV header the file opens with.
+        let length = match file_len {
+            Some(length) => length,
+            None => match file_length_from_header(&total_data) {
+                Some(length) => {
+                    if length > 5_000 {
+                        info!(
+                            "<d>{} seems quite large ({}b), this may take a bit.</>",
+                            dg_info.name, length
+                        );
+                    }
+                    file_len = Some(length);
+                    length
+                }
+                None => {
+                    warn!(
+                        "{} does not open with a TLV header passauf can read.",
+                        dg_info.name
+                    );
+                    return Ok(None);
+                }
+            },
+        };
 
         debug!(
-            "Reading file, file_len: {:?} total_data.len(): {:?} apdu_data.len(): {:?}",
-            file_len,
-            total_data.len(),
-            apdu_data.len()
+            "Reading file, file_len: {:?} total_data.len(): {:?}",
+            length,
+            total_data.len()
         );
+        if total_data.len() >= length {
+            break;
+        }
+        let remaining = length - total_data.len();
 
         // ISO/IEC 7816-4 says:
         // If SW1 is set to '61', then the process is completed and before issuing
         // any other command, a get response command may be issued with the same CLA
         // and using SW2 (number of data bytes still available) as short Le field.
-        if status_code_bytes[0] == 0x61 {
-            bytes_to_read = u16::from(status_code_bytes[1]);
-        } else if (((total_data.len() + apdu_data.len()) as u16) < file_len)
-            && (status_code_bytes[0] == 0x90)
-        {
-            bytes_to_read = min(
-                MAX_SECURE_READ,
-                file_len - (total_data.len() + apdu_data.len()) as u16,
-            );
-        } else {
-            bytes_to_read = 0;
-            // if the read failed at some point, return None
-            if status_code_bytes[0] != 0x90 {
-                let status_code = u16::from_be_bytes([status_code_bytes[0], status_code_bytes[1]]);
-                debug!(
-                    "Reading {} stopped with status {:04X} ({}).",
-                    dg_info.name,
-                    status_code,
-                    status_text(status_code)
-                );
-                return Ok(None);
-            }
-        }
-
-        total_data.extend(apdu_data);
+        let available = match (sw1, status_code & 0xFF) {
+            (0x61, 0) => 256,
+            (0x61, available) => available as usize,
+            _ => usize::from(MAX_SECURE_READ),
+        };
+        bytes_to_read = min(min(available, remaining), usize::from(MAX_SECURE_READ)) as u16;
     }
     debug!("Read file ({:?}b)", total_data.len());
     // The bytes themselves are the document: a face, a name, a date of birth. Knowing a
@@ -1179,5 +1221,89 @@ mod tests {
             unwrap_secure_response(&body, 0x9000, &mut reader),
             Err(SmError::BadCryptogram)
         );
+    }
+
+    /// A card holding one file, answering SELECT and plain READ BINARY over it.
+    fn file_card(file: Vec<u8>) -> Box<FakeCard<impl FnMut(&[u8]) -> Option<Vec<u8>>>> {
+        return fake_card(move |apdu: &[u8]| {
+            if apdu[1] == Command::SelectFile as u8 {
+                return Some(vec![0x90, 0x00]);
+            }
+            assert_eq!(apdu[1], Command::ReadBinary as u8);
+            let offset = usize::from(u16::from_be_bytes([apdu[2], apdu[3]]));
+            assert!(
+                offset <= 0x7FFF,
+                "offset {:X} would select by short EF",
+                offset
+            );
+            let wanted = match apdu[4] {
+                0 => 256,
+                length => usize::from(length),
+            };
+            let end = min(offset + wanted, file.len());
+            let mut response = file[offset.min(end)..end].to_vec();
+            response.extend_from_slice(&[0x90, 0x00]);
+            return Some(response);
+        });
+    }
+
+    fn some_file() -> &'static types::DataGroup {
+        return &types::DATA_GROUPS[0];
+    }
+
+    #[test]
+    fn reads_a_file_over_several_commands() {
+        let body: Vec<u8> = (0..600u32).map(|i| i as u8).collect();
+        let file = [vec![0x75, 0x82, 0x02, 0x58], body].concat();
+        let mut card = file_card(file.clone());
+        assert_eq!(
+            select_and_read_file(&mut card, some_file(), None),
+            Ok(Some(file))
+        );
+    }
+
+    /// A success with nothing in it used to be asked for again, forever.
+    #[test]
+    fn an_empty_success_ends_the_read() {
+        let mut card = fake_card(|_| Some(vec![0x90, 0x00]));
+        assert_eq!(select_and_read_file(&mut card, some_file(), None), Ok(None));
+        assert!(card.sent < 5);
+    }
+
+    /// Too little of a header to read a length from, an indefinite length, and a
+    /// length past the cap all end the read instead of panicking.
+    #[test]
+    fn unreadable_headers_end_the_read() {
+        for header in [
+            vec![0x75],
+            vec![0x75, 0x82, 0x01],
+            vec![0x75, 0x80, 0x00, 0x00, 0x00],
+            vec![0x75, 0x84, 0x00, 0x00, 0x10, 0x00],
+            vec![0x75, 0x83, 0xFF, 0xFF, 0xFF],
+        ] {
+            let mut card = file_card(header.clone());
+            assert_eq!(
+                select_and_read_file(&mut card, some_file(), None),
+                Ok(None),
+                "{:02X?}",
+                header
+            );
+        }
+    }
+
+    #[test]
+    fn file_length_counts_tag_length_and_value() {
+        assert_eq!(file_length_from_header(&[0x60, 0x16]), Some(0x18));
+        assert_eq!(
+            file_length_from_header(&[0x77, 0x82, 0x06, 0x00]),
+            Some(0x604)
+        );
+        // Two byte tag.
+        assert_eq!(
+            file_length_from_header(&[0x7F, 0x61, 0x81, 0x80]),
+            Some(0x84)
+        );
+        assert_eq!(file_length_from_header(&[]), None);
+        assert_eq!(file_length_from_header(&[0x7F]), None);
     }
 }
