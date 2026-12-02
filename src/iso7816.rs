@@ -6,7 +6,7 @@ use std::cmp::min;
 use strum::{FromRepr, IntoStaticStr};
 
 use crate::helpers;
-use crate::secure_messaging::{padding_method_2_unpad, SecureMessaging};
+use crate::secure_messaging::{padding_method_2_unpad_checked, SecureMessaging};
 use crate::smartcard_abstractions::Smartcard;
 use crate::types;
 
@@ -108,6 +108,45 @@ pub enum ExchangeError {
     /// The caller asked for anything but 0x9000 to be an error, and the card answered
     /// with this.
     UnexpectedStatus(u16),
+    /// A response under secure messaging could not be authenticated or decrypted.
+    ///
+    /// Nothing in it can be trusted, and the card ends the session on an SM error
+    /// anyway (ICAO 9303 p11 section 9.8.5), so there is nothing to carry on with.
+    SecureMessaging(SmError),
+}
+
+/// Why a secured response was refused.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SmError {
+    /// The response does not hold the data objects of ICAO 9303 p11 section 9.8.4,
+    /// [DO'87'] [DO'99'] DO'8E', in that order and each at most once.
+    Malformed,
+    /// The response carries data, or a status the read would act on, but no MAC.
+    MissingMac,
+    /// The MAC in DO'8E' is not the one the session keys give.
+    MacMismatch,
+    /// DO'99' authenticates a different status than the one the response ends with.
+    StatusMismatch,
+    /// DO'87' does not decrypt to padded data.
+    BadCryptogram,
+    /// The response uses DO'85', which only answers odd INS commands, and passauf
+    /// sends none of those.
+    Unsupported,
+}
+
+impl std::fmt::Display for SmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        return f.write_str(match self {
+            SmError::Malformed => "its secure messaging data objects are malformed",
+            SmError::MissingMac => "it carries no MAC",
+            SmError::MacMismatch => "its MAC does not match",
+            SmError::StatusMismatch => {
+                "the status it authenticates differs from the status it ends with"
+            }
+            SmError::BadCryptogram => "its encrypted data does not decrypt to padded data",
+            SmError::Unsupported => "it uses DO'85', which passauf does not support",
+        });
+    }
 }
 
 impl std::fmt::Display for ExchangeError {
@@ -123,6 +162,12 @@ impl std::fmt::Display for ExchangeError {
                 "The card answered with status {:04X} ({}).",
                 status_code,
                 status_text(*status_code)
+            ),
+            ExchangeError::SecureMessaging(error) => write!(
+                f,
+                "The card's response could not be authenticated: {}. The read stopped, \
+                 because nothing in that response can be trusted.",
+                error
             ),
         };
     }
@@ -336,19 +381,15 @@ impl ApduCommand {
             status_code_bytes = get_status_code_bytes(&rapdu_data);
 
             // - 2 bytes for status code
-            match sm {
+            let body = &rapdu_data[..rapdu_data.len() - 2];
+            rapdu_data = match sm {
                 Some(ref mut sm) => {
-                    match parse_secure_rapdu(&rapdu_data[..rapdu_data.len() - 2], sm) {
-                        Some(data) => {
-                            rapdu_data = data;
-                        }
-                        None => {}
-                    };
+                    let status = u16::from_be_bytes([status_code_bytes[0], status_code_bytes[1]]);
+                    unwrap_secure_response(body, status, sm)
+                        .map_err(ExchangeError::SecureMessaging)?
                 }
-                None => {
-                    rapdu_data = rapdu_data[..rapdu_data.len() - 2].to_vec();
-                }
-            }
+                None => body.to_vec(),
+            };
 
             // ISO/IEC 7816-4 says:
             // If SW1 is set to '6C', then the process is aborted and before issuing
@@ -381,7 +422,6 @@ impl ApduCommand {
             }
         }
 
-        // TODO: validate hash
         let status_code = u16::from_be_bytes(status_code_bytes.try_into().unwrap());
 
         // Intentionally not checking 61 here.
@@ -508,66 +548,140 @@ pub fn select_and_read_file(
     });
 }
 
-/// Parse a secure Response APDU
+/// One secure messaging data object of a response, located in the bytes received.
+struct SmObject {
+    tag: u8,
+    /// Where the object starts, tag included.
+    start: usize,
+    value: std::ops::Range<usize>,
+}
+
+/// Split a secured response body into its data objects, without re-encoding anything.
 ///
-/// Currently supports DO'99', '87' and '8E'
-/// Returns the decrypted data from DO'87'
-pub fn parse_secure_rapdu(rapdu: &[u8], sm: &mut SecureMessaging) -> Option<Vec<u8>> {
-    const SIGNATURE_CHECK_CONCAT_ORDER: [u16; 2] = [0x87, 0x99];
+/// The MAC covers the bytes the card sent, so they have to stay exactly as sent: a
+/// generic TLV parser would accept a non-minimal length and then encode it back
+/// differently. Every SM tag is a single byte, and none of the objects ICAO 9303 uses
+/// is constructed, so a small walker is all this needs.
+fn split_sm_objects(body: &[u8]) -> Result<Vec<SmObject>, SmError> {
+    let mut objects = vec![];
+    let mut position = 0;
+    while position < body.len() {
+        let start = position;
+        let tag = body[position];
+        // A tag whose low five bits are all set continues into the next byte. No SM
+        // object does that.
+        if tag & 0x1F == 0x1F {
+            return Err(SmError::Malformed);
+        }
+        position += 1;
+        let first = *body.get(position).ok_or(SmError::Malformed)?;
+        position += 1;
+        let length = match first {
+            0x00..=0x7F => usize::from(first),
+            0x81 => {
+                let length = *body.get(position).ok_or(SmError::Malformed)?;
+                position += 1;
+                usize::from(length)
+            }
+            0x82 => {
+                let bytes = body.get(position..position + 2).ok_or(SmError::Malformed)?;
+                position += 2;
+                usize::from(u16::from_be_bytes([bytes[0], bytes[1]]))
+            }
+            _ => return Err(SmError::Malformed),
+        };
+        let end = position.checked_add(length).ok_or(SmError::Malformed)?;
+        if end > body.len() {
+            return Err(SmError::Malformed);
+        }
+        objects.push(SmObject {
+            tag,
+            start,
+            value: position..end,
+        });
+        position = end;
+    }
+    return Ok(objects);
+}
+
+/// Authenticate and decrypt a secured response.
+///
+/// `body` is the response without its trailing status word, `status` that word.
+/// Returns the plaintext of DO'87', or nothing when the response carried no data.
+///
+/// ICAO 9303 p11 section 9.8.4 lays a response out as [DO'87'] [DO'99'] DO'8E'. The
+/// one exception, section 9.8.5, is a card that detected an SM error: it answers with
+/// the bare status word. Other refusals sometimes come back bare as well. A bare status
+/// is not authenticated, so it is only believed when it is a refusal; a bare 9000 or
+/// 61XX would let anyone between the reader and the card say a command succeeded.
+pub fn unwrap_secure_response(
+    body: &[u8],
+    status: u16,
+    sm: &mut SecureMessaging,
+) -> Result<Vec<u8>, SmError> {
     // Increment SSC when we receive a secure RAPDU
     sm.bump_ssc();
     debug!("post-bump ssc: {:02x?}", sm.ssc());
-    let parsed_rapdu = ber::Tlv::parse_all(rapdu);
-    debug!("parsed_rapdu: {:02x?}", parsed_rapdu);
 
-    let rapdu_tlvs = helpers::sort_tlvs_by_tag(&parsed_rapdu);
-    debug!("rapdu_tlvs: {:02x?}", rapdu_tlvs);
-
-    if rapdu_tlvs.contains_key(&0x85) {
-        panic!("DO'85' is not implemented.");
+    if body.is_empty() {
+        if status == StatusCode::Ok as u16 || status >> 8 == 0x61 {
+            return Err(SmError::MissingMac);
+        }
+        debug!(
+            "Unauthenticated refusal {:04X} under secure messaging",
+            status
+        );
+        return Ok(vec![]);
     }
 
-    // Concat SSC + [DO'87'] + DO'99' + padding, to compare against DO'8E'
-    let mut signature_check_data: Vec<u8> = sm.ssc().to_vec();
-    for tlv_tag_id in SIGNATURE_CHECK_CONCAT_ORDER {
-        match rapdu_tlvs.get(&tlv_tag_id) {
-            Some(tlv) => {
-                signature_check_data.extend_from_slice(&tlv.to_vec());
-            }
-            None => {}
+    let objects = split_sm_objects(body)?;
+    if objects.iter().any(|object| object.tag == 0x85) {
+        return Err(SmError::Unsupported);
+    }
+
+    // [DO'87'] [DO'99'] DO'8E', in that order, each at most once, and nothing else.
+    let tags: Vec<u8> = objects.iter().map(|object| object.tag).collect();
+    let (do_87, do_99, do_8e) = match tags.as_slice() {
+        [0x8E] => (None, None, &objects[0]),
+        [0x87, 0x8E] => (Some(&objects[0]), None, &objects[1]),
+        [0x99, 0x8E] => (None, Some(&objects[0]), &objects[1]),
+        [0x87, 0x99, 0x8E] => (Some(&objects[0]), Some(&objects[1]), &objects[2]),
+        tags if !tags.contains(&0x8E) => return Err(SmError::MissingMac),
+        _ => return Err(SmError::Malformed),
+    };
+
+    // The MAC covers the SSC and every object before DO'8E', as they were received.
+    let mac_input = sm.pad(&[sm.ssc(), &body[..do_8e.start]].concat());
+    let expected_mac = sm.mac(&mac_input);
+    debug!("expected mac: {:02x?}", expected_mac);
+    if body[do_8e.value.clone()] != expected_mac[..] {
+        return Err(SmError::MacMismatch);
+    }
+
+    // DO'99' is optional, but when it is there it is the status that was authenticated,
+    // and the plain one after it is only a copy anyone could have changed.
+    if let Some(do_99) = do_99 {
+        if body[do_99.value.clone()] != status.to_be_bytes() {
+            return Err(SmError::StatusMismatch);
         }
     }
-    signature_check_data = sm.pad(&signature_check_data);
-    debug!("signature_check_data: {:02x?}", signature_check_data);
 
-    // Calculate the MAC for the data we received
-    let signature_check_mac = sm.mac(&signature_check_data);
-    debug!("signature_check_mac: {:02x?}", signature_check_mac);
-
-    // Extract the value of DO'8E' and compare to the MAC we calculated.
-    let do_8e_tlv = rapdu_tlvs.get(&0x8E)?;
-    let do_8e_value = helpers::get_tlv_value_bytes(do_8e_tlv.to_owned());
-    assert!(signature_check_mac == do_8e_value);
-
-    // Extract the value of DO'87' and return the encrypted data.
-    // This assumes we don't have a DO'85' and that we always have DO'87'.
-    if rapdu_tlvs.contains_key(&0x87) {
-        let do_87_tlv = rapdu_tlvs.get(&0x87).unwrap();
-        let mut do_87_value = helpers::get_tlv_value_bytes(do_87_tlv.to_owned());
-        // We skip first byte due to it being the "Padding-content indicator byte".
-        // ICAO 9303 only allows one value, so we don't need to think much about it.
-        // Still, an assert is here.
-        assert!(do_87_value[0] == 0x01);
-        do_87_value = do_87_value[1..].to_vec();
-        debug!("do_87_value: {:02x?}", do_87_value);
-        let decrypted_data = sm.decrypt(&do_87_value);
-        debug!("decrypted_data: {:02x?}", decrypted_data);
-        let decrypted_unpadded_data = padding_method_2_unpad(&decrypted_data);
-        debug!("decrypted_unpadded_data: {:02x?}", decrypted_unpadded_data);
-        return Some(decrypted_unpadded_data);
+    let Some(do_87) = do_87 else {
+        return Ok(vec![]);
+    };
+    // The first byte is the padding-content indicator. ICAO 9303 only allows 0x01,
+    // padding method 2.
+    let value = &body[do_87.value.clone()];
+    let Some((&0x01, cryptogram)) = value.split_first() else {
+        return Err(SmError::BadCryptogram);
+    };
+    if cryptogram.is_empty() {
+        return Err(SmError::BadCryptogram);
     }
-
-    return None;
+    let decrypted = sm.decrypt(cryptogram).ok_or(SmError::BadCryptogram)?;
+    let unpadded = padding_method_2_unpad_checked(&decrypted).ok_or(SmError::BadCryptogram)?;
+    debug!("decrypted response: {:02x?}", unpadded);
+    return Ok(unpadded);
 }
 
 pub const P1_SELECT_BY_EF: u8 = 0x02;
@@ -874,6 +988,196 @@ mod tests {
         assert_eq!(
             select_and_read_file(&mut card, dg_info, None),
             Err(ExchangeError::NoResponse)
+        );
+    }
+
+    use crate::secure_messaging::SmAlgorithm;
+
+    /// A reader's session and the card's copy of it, keyed alike and in step.
+    fn session_pair(algorithm: SmAlgorithm) -> (SecureMessaging, SecureMessaging) {
+        let make = || {
+            SecureMessaging::new(
+                algorithm,
+                vec![0x11u8; algorithm.key_length()],
+                vec![0x22u8; algorithm.key_length()],
+            )
+        };
+        return (make(), make());
+    }
+
+    fn tlv(tag: u8, value: &[u8]) -> Vec<u8> {
+        let length = match value.len() {
+            0..=0x7F => vec![value.len() as u8],
+            _ => vec![0x81, value.len() as u8],
+        };
+        return [vec![tag], length, value.to_vec()].concat();
+    }
+
+    /// Wrap a response the way the card does, from the objects before DO'8E'.
+    fn seal(card: &mut SecureMessaging, objects: Vec<u8>) -> Vec<u8> {
+        let mac = card.mac(&card.pad(&[card.ssc(), &objects].concat()));
+        return [objects, tlv(0x8E, &mac)].concat();
+    }
+
+    fn do_87(card: &SecureMessaging, plaintext: &[u8]) -> Vec<u8> {
+        let cryptogram = card.encrypt(&card.pad(plaintext));
+        return tlv(0x87, &[&[0x01u8][..], &cryptogram].concat());
+    }
+
+    #[test]
+    fn a_sealed_response_decrypts_for_every_algorithm() {
+        for algorithm in [
+            SmAlgorithm::Tdes,
+            SmAlgorithm::Aes128,
+            SmAlgorithm::Aes192,
+            SmAlgorithm::Aes256,
+        ] {
+            let (mut reader, mut card) = session_pair(algorithm);
+            card.bump_ssc();
+            let objects = [do_87(&card, b"passauf"), tlv(0x99, &[0x90, 0x00])].concat();
+            let body = seal(&mut card, objects);
+            assert_eq!(
+                unwrap_secure_response(&body, 0x9000, &mut reader),
+                Ok(b"passauf".to_vec())
+            );
+        }
+    }
+
+    #[test]
+    fn data_without_a_mac_is_refused() {
+        let (mut reader, mut card) = session_pair(SmAlgorithm::Aes128);
+        card.bump_ssc();
+        let body = [do_87(&card, b"forged"), tlv(0x99, &[0x90, 0x00])].concat();
+        assert_eq!(
+            unwrap_secure_response(&body, 0x9000, &mut reader),
+            Err(SmError::MissingMac)
+        );
+        // Nor does plaintext dressed as nothing at all get through.
+        let (mut reader, _) = session_pair(SmAlgorithm::Aes128);
+        assert_eq!(
+            unwrap_secure_response(&[0x30, 0x02, 0x01, 0x02], 0x9000, &mut reader),
+            Err(SmError::MissingMac)
+        );
+    }
+
+    #[test]
+    fn a_bare_status_is_believed_only_as_a_refusal() {
+        let (mut reader, _) = session_pair(SmAlgorithm::Aes128);
+        assert_eq!(
+            unwrap_secure_response(&[], 0x9000, &mut reader),
+            Err(SmError::MissingMac)
+        );
+        assert_eq!(
+            unwrap_secure_response(&[], 0x6110, &mut reader),
+            Err(SmError::MissingMac)
+        );
+        assert_eq!(unwrap_secure_response(&[], 0x6A82, &mut reader), Ok(vec![]));
+        assert_eq!(unwrap_secure_response(&[], 0x6988, &mut reader), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_wrong_mac_is_an_error_not_a_panic() {
+        let (mut reader, mut card) = session_pair(SmAlgorithm::Tdes);
+        card.bump_ssc();
+        let mut body = seal(&mut card, tlv(0x99, &[0x90, 0x00]));
+        let last = body.len() - 1;
+        body[last] ^= 0x01;
+        assert_eq!(
+            unwrap_secure_response(&body, 0x9000, &mut reader),
+            Err(SmError::MacMismatch)
+        );
+    }
+
+    #[test]
+    fn the_plain_status_must_match_the_authenticated_one() {
+        let (mut reader, mut card) = session_pair(SmAlgorithm::Aes128);
+        card.bump_ssc();
+        let body = seal(&mut card, tlv(0x99, &[0x90, 0x00]));
+        assert_eq!(
+            unwrap_secure_response(&body, 0x6A82, &mut reader),
+            Err(SmError::StatusMismatch)
+        );
+    }
+
+    #[test]
+    fn the_mac_covers_the_bytes_as_received() {
+        // A non-minimal length is unusual but valid BER, and the card MACs it as sent.
+        let (mut reader, mut card) = session_pair(SmAlgorithm::Aes128);
+        card.bump_ssc();
+        let cryptogram = card.encrypt(&card.pad(b"long form"));
+        let value = [&[0x01u8][..], &cryptogram].concat();
+        let objects = [
+            vec![0x87, 0x81, value.len() as u8],
+            value,
+            tlv(0x99, &[0x90, 0x00]),
+        ]
+        .concat();
+        let body = seal(&mut card, objects);
+        assert_eq!(
+            unwrap_secure_response(&body, 0x9000, &mut reader),
+            Ok(b"long form".to_vec())
+        );
+    }
+
+    #[test]
+    fn malformed_responses_are_errors_not_panics() {
+        let cases: [(&[u8], SmError); 6] = [
+            // A three byte tag.
+            (&[0x1F, 0x81, 0x01, 0x00], SmError::Malformed),
+            // A length running past the end.
+            (&[0x87, 0x10, 0x01], SmError::Malformed),
+            (&[0x87], SmError::Malformed),
+            (&[0x85, 0x00, 0x8E, 0x00], SmError::Unsupported),
+            // Out of order.
+            (&[0x8E, 0x00, 0x99, 0x02, 0x90, 0x00], SmError::Malformed),
+            // Twice.
+            (&[0x8E, 0x00, 0x8E, 0x00], SmError::Malformed),
+        ];
+        for (body, error) in cases {
+            let (mut reader, _) = session_pair(SmAlgorithm::Aes128);
+            assert_eq!(
+                unwrap_secure_response(body, 0x9000, &mut reader),
+                Err(error),
+                "{:02X?}",
+                body
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_cryptogram_is_an_error_not_a_panic() {
+        for value in [
+            vec![],
+            vec![0x02, 0x00],
+            vec![0x01],
+            vec![0x01, 0x00, 0x00, 0x00],
+        ] {
+            let (mut reader, mut card) = session_pair(SmAlgorithm::Aes128);
+            card.bump_ssc();
+            let body = seal(
+                &mut card,
+                [tlv(0x87, &value), tlv(0x99, &[0x90, 0x00])].concat(),
+            );
+            assert_eq!(
+                unwrap_secure_response(&body, 0x9000, &mut reader),
+                Err(SmError::BadCryptogram),
+                "{:02X?}",
+                value
+            );
+        }
+        // Whole blocks that do not end in padding method 2.
+        let (mut reader, mut card) = session_pair(SmAlgorithm::Aes128);
+        card.bump_ssc();
+        let cryptogram = card.encrypt(&[0x41u8; 16]);
+        let objects = [
+            tlv(0x87, &[&[0x01u8][..], &cryptogram].concat()),
+            tlv(0x99, &[0x90, 0x00]),
+        ]
+        .concat();
+        let body = seal(&mut card, objects);
+        assert_eq!(
+            unwrap_secure_response(&body, 0x9000, &mut reader),
+            Err(SmError::BadCryptogram)
         );
     }
 }

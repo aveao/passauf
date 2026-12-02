@@ -262,30 +262,35 @@ impl SecureMessaging {
     }
 
     /// Decrypt data, leaving any padding in place.
-    pub fn decrypt(&self, data: &[u8]) -> Vec<u8> {
+    pub fn decrypt(&self, data: &[u8]) -> Option<Vec<u8>> {
+        // The ciphertext comes from the card, so a length that is not a whole number
+        // of blocks is a malformed response to refuse, not a bug to panic over.
+        if data.len() % self.block_size() != 0 {
+            return None;
+        }
         let iv = self.iv();
         return match self.algorithm {
             SmAlgorithm::Tdes => TDesCbcDec::new_from_slices(&self.ks_enc, &iv)
-                .unwrap()
+                .ok()?
                 .decrypt_padded_vec::<block_padding::NoPadding>(data)
-                .unwrap(),
+                .ok(),
             SmAlgorithm::Aes128 => {
                 cbc::Decryptor::<aes::Aes128>::new_from_slices(&self.ks_enc, &iv)
-                    .unwrap()
+                    .ok()?
                     .decrypt_padded_vec::<block_padding::NoPadding>(data)
-                    .unwrap()
+                    .ok()
             }
             SmAlgorithm::Aes192 => {
                 cbc::Decryptor::<aes::Aes192>::new_from_slices(&self.ks_enc, &iv)
-                    .unwrap()
+                    .ok()?
                     .decrypt_padded_vec::<block_padding::NoPadding>(data)
-                    .unwrap()
+                    .ok()
             }
             SmAlgorithm::Aes256 => {
                 cbc::Decryptor::<aes::Aes256>::new_from_slices(&self.ks_enc, &iv)
-                    .unwrap()
+                    .ok()?
                     .decrypt_padded_vec::<block_padding::NoPadding>(data)
-                    .unwrap()
+                    .ok()
             }
         };
     }
@@ -531,7 +536,7 @@ mod tests {
             let ciphertext = sm.encrypt(&plaintext);
             assert_eq!(ciphertext.len(), plaintext.len());
             assert_ne!(ciphertext, plaintext);
-            assert_eq!(sm.decrypt(&ciphertext), plaintext);
+            assert_eq!(sm.decrypt(&ciphertext), Some(plaintext));
         }
     }
 

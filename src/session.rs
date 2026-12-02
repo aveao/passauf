@@ -141,6 +141,10 @@ pub enum SessionError {
     /// The document offers PACE, PACE failed, and [`ReadOptions::require_pace`] was set,
     /// so BAC was not tried.
     PaceFailed(String),
+    /// A response under secure messaging failed authentication. Either the radio link
+    /// garbled it or something between reader and document altered it; either way the
+    /// session is over.
+    SecureMessaging(iso7816::SmError),
 }
 
 impl From<iso7816::ExchangeError> for SessionError {
@@ -150,6 +154,7 @@ impl From<iso7816::ExchangeError> for SessionError {
             iso7816::ExchangeError::UnexpectedStatus(status_code) => {
                 SessionError::UnexpectedStatus(status_code)
             }
+            iso7816::ExchangeError::SecureMessaging(error) => SessionError::SecureMessaging(error),
         };
     }
 }
@@ -169,6 +174,7 @@ impl SessionError {
             SessionError::CardLost => "cardLost",
             SessionError::UnexpectedStatus(_) => "unexpectedStatus",
             SessionError::PaceFailed(_) => "paceFailed",
+            SessionError::SecureMessaging(_) => "secureMessaging",
         };
     }
 }
@@ -207,6 +213,13 @@ impl fmt::Display for SessionError {
                 f,
                 "The document offers PACE and PACE failed, so the read stopped instead of                  falling back to BAC: {}",
                 detail
+            ),
+            SessionError::SecureMessaging(error) => write!(
+                f,
+                "A response from the document could not be authenticated ({}), so the read \
+                 stopped. Holding the document still and trying again usually helps; if it \
+                 keeps happening, something may be interfering with the connection.",
+                error
             ),
         };
     }
