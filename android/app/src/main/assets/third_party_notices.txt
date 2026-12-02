@@ -610,7 +610,7 @@ org.jspecify:jspecify:1.0.0 - Apache-2.0
 Rust crates in the native library
 ==============================================================================
 
-aes 0.9.2 - MIT OR Apache-2.0
+aes 0.9.4 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2018-2024 The RustCrypto Project Developers
@@ -818,7 +818,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-bp256 0.14.0-rc.15 - Apache-2.0 OR MIT
+bp256 0.14.0 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2021-2023 RustCrypto Developers
@@ -847,7 +847,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-bp384 0.14.0-rc.15 - Apache-2.0 OR MIT
+bp384 0.14.0 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2021-2023 RustCrypto Developers
@@ -876,7 +876,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-bytes 1.12.1 - MIT
+bytes 1.12.2 - MIT
 --- LICENSE ---
 Copyright (c) 2018 Carl Lerche
 
@@ -1359,7 +1359,7 @@ their own copyright notices and license terms:
   of this file. The only difference is the retention of
   copyright itself, held by the contributor.
 
-cfg-if 1.0.0 - MIT/Apache-2.0
+cfg-if 1.0.5 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2014 Alex Crichton
@@ -1388,7 +1388,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-chacha20 0.10.1 - MIT OR Apache-2.0
+chacha20 0.10.2 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2019-2026 The RustCrypto Project Developers
@@ -1504,7 +1504,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-combine 4.6.7 - MIT
+combine 4.6.9 - MIT
 --- LICENSE ---
 The MIT License (MIT)
 
@@ -1528,7 +1528,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-const-oid 0.10.2 - Apache-2.0 OR MIT
+const-oid 0.10.3 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -1586,10 +1586,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-cpufeatures 0.3.0 - MIT OR Apache-2.0
+cpufeatures 0.3.1 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
-Copyright (c) 2020-2025 The RustCrypto Project Developers
+Copyright (c) 2020-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -1615,7 +1615,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-crypto-bigint 0.7.5 - Apache-2.0 OR MIT
+crypto-bigint 0.7.11 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2021-2026 The RustCrypto Project Developers
@@ -1673,7 +1673,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-ctutils 0.4.2 - Apache-2.0 OR MIT
+ctutils 0.4.8 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2025-2026 The RustCrypto Project Developers
@@ -1731,7 +1731,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-der 0.8.1 - Apache-2.0 OR MIT
+der 0.8.3 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -1760,10 +1760,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-deranged 0.3.11 - MIT OR Apache-2.0
+deranged 0.5.9 - MIT OR Apache-2.0
 --- LICENSE-Apache: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
-Copyright (c) 2022 Jacob Pratt et al.
+Copyright (c) 2024 Jacob Pratt et al.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -1872,7 +1872,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-elliptic-curve 0.14.1 - Apache-2.0 OR MIT
+elliptic-curve 0.14.3 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2020-2026 RustCrypto Developers
@@ -1998,7 +1998,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-hayro-jpeg2000 0.4.0 - Apache-2.0 OR MIT
+hayro-jpeg2000 0.4.1 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) The Hayro Authors
@@ -2067,7 +2067,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-hybrid-array 0.4.13 - MIT OR Apache-2.0
+hybrid-array 0.4.15 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2022-2026 The RustCrypto Project Developers
@@ -2096,7 +2096,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-inout 0.2.2 - MIT OR Apache-2.0
+inout 0.2.6 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2022-2025 The RustCrypto Project Developers
@@ -2142,7 +2142,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-itoa 1.0.14 - MIT OR Apache-2.0
+itoa 1.0.19 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -2243,10 +2243,10 @@ SOFTWARE.
 jni-sys-macros 0.4.1 - MIT OR Apache-2.0
 (The crate ships no licence file.)
 
-libc 0.2.169 - MIT OR Apache-2.0
+libc 0.2.191 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
-Copyright (c) 2014-2020 The Rust Project Developers
+Copyright (c) The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2272,7 +2272,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-log 0.4.25 - MIT OR Apache-2.0
+log 0.4.35 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2014 The Rust Project Developers
@@ -2354,10 +2354,10 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 For more information, please refer to <http://unlicense.org/>
 
-num-conv 0.1.0 - MIT OR Apache-2.0
+num-conv 0.2.2 - MIT OR Apache-2.0
 --- LICENSE-Apache: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
-Copyright (c) 2023 Jacob Pratt
+Copyright (c) Jacob Pratt
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2406,7 +2406,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-num_threads 0.1.7 - MIT OR Apache-2.0
+num_threads 0.1.8 - MIT OR Apache-2.0
 --- LICENSE-Apache: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2021 Jacob Pratt
@@ -2977,7 +2977,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-powerfmt 0.2.0 - MIT OR Apache-2.0
+powerfmt 0.2.1 - MIT OR Apache-2.0
 --- LICENSE-Apache: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2023 Jacob Pratt et al.
@@ -3058,7 +3058,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-proc-macro2 1.0.93 - MIT OR Apache-2.0
+proc-macro2 1.0.107 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -3085,7 +3085,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-quote 1.0.38 - MIT OR Apache-2.0
+quote 1.0.47 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -3112,7 +3112,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-rand 0.10.2 - MIT OR Apache-2.0
+rand 0.10.4 - MIT OR Apache-2.0
 --- COPYRIGHT ---
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
@@ -3252,7 +3252,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-rustversion 1.0.19 - MIT OR Apache-2.0
+rustversion 1.0.23 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -3277,33 +3277,6 @@ SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-ryu 1.0.23 - Apache-2.0 OR BSL-1.0
---- LICENSE-APACHE: the Apache License 2.0, at the end ---
---- LICENSE-BOOST ---
-Boost Software License - Version 1.0 - August 17th, 2003
-
-Permission is hereby granted, free of charge, to any person or organization
-obtaining a copy of the software and accompanying documentation covered by
-this license (the "Software") to use, reproduce, display, distribute,
-execute, and transmit the Software, and to prepare derivative works of the
-Software, and to permit third-parties to whom the Software is furnished to
-do so, all subject to the following:
-
-The copyright notices in the Software and this entire statement, including
-the above license grant, this restriction and the following disclaimer,
-must be included in all copies of the Software, in whole or in part, and
-all derivative works of the Software, unless such copies or derivative
-works are solely in the form of machine-executable object code generated by
-a source language processor.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
-SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
-FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
-ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 sec1 0.8.1 - Apache-2.0 OR MIT
@@ -3335,7 +3308,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-serde 1.0.217 - MIT OR Apache-2.0
+serde 1.0.229 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -3362,7 +3335,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-serde_derive 1.0.217 - MIT OR Apache-2.0
+serde_core 1.0.229 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -3389,7 +3362,34 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-serde_json 1.0.143 - MIT OR Apache-2.0
+serde_derive 1.0.229 - MIT OR Apache-2.0
+--- LICENSE-APACHE: the Apache License 2.0, at the end ---
+--- LICENSE-MIT ---
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+serde_json 1.0.154 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -3473,7 +3473,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-sha2 0.11.0 - MIT OR Apache-2.0
+sha2 0.11.1 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -3559,7 +3559,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-spki 0.8.0 - Apache-2.0 OR MIT
+spki 0.8.1 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2021-2026 The RustCrypto Project Developers
@@ -3668,7 +3668,34 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-syn 2.0.96 - MIT OR Apache-2.0
+syn 2.0.119 - MIT OR Apache-2.0
+--- LICENSE-APACHE: the Apache License 2.0, at the end ---
+--- LICENSE-MIT ---
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+syn 3.0.10 - MIT OR Apache-2.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -3802,10 +3829,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-time 0.3.37 - MIT OR Apache-2.0
+time 0.3.55 - MIT OR Apache-2.0
 --- LICENSE-Apache: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
-Copyright (c) 2024 Jacob Pratt et al.
+Copyright (c) Jacob Pratt et al.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -3825,10 +3852,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-time-core 0.1.2 - MIT OR Apache-2.0
+time-core 0.1.9 - MIT OR Apache-2.0
 --- LICENSE-Apache: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
-Copyright (c) 2022 Jacob Pratt et al.
+Copyright (c) Jacob Pratt et al.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -3848,10 +3875,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-time-macros 0.2.19 - MIT OR Apache-2.0
+time-macros 0.2.32 - MIT OR Apache-2.0
 --- LICENSE-Apache: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
-Copyright (c) 2024 Jacob Pratt et al.
+Copyright (c) Jacob Pratt et al.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -3898,7 +3925,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-unicode-ident 1.0.16 - (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-ident 1.0.27 - (MIT OR Apache-2.0) AND Unicode-3.0
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
@@ -3981,7 +4008,7 @@ untrusted 0.9.0 - ISC
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-wnaf 0.14.0 - Apache-2.0 OR MIT
+wnaf 0.14.1 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2026 RustCrypto Developers
@@ -4011,11 +4038,37 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-zeroize 1.9.0 - Apache-2.0 OR MIT
+zeroize 1.9.2 - Apache-2.0 OR MIT
 --- LICENSE-APACHE: the Apache License 2.0, at the end ---
 --- LICENSE-MIT ---
 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+zmij 1.0.23 - MIT
+--- LICENSE-MIT ---
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the
