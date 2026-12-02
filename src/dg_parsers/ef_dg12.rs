@@ -75,7 +75,7 @@ pub fn parser(
         personalization_timestamp: dg_helpers::tlv_get_string_value(&tlvs, &0x5F55),
         personalization_device_serial_number: dg_helpers::tlv_get_string_value(&tlvs, &0x5F56),
         image_of_front_of_emrtd: dg_helpers::tlv_get_bytes(&tlvs, &0x5F1D),
-        image_of_rear_of_emrtd: dg_helpers::tlv_get_bytes(&tlvs, &0x5F1D),
+        image_of_rear_of_emrtd: dg_helpers::tlv_get_bytes(&tlvs, &0x5F1E),
         other_persons: None, // TODO: impl this
     };
     if print_data {
@@ -128,6 +128,28 @@ pub fn dumper(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ICAO 9303 p10 puts the front in 5F1D and the rear in 5F1E.
+    #[test]
+    fn reads_the_front_and_the_rear_from_their_own_tags() {
+        let dg_info = types::DATA_GROUPS
+            .iter()
+            .find(|dg_info| dg_info.name == "EF.DG12")
+            .unwrap();
+        let data = [
+            &[0x6C, 0x0A][..],
+            &[0x5F, 0x1D, 0x02, 0xAA, 0xAA],
+            &[0x5F, 0x1E, 0x02, 0xBB, 0xBB],
+        ]
+        .concat();
+        match parser(&data, dg_info, false) {
+            Some(types::ParsedDataGroup::EFDG12(dg12)) => {
+                assert_eq!(dg12.image_of_front_of_emrtd, Some(vec![0xAA, 0xAA]));
+                assert_eq!(dg12.image_of_rear_of_emrtd, Some(vec![0xBB, 0xBB]));
+            }
+            other => panic!("DG12 did not parse: {:02x?}", other),
+        }
+    }
 
     /// The images DG12 carries have to reach disk and be reported, or the app
     /// shows a byte count for a picture it cannot display.
