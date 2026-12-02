@@ -1,9 +1,14 @@
 package zone.ave.passauf
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -65,6 +70,31 @@ class MainActivity : ComponentActivity() {
     private val viewModel: ReaderViewModel by viewModels()
     private var nfcAdapter: NfcAdapter? = null
 
+    /**
+     * Whether NFC is on, as state the screen follows.
+     *
+     * Read once, the "NFC is off" screen would stay up after someone turned it on in
+     * the quick settings and came back, which is exactly what it tells them to do.
+     */
+    private val nfcEnabled = mutableStateOf(false)
+
+    /** Hears NFC being switched on or off while the app is in front. */
+    private val nfcStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            refreshNfcState()
+        }
+    }
+
+    private fun refreshNfcState() {
+        val enabled = nfcAdapter?.isEnabled == true
+        val turnedOn = enabled && !nfcEnabled.value
+        nfcEnabled.value = enabled
+        // Reader mode asked for while the radio was off is not waiting to take effect.
+        if (turnedOn && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            startReaderMode()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -109,7 +139,7 @@ class MainActivity : ComponentActivity() {
             PassaufTheme {
                 PassaufApp(
                     viewModel = viewModel,
-                    nfcEnabled = nfcAdapter?.isEnabled == true,
+                    nfcEnabled = nfcEnabled.value,
                 )
             }
         }
@@ -117,6 +147,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        nfcEnabled.value = nfcAdapter?.isEnabled == true
+        ContextCompat.registerReceiver(
+            this,
+            nfcStateReceiver,
+            IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         startReaderMode()
     }
 
@@ -167,6 +204,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        unregisterReceiver(nfcStateReceiver)
         nfcAdapter?.disableReaderMode(this)
     }
 }
