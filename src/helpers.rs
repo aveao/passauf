@@ -66,7 +66,14 @@ fn tlv_depth_within_limit(data: &[u8]) -> bool {
             return false;
         };
         position += usize::from(field_length);
-        let end = position + length as usize;
+        // Checked: on a 32-bit device a length near u32::MAX would otherwise wrap
+        // to an end inside the data.
+        let Some(end) = usize::try_from(length)
+            .ok()
+            .and_then(|length| position.checked_add(length))
+        else {
+            return false;
+        };
         if end > data.len() {
             return false;
         }

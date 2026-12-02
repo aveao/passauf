@@ -187,7 +187,11 @@ fn parse_iso_19794_5(data: &[u8]) -> Option<(Vec<u8>, Option<types::BiometricIma
     let image_information =
         representation + FACIAL_INFORMATION_LEN + (feature_points * FEATURE_POINT_LEN);
     let image_start = image_information + IMAGE_INFORMATION_LEN;
-    let image_end = representation + representation_len;
+    // Checked: on a 32-bit device a length near u32::MAX would otherwise wrap.
+    let Some(image_end) = representation.checked_add(representation_len) else {
+        warn!("Biometric declares a length larger than this device can address.");
+        return None;
+    };
     if image_start > image_end || image_end > data.len() {
         warn!(
             "Biometric says its image runs to byte {}, but it is only {} bytes long.",

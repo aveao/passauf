@@ -456,7 +456,10 @@ fn file_length_from_header(data: &[u8]) -> Option<usize> {
         tag_length += 1;
     }
     let (field_length, value_length) = helpers::asn1_parse_len(data.get(tag_length..)?)?;
-    let total = tag_length + usize::from(field_length) + usize::try_from(value_length).ok()?;
+    // Checked: on a 32-bit device a length near u32::MAX would otherwise wrap to a
+    // small total that passes the limit below.
+    let total = (tag_length + usize::from(field_length))
+        .checked_add(usize::try_from(value_length).ok()?)?;
     if total > MAX_FILE_LENGTH {
         return None;
     }
@@ -1448,5 +1451,15 @@ mod tests {
         );
         assert_eq!(file_length_from_header(&[]), None);
         assert_eq!(file_length_from_header(&[0x7F]), None);
+    }
+
+    /// A length near u32::MAX must be refused, not wrapped to something small on a
+    /// 32-bit device.
+    #[test]
+    fn file_length_refuses_a_length_that_would_overflow() {
+        assert_eq!(
+            file_length_from_header(&[0x77, 0x84, 0xFF, 0xFF, 0xFF, 0xFF]),
+            None
+        );
     }
 }
