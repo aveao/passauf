@@ -31,9 +31,9 @@ use crate::icao9303::DocumentHashAlgorithm;
 use crate::types;
 use crate::types::parsed_data_groups::DataGroupHash;
 
-const TAG_SEQUENCE: u16 = 0x30;
-const TAG_OBJECT_IDENTIFIER: u16 = 0x06;
-const TAG_OCTET_STRING: u16 = 0x04;
+const TAG_SEQUENCE: u32 = 0x30;
+const TAG_OBJECT_IDENTIFIER: u32 = 0x06;
+const TAG_OCTET_STRING: u32 = 0x04;
 
 impl types::EFSOD {
     #[cfg(feature = "cli")]
@@ -198,7 +198,7 @@ pub fn parser(
     debug!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);
-    if base_tlv_tag != u16::from(data_group.tag) {
+    if base_tlv_tag != u32::from(data_group.tag) {
         warn!(
             "Found {}'s TLV tag as 0x{:02x} (expected 0x{:02x}), skipping parsing.",
             data_group.name, base_tlv_tag, data_group.tag

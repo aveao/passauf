@@ -39,7 +39,7 @@ use crate::types::ef_cardaccess::format_oid;
 /// id-signedData, `1.2.840.113549.1.7.2`.
 const OID_SIGNED_DATA: [u8; 9] = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02];
 /// The context tag of SignedData's certificates and ContentInfo's content.
-const TAG_CONTEXT_0: u16 = 0xA0;
+const TAG_CONTEXT_0: u32 = 0xA0;
 
 /// A certificate, as far as telling who signed what with which key goes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -81,7 +81,7 @@ fn primitive_bytes(tlv: &ber::Tlv) -> Option<&Vec<u8>> {
     };
 }
 
-fn tag(tlv: &ber::Tlv) -> u16 {
+fn tag(tlv: &ber::Tlv) -> u32 {
     return helpers::get_tlv_tag(tlv);
 }
 

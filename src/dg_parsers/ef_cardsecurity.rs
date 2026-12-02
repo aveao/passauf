@@ -20,7 +20,7 @@ use crate::helpers;
 use crate::types;
 
 /// DER tag for an OCTET STRING, which is what holds the eContent.
-const TAG_OCTET_STRING: u16 = 0x04;
+const TAG_OCTET_STRING: u32 = 0x04;
 
 impl types::EFCardSecurity {
     #[cfg(feature = "cli")]

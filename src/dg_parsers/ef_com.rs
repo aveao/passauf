@@ -43,9 +43,9 @@ pub fn parser(
     debug!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);
-    if base_tlv_tag != u16::from(data_group.tag) {
+    if base_tlv_tag != u32::from(data_group.tag) {
         warn!(
-            "Found {}'s TLV tag as 0x{} (expected 0x{}), skipping parsing.",
+            "Found {}'s TLV tag as 0x{:X} (expected 0x{:X}), skipping parsing.",
             data_group.name, base_tlv_tag, data_group.tag
         );
         return None;
@@ -78,13 +78,18 @@ pub fn parser(
                     // Add dots to the unicode version string.
                     value_bytes.insert(4, b'.');
                     value_bytes.insert(2, b'.');
-                    Some(String::from_utf8(value_bytes).unwrap())
+                    Some(dg_helpers::decode_text(value_bytes))
                 }
             }
             None => None,
         },
-        data_group_tag_list: dg_helpers::tlv_get_bytes(&tlvs, &0x5C)
-            .expect("EF.COM does not have a tag list."),
+        data_group_tag_list: match dg_helpers::tlv_get_bytes(&tlvs, &0x5C) {
+            Some(list) => list,
+            None => {
+                warn!("EF.COM does not have a tag list.");
+                return None;
+            }
+        },
     };
     if print_data {
         #[cfg(feature = "cli")]

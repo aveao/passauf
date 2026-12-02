@@ -1,6 +1,5 @@
 use iso7816_tlv::ber;
 use simplelog::warn;
-use std::cmp::max;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -64,50 +63,51 @@ pub fn encode_ber(tag: &[u8], value: &[u8]) -> Vec<u8> {
     return encoded;
 }
 
+/// The bytes of a TLV's value.
+///
+/// For a constructed TLV that is its children, encoded one after another, which is
+/// what the value field held on the wire.
 pub fn get_tlv_value_bytes(input_tlv: &ber::Tlv) -> Vec<u8> {
-    match input_tlv.value() {
-        ber::Value::Primitive(data) => {
-            return data.clone();
-        }
-        ber::Value::Constructed(tlvs) => {
-            // We don't use constructed values so this is likely dead code, but alas.
-            // The output can be adjusted based on the needs that may arise in the future.
-            warn!(
-                "Trying to get TLV value from a constructed TLV: {:02x?}",
-                input_tlv
-            );
-            assert!(tlvs.len() == 1);
-            return tlvs[0].to_vec();
-        }
-    }
+    return match input_tlv.value() {
+        ber::Value::Primitive(data) => data.clone(),
+        ber::Value::Constructed(tlvs) => tlvs.iter().flat_map(|tlv| tlv.to_vec()).collect(),
+    };
 }
 
+/// The children of a constructed TLV, or none for a primitive one.
+///
+/// Which of the two a tag is comes from the bytes, so from whoever wrote them, and a
+/// primitive where a structure belongs is a malformed file rather than a bug here.
 pub fn get_tlv_constructed_value(input_tlv: &ber::Tlv) -> Vec<ber::Tlv> {
-    match input_tlv.value() {
-        ber::Value::Constructed(tlvs) => {
-            return tlvs.clone();
-        }
-        _ => {
-            panic!(
-                "Tried to get a constructed TLV when there is none: {:02x?}",
-                input_tlv
+    return match input_tlv.value() {
+        ber::Value::Constructed(tlvs) => tlvs.clone(),
+        ber::Value::Primitive(_) => {
+            warn!(
+                "Expected a constructed TLV, got a primitive one: {:02x?}",
+                input_tlv.tag()
             );
+            vec![]
         }
-    }
+    };
 }
 
-pub fn get_tlv_tag(input_tlv: &ber::Tlv) -> u16 {
-    // I'm choosing to keep this to 2 bytes for now. It can be up to 3 by the standard.
+/// A TLV's tag, as the number its bytes spell out big-endian.
+///
+/// BER allows tags of any length. The ones passauf looks for are at most three bytes,
+/// and anything longer cannot be one of them, so it comes back as a value no lookup
+/// uses rather than one that could collide.
+pub fn get_tlv_tag(input_tlv: &ber::Tlv) -> u32 {
     let tag_bytes = input_tlv.tag().to_bytes();
-    let mut padding_vec: Vec<u8> = vec![0u8; max(2 - tag_bytes.len(), 0)];
-    padding_vec.extend_from_slice(tag_bytes);
-
-    let tag_number = u16::from_be_bytes(padding_vec.try_into().unwrap());
-    return tag_number;
+    if tag_bytes.len() > 3 {
+        return u32::MAX;
+    }
+    return tag_bytes
+        .iter()
+        .fold(0u32, |tag, byte| (tag << 8) | u32::from(*byte));
 }
 
-pub fn sort_tlvs_by_tag(tlvs: &Vec<ber::Tlv>) -> HashMap<u16, &ber::Tlv> {
-    let mut rapdu_tlvs: HashMap<u16, &ber::Tlv> = HashMap::new();
+pub fn sort_tlvs_by_tag(tlvs: &Vec<ber::Tlv>) -> HashMap<u32, &ber::Tlv> {
+    let mut rapdu_tlvs: HashMap<u32, &ber::Tlv> = HashMap::new();
     for tlv in tlvs.iter() {
         let tag_number = get_tlv_tag(&tlv);
         rapdu_tlvs.insert(tag_number, tlv);
@@ -115,7 +115,7 @@ pub fn sort_tlvs_by_tag(tlvs: &Vec<ber::Tlv>) -> HashMap<u16, &ber::Tlv> {
     return rapdu_tlvs;
 }
 
-pub fn get_tlvs_by_tag(tlvs: &Vec<ber::Tlv>, desired_tag_number: u16) -> Vec<&ber::Tlv> {
+pub fn get_tlvs_by_tag(tlvs: &Vec<ber::Tlv>, desired_tag_number: u32) -> Vec<&ber::Tlv> {
     let mut rapdu_tlvs: Vec<&ber::Tlv> = vec![];
     for tlv in tlvs.iter() {
         let tag_number = get_tlv_tag(&tlv);
@@ -126,7 +126,7 @@ pub fn get_tlvs_by_tag(tlvs: &Vec<ber::Tlv>, desired_tag_number: u16) -> Vec<&be
     return rapdu_tlvs;
 }
 
-pub fn get_tlv_by_tag(tlvs: &Vec<ber::Tlv>, desired_tag_number: u16) -> Option<&ber::Tlv> {
+pub fn get_tlv_by_tag(tlvs: &Vec<ber::Tlv>, desired_tag_number: u32) -> Option<&ber::Tlv> {
     for tlv in tlvs.iter() {
         let tag_number = get_tlv_tag(&tlv);
         if desired_tag_number == tag_number {
@@ -145,4 +145,32 @@ pub fn unix_time() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_of_any_length_do_not_panic() {
+        let three = ber::Tlv::parse(&[0x5F, 0x81, 0x01, 0x00]).0.unwrap();
+        assert_eq!(get_tlv_tag(&three), 0x5F8101);
+        let two = ber::Tlv::parse(&[0x5F, 0x1F, 0x00]).0.unwrap();
+        assert_eq!(get_tlv_tag(&two), 0x5F1F);
+        let one = ber::Tlv::parse(&[0x04, 0x00]).0.unwrap();
+        assert_eq!(get_tlv_tag(&one), 0x04);
+    }
+
+    #[test]
+    fn a_primitive_has_no_children_and_a_constructed_value_has_bytes() {
+        let primitive = ber::Tlv::parse(&[0x04, 0x01, 0xAA]).0.unwrap();
+        assert!(get_tlv_constructed_value(&primitive).is_empty());
+        let constructed = ber::Tlv::parse(&[0xA0, 0x06, 0x80, 0x01, 0x01, 0x81, 0x01, 0x02])
+            .0
+            .unwrap();
+        assert_eq!(
+            get_tlv_value_bytes(&constructed),
+            vec![0x80, 0x01, 0x01, 0x81, 0x01, 0x02]
+        );
+    }
 }

@@ -13,26 +13,45 @@ pub(crate) const SECTION_TITLE_PAD_TO_LEN: usize = 56;
 #[cfg(feature = "cli")]
 const PRINT_TITLE_PAD_TO_LEN: usize = 25;
 
-pub(crate) fn tlv_get_string_value(tlvs: &HashMap<u16, &ber::Tlv>, tag: &u16) -> Option<String> {
+pub(crate) fn tlv_get_string_value(tlvs: &HashMap<u32, &ber::Tlv>, tag: &u32) -> Option<String> {
     match tlvs.get(tag) {
         Some(data) => {
             let value_bytes = helpers::get_tlv_value_bytes(data);
-            Some(String::from_utf8(value_bytes).unwrap())
+            Some(decode_text(value_bytes))
         }
         None => None,
     }
 }
 
-pub(crate) fn tlv_get_bytes(tlvs: &HashMap<u16, &ber::Tlv>, tag: &u16) -> Option<Vec<u8>> {
+/// Text from a data group, which ICAO 9303 p10 says is UTF-8.
+///
+/// Older documents and some issuers wrote Latin-1 instead. Those bytes are not valid
+/// UTF-8, but every one of them is a Latin-1 character, so they still come out as the
+/// text the issuer meant rather than as nothing.
+pub(crate) fn decode_text(bytes: Vec<u8>) -> String {
+    return match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => {
+            warn!("Text in a data group is not UTF-8, reading it as Latin-1.");
+            error
+                .into_bytes()
+                .iter()
+                .map(|byte| char::from(*byte))
+                .collect()
+        }
+    };
+}
+
+pub(crate) fn tlv_get_bytes(tlvs: &HashMap<u32, &ber::Tlv>, tag: &u32) -> Option<Vec<u8>> {
     match tlvs.get(tag) {
         Some(data) => Some(helpers::get_tlv_value_bytes(data)),
         None => None,
     }
 }
 
-pub(crate) fn tlv_get_byte(tlvs: &HashMap<u16, &ber::Tlv>, tag: &u16) -> Option<u8> {
+pub(crate) fn tlv_get_byte(tlvs: &HashMap<u32, &ber::Tlv>, tag: &u32) -> Option<u8> {
     match tlvs.get(tag) {
-        Some(data) => Some(helpers::get_tlv_value_bytes(data)[0]),
+        Some(data) => helpers::get_tlv_value_bytes(data).first().copied(),
         None => None,
     }
 }
@@ -72,14 +91,21 @@ pub(crate) fn parse_biometric_info_template_group_template(
             image_data = data;
         } else if biometric_info_tlvs.contains_key(&0x7F2E) {
             // ICAO 9303 requires ISO/IEC 19794 for first biometric so this is low-priority
-            todo!();
+            warn!("Skipping a biometric in ISO/IEC 39794 format, which passauf cannot read yet.");
+            continue;
         } else {
             warn!("Biometric info template does not contain data.");
             continue;
         }
 
-        let biometric_header_template =
-            helpers::get_tlv_constructed_value(biometric_info_tlvs.get(&0xA1).unwrap());
+        // The header is mandatory, but the image is worth having without it.
+        let biometric_header_template = match biometric_info_tlvs.get(&0xA1) {
+            Some(header) => helpers::get_tlv_constructed_value(header),
+            None => {
+                warn!("Biometric info template has no header template.");
+                vec![]
+            }
+        };
         let biometric_header_tlvs = helpers::sort_tlvs_by_tag(&biometric_header_template);
 
         let biometric = types::Biometric {
@@ -89,8 +115,8 @@ pub(crate) fn parse_biometric_info_template_group_template(
             creation_timestamp: tlv_get_bytes(&biometric_header_tlvs, &0x83),
             validity_period_from_through: tlv_get_bytes(&biometric_header_tlvs, &0x85),
             creator_of_biometric_data: tlv_get_bytes(&biometric_header_tlvs, &0x86),
-            format_owner: tlv_get_bytes(&biometric_header_tlvs, &0x87).unwrap(),
-            format_type: tlv_get_bytes(&biometric_header_tlvs, &0x88).unwrap(),
+            format_owner: tlv_get_bytes(&biometric_header_tlvs, &0x87).unwrap_or_default(),
+            format_type: tlv_get_bytes(&biometric_header_tlvs, &0x88).unwrap_or_default(),
             data: image_data.clone(),
             image_format: image_format,
         };
@@ -641,8 +667,12 @@ pub(crate) fn print_string_element_as_name(title: &str, value: &String) {
 
 #[cfg(feature = "cli")]
 pub(crate) fn print_string_element_as_mrz_date(title: &str, value: &String) {
-    let (dd, mm, yyyy) = parse_mrz_date(&value).unwrap();
-    let date_str = format_date(dd, mm, yyyy);
+    // ICAO allows fillers for a part of a date nobody knows, such as 8501<<, so a
+    // date that does not parse is still printed as it stands.
+    let date_str = match parse_mrz_date(&value) {
+        Some((dd, mm, yyyy)) => format_date(dd, mm, yyyy),
+        None => value.clone(),
+    };
     info!("{} <yellow>{}</>", pad_with_ellipses(title), date_str);
 }
 
@@ -652,8 +682,10 @@ pub(crate) fn print_option_string_element_as_dg_date(title: &str, value: &Option
         return;
     }
     let text = value.clone().unwrap();
-    let (dd, mm, yyyy) = parse_dg_date(&text).unwrap();
-    let date_str = format_date(dd, mm, yyyy);
+    let date_str = match parse_dg_date(&text) {
+        Some((dd, mm, yyyy)) => format_date(dd, mm, yyyy),
+        None => text,
+    };
     info!("{} <yellow>{}</>", pad_with_ellipses(title), date_str);
 }
 
@@ -701,6 +733,36 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 7F60 with an ISO/IEC 39794 record, and one with a 19794 record but no header.
+    /// Neither may panic; the second still has an image worth keeping.
+    #[test]
+    fn biometrics_passauf_cannot_fully_read_are_not_fatal() {
+        fn tlv(tag: &[u8], value: &[u8]) -> Vec<u8> {
+            return [tag, &[value.len() as u8], value].concat();
+        }
+        let group = tlv(
+            &[0x7F, 0x61],
+            &[
+                tlv(&[0x02], &[0x02]),
+                tlv(&[0x7F, 0x60], &tlv(&[0x7F, 0x2E], &tlv(&[0xA1], &[]))),
+                tlv(&[0x7F, 0x60], &tlv(&[0x5F, 0x2E], b"not a 19794 record")),
+            ]
+            .concat(),
+        );
+        let parsed = ber::Tlv::parse(&group).0.unwrap();
+        // The second record does not parse as 19794 either, so nothing comes out,
+        // but nothing panics on the way.
+        assert!(parse_biometric_info_template_group_template(&parsed).is_empty());
+    }
+
+    #[test]
+    fn an_empty_value_has_no_first_byte() {
+        let parsed = ber::Tlv::parse(&[0xA1, 0x02, 0x82, 0x00]).0.unwrap();
+        let children = helpers::get_tlv_constructed_value(&parsed);
+        let tlvs = helpers::sort_tlvs_by_tag(&children);
+        assert_eq!(tlv_get_byte(&tlvs, &0x82), None);
+    }
 
     fn code(document_code: &str, country_code: &str) -> String {
         return parse_mrz_document_code(&document_code.to_string(), &country_code.to_string());

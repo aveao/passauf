@@ -23,9 +23,9 @@ use iso7816_tlv::ber;
 
 use crate::helpers;
 
-const TAG_SEQUENCE: u16 = 0x30;
-const TAG_OBJECT_IDENTIFIER: u16 = 0x06;
-const TAG_OCTET_STRING: u16 = 0x04;
+const TAG_SEQUENCE: u32 = 0x30;
+const TAG_OBJECT_IDENTIFIER: u32 = 0x06;
+const TAG_OCTET_STRING: u32 = 0x04;
 
 /// id-icao-ldsSecurityObject, `2.23.136.1.1.1`, the eContentType of EF.SOD.
 pub const OID_LDS_SECURITY_OBJECT: [u8; 6] = [0x67, 0x81, 0x08, 0x01, 0x01, 0x01];

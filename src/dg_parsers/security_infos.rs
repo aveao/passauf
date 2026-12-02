@@ -24,12 +24,12 @@ use crate::types::ef_cardaccess::{
 };
 
 /// DER tags used inside SecurityInfos.
-pub const TAG_SEQUENCE: u16 = 0x30;
-pub const TAG_SET: u16 = 0x31;
-pub const TAG_OBJECT_IDENTIFIER: u16 = 0x06;
-pub const TAG_INTEGER: u16 = 0x02;
-pub const TAG_BIT_STRING: u16 = 0x03;
-pub const TAG_OCTET_STRING: u16 = 0x04;
+pub const TAG_SEQUENCE: u32 = 0x30;
+pub const TAG_SET: u32 = 0x31;
+pub const TAG_OBJECT_IDENTIFIER: u32 = 0x06;
+pub const TAG_INTEGER: u32 = 0x02;
+pub const TAG_BIT_STRING: u32 = 0x03;
+pub const TAG_OCTET_STRING: u32 = 0x04;
 
 /// bsi-de protocols(2) smartcard(2), under which every TR-03110 protocol sits.
 const BSI_SMARTCARD_PREFIX: [u8; 7] = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02];
@@ -89,7 +89,7 @@ fn primitive_bytes(tlv: &ber::Tlv) -> Option<&Vec<u8>> {
 }
 
 /// The first child with a given tag.
-fn first_with_tag(fields: &[ber::Tlv], tag: u16) -> Option<&ber::Tlv> {
+fn first_with_tag(fields: &[ber::Tlv], tag: u32) -> Option<&ber::Tlv> {
     return fields.iter().find(|tlv| helpers::get_tlv_tag(tlv) == tag);
 }
 

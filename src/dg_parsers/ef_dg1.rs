@@ -113,9 +113,9 @@ pub fn parser(
     debug!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);
-    if base_tlv_tag != u16::from(data_group.tag) {
+    if base_tlv_tag != u32::from(data_group.tag) {
         warn!(
-            "Found {}'s TLV tag as 0x{} (expected 0x{}), skipping parsing.",
+            "Found {}'s TLV tag as 0x{:X} (expected 0x{:X}), skipping parsing.",
             data_group.name, base_tlv_tag, data_group.tag
         );
         return None;
@@ -127,9 +127,11 @@ pub fn parser(
     debug!("tlvs: {:02x?}", tlvs);
 
     // Deserialize the file from the given TLV data.
-    let mrz_obj = types::MRZ::deserialize(
-        &dg_helpers::tlv_get_string_value(&tlvs, &0x5F1F).expect("MRZ field (0x5F1F) not in DG1"),
-    )?;
+    let Some(mrz_text) = dg_helpers::tlv_get_string_value(&tlvs, &0x5F1F) else {
+        warn!("DG1 has no MRZ field (0x5F1F).");
+        return None;
+    };
+    let mrz_obj = types::MRZ::deserialize(&mrz_text)?;
     let result = types::EFDG1 { mrz: mrz_obj };
     if print_data {
         #[cfg(feature = "cli")]

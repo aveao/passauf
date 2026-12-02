@@ -176,7 +176,7 @@ fn primitive_bytes(tlv: &ber::Tlv) -> Option<&Vec<u8>> {
     };
 }
 
-fn first_with_tag(fields: &[ber::Tlv], tag: u16) -> Option<&ber::Tlv> {
+fn first_with_tag(fields: &[ber::Tlv], tag: u32) -> Option<&ber::Tlv> {
     return fields.iter().find(|tlv| helpers::get_tlv_tag(tlv) == tag);
 }
 

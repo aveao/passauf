@@ -97,9 +97,9 @@ pub fn parser(
     debug!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);
-    if base_tlv_tag != u16::from(data_group.tag) {
+    if base_tlv_tag != u32::from(data_group.tag) {
         warn!(
-            "Found {}'s TLV tag as 0x{} (expected 0x{}), skipping parsing.",
+            "Found {}'s TLV tag as 0x{:X} (expected 0x{:X}), skipping parsing.",
             data_group.name, base_tlv_tag, data_group.tag
         );
         return None;
@@ -193,6 +193,29 @@ mod tests {
             Some(types::ParsedDataGroup::EFDG11(dg11)) => dg11,
             other => panic!("EF.DG11 did not parse: {:02x?}", other),
         }
+    }
+
+    /// Text that is not UTF-8 comes out as Latin-1 rather than taking the read down.
+    #[test]
+    fn reads_latin_1_text() {
+        let dg11 = parse(tlv(&[0x5F, 0x0E], b"M\xDCLLER<<J\xD6RG"));
+        assert_eq!(dg11.full_name.as_deref(), Some("MÜLLER<<JÖRG"));
+    }
+
+    /// Fields this file does not know, and malformed ones, are skipped, not fatal.
+    #[test]
+    fn odd_fields_are_not_fatal() {
+        let dg11 = parse(
+            [
+                // A three byte tag, which BER allows and passauf has no use for.
+                tlv(&[0x5F, 0x81, 0x01], b"?"),
+                // A count with nothing in it, and then nothing to count.
+                tlv(&[0xA0], &tlv(&[0x02], &[])),
+                tlv(&[0x5F, 0x0E], b"MUSTERMANN<<ERIKA"),
+            ]
+            .concat(),
+        );
+        assert_eq!(dg11.full_name.as_deref(), Some("MUSTERMANN<<ERIKA"));
     }
 
     /// The names 9303 puts in the other-names group.

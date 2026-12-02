@@ -21,16 +21,16 @@ use crate::types::ef_cardaccess::PaceInfo;
 
 /// Context specific tags of the Dynamic Authentication Data object
 /// (ICAO 9303 p11 Table 4).
-const TAG_DYNAMIC_AUTHENTICATION_DATA: u16 = 0x7C;
-const TAG_ENCRYPTED_NONCE: u16 = 0x80;
-const TAG_MAPPING_DATA_OUT: u16 = 0x81;
-const TAG_MAPPING_DATA_IN: u16 = 0x82;
-const TAG_EPHEMERAL_PUBLIC_KEY_OUT: u16 = 0x83;
-const TAG_EPHEMERAL_PUBLIC_KEY_IN: u16 = 0x84;
-const TAG_AUTHENTICATION_TOKEN_OUT: u16 = 0x85;
-const TAG_AUTHENTICATION_TOKEN_IN: u16 = 0x86;
+const TAG_DYNAMIC_AUTHENTICATION_DATA: u32 = 0x7C;
+const TAG_ENCRYPTED_NONCE: u32 = 0x80;
+const TAG_MAPPING_DATA_OUT: u32 = 0x81;
+const TAG_MAPPING_DATA_IN: u32 = 0x82;
+const TAG_EPHEMERAL_PUBLIC_KEY_OUT: u32 = 0x83;
+const TAG_EPHEMERAL_PUBLIC_KEY_IN: u32 = 0x84;
+const TAG_AUTHENTICATION_TOKEN_OUT: u32 = 0x85;
+const TAG_AUTHENTICATION_TOKEN_IN: u32 = 0x86;
 /// Only present when Chip Authentication Mapping is used.
-const TAG_ENCRYPTED_CHIP_AUTHENTICATION_DATA: u16 = 0x8A;
+const TAG_ENCRYPTED_CHIP_AUTHENTICATION_DATA: u32 = 0x8A;
 
 /// Tag of the public key data object the authentication token is computed over
 /// (ICAO 9303 p11 section 9.4.5).
@@ -201,7 +201,7 @@ impl Agreement {
 }
 
 /// Encode a BER-TLV with a one-byte context specific tag.
-fn encode_tlv(tag: u16, value: Vec<u8>) -> Vec<u8> {
+fn encode_tlv(tag: u32, value: Vec<u8>) -> Vec<u8> {
     return helpers::encode_ber(&[tag as u8], &value);
 }
 
@@ -211,7 +211,7 @@ fn encode_tlv(tag: u16, value: Vec<u8>) -> Vec<u8> {
 fn exchange_step(
     smartcard: &mut Box<impl Smartcard + ?Sized>,
     request: Vec<u8>,
-    expected_tag: u16,
+    expected_tag: u32,
     is_last: bool,
 ) -> Result<Vec<u8>, PaceError> {
     let objects = exchange_step_objects(smartcard, request, is_last)?;
@@ -231,7 +231,7 @@ fn exchange_step_objects(
     smartcard: &mut Box<impl Smartcard + ?Sized>,
     request: Vec<u8>,
     is_last: bool,
-) -> Result<HashMap<u16, Vec<u8>>, PaceError> {
+) -> Result<HashMap<u32, Vec<u8>>, PaceError> {
     let mut apdu = iso7816::apdu_general_authenticate(request, is_last);
     let (rapdu, status_code) = apdu.exchange(smartcard, false)?;
 
@@ -257,9 +257,26 @@ fn exchange_step_objects(
         ));
     }
 
-    let mut objects: HashMap<u16, Vec<u8>> = HashMap::new();
+    // Every object PACE defines inside 0x7C is a primitive context-specific one, and
+    // each appears at most once (ICAO 9303 p11 section 4.4.4).
+    let mut objects: HashMap<u32, Vec<u8>> = HashMap::new();
     for tlv in helpers::get_tlv_constructed_value(&parsed).iter() {
-        objects.insert(helpers::get_tlv_tag(tlv), helpers::get_tlv_value_bytes(tlv));
+        if let ber::Value::Constructed(_) = tlv.value() {
+            return Err(PaceError::Protocol(format!(
+                "Response holds a constructed data object {:02X?}.",
+                tlv.tag().to_bytes()
+            )));
+        }
+        let tag = helpers::get_tlv_tag(tlv);
+        if objects
+            .insert(tag, helpers::get_tlv_value_bytes(tlv))
+            .is_some()
+        {
+            return Err(PaceError::Protocol(format!(
+                "Response holds data object {:02X} twice.",
+                tag
+            )));
+        }
     }
     return Ok(objects);
 }
