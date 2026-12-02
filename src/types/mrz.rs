@@ -497,7 +497,10 @@ impl MRZChecksum for TD1Mrz {
 
 impl TD1Mrz {
     pub fn deserialize(input: &String) -> Option<TD1Mrz> {
-        if input.len() != 90 {
+        // Every field below is cut out by position, which only works when a byte is a
+        // character. An MRZ is ASCII by definition, and DG1 from a chip that says
+        // otherwise is not one to parse.
+        if input.len() != 90 || !input.is_ascii() {
             return None;
         }
         // ICAO 9303 p5, Edition 8, 4.2.2.3, Note j says:
@@ -516,6 +519,11 @@ impl TD1Mrz {
             let end_of_doc_number = optional_data_elements_line_1
                 .find('<')
                 .unwrap_or(optional_data_elements_line_1.len());
+            // A filler where the check digit belongs, and nothing after it to say where
+            // the rest of the number went. Not a truncated number; not an MRZ either.
+            if end_of_doc_number == 0 {
+                return None;
+            }
             // Add the rest of the document number into the document number field and set new check digit
             document_number.push_str(&optional_data_elements_line_1[..end_of_doc_number - 1]);
             document_number_check_digit = optional_data_elements_line_1
@@ -648,7 +656,8 @@ impl MRZChecksum for TD3Mrz {
 
 impl TD3Mrz {
     pub fn deserialize(input: &String) -> Option<TD3Mrz> {
-        if input.len() != 88 {
+        // Cut by position, like TD1 above, so ASCII only.
+        if input.len() != 88 || !input.is_ascii() {
             return None;
         }
         return Some(TD3Mrz {
@@ -732,6 +741,35 @@ mod tests {
         assert_eq!(result.document_number, "123456789ABCDABCDABCDAB");
         assert_eq!(result.document_number_check_digit, '6');
         assert_eq!(result.optional_data_elements_line_1, "");
+    }
+
+    /// A filler for the check digit, then nothing in the optional data to finish the
+    /// number with. One misread frame away from the specimen, and it used to underflow.
+    #[test]
+    fn td1_truncation_marker_with_nothing_after_it_is_not_an_mrz() {
+        let mrz = &"I<UTO123456789<<<<<<<<<<<<<<<<0001029<3001020UTO<<<<<<<<<<<8MUSTERMANN<<ERIKA<<<<<<<<<<<<<".to_string();
+        assert!(TD1Mrz::deserialize(mrz).is_none());
+        assert!(MRZ::from_recognized_lines(&[
+            mrz[..30].to_string(),
+            mrz[30..60].to_string(),
+            mrz[60..].to_string()
+        ])
+        .is_err());
+    }
+
+    /// Fields are cut by byte position, which a multi-byte character would split.
+    #[test]
+    fn non_ascii_is_not_an_mrz() {
+        let td1 = "I<UTO1234567897ABCDEFGH<<<<<<<0001029<3001020UTO<<<<<<<<<<<8MUSTERMANN<<ERIKA<<<<<<<<<<<<<";
+        // Two bytes in place of the last filler and the composite check digit.
+        let bent = format!("{}é{}", &td1[..58], &td1[60..]);
+        assert_eq!(bent.len(), 90);
+        assert!(TD1Mrz::deserialize(&bent).is_none());
+
+        let td3 = format!("{}{}", TD3_LINE_1, TD3_LINE_2);
+        let bent = format!("{}é", &td3[..86]);
+        assert_eq!(bent.len(), 88);
+        assert!(MRZ::deserialize(&bent).is_none());
     }
 
     /// The TD3 specimen from ICAO 9303 p4. Every check digit on it is correct.

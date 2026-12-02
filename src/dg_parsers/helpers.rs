@@ -214,15 +214,7 @@ fn resolve_image_format(
 
 /// Remove the < characters at the end of the given string.
 pub fn remove_mrz_padding(text: &String) -> String {
-    let mut last_padding_index: usize = 0;
-    for (index, character) in text.chars().rev().enumerate() {
-        if character != '<' {
-            // as the index is reversed, we set this to total_len - index
-            last_padding_index = text.len() - index;
-            break;
-        }
-    }
-    return text[..last_padding_index].to_string();
+    return text.trim_end_matches('<').to_string();
 }
 
 /// Formats a name from an MRZ.
