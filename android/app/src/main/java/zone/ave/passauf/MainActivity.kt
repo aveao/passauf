@@ -335,6 +335,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
                 // already entered: a lost connection needs no re-typing.
                 onRetry = viewModel::armScanner,
                 onDiscardFiles = viewModel::discardFiles,
+                onBeginExport = viewModel::beginExport,
+                onFinishExport = viewModel::finishExport,
                 modifier = modifier,
             )
         }

@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
+import android.provider.DocumentsContract
+import android.widget.Toast
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
@@ -134,6 +137,66 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      */
     private var readJob: Job? = null
 
+    /**
+     * What the user asked to save, while the system's file picker is open.
+     *
+     * Here rather than in the screen: the picker is another activity, and rotating the
+     * phone or switching theme behind it recreates this one. Held by the screen, the
+     * export was gone by the time the user named the file, which left an empty file
+     * behind. In memory only; it is the contents of a passport.
+     */
+    private var pendingExport: PendingExport? = null
+
+    /** A save being written, which the files it reads from must outlast. */
+    private var exportJob: Job? = null
+
+    fun beginExport(export: PendingExport) {
+        pendingExport = export
+    }
+
+    /**
+     * Write what was asked for into the file the user named, or clear up if they did
+     * not name one.
+     *
+     * The picker creates the file before it returns, so a save that cannot go ahead
+     * deletes it again rather than leaving an empty one with a convincing name.
+     */
+    fun finishExport(target: Uri?) {
+        val export = pendingExport
+        pendingExport = null
+        if (target == null) {
+            return
+        }
+        val context = getApplication<Application>()
+        if (export == null) {
+            // The process was restarted while the picker was open, and the read with it.
+            deleteQuietly(target)
+            toast("Nothing was saved: the read was no longer open.")
+            return
+        }
+        exportJob = viewModelScope.launch(Dispatchers.IO) {
+            val message = try {
+                Exporting.write(context, target, export)
+                "Saved."
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not write the export.", error)
+                deleteQuietly(target)
+                "Could not save it: ${error.message ?: error.javaClass.simpleName}"
+            }
+            withContext(Dispatchers.Main) { toast(message) }
+        }
+    }
+
+    private fun deleteQuietly(target: Uri) {
+        runCatching {
+            DocumentsContract.deleteDocument(getApplication<Application>().contentResolver, target)
+        }.onFailure { Log.w(TAG, "Could not delete the unwritten export.", it) }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+    }
+
     init {
         // Anything still here belongs to a previous run of the app, which by
         // now has either been exported or is not wanted. A crash mid-read is
@@ -196,6 +259,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         readJob = viewModelScope.launch(Dispatchers.IO) {
             // See onTagDiscovered: the directory below sweeps the old one away.
             previous?.join()
+            exportJob?.join()
             val directory = documentDirectory(name = "imported")
             val report = try {
                 val files = Exporting.importFrom(getApplication(), source, directory)
@@ -268,6 +332,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         readJob = viewModelScope.launch(Dispatchers.IO) {
             previous?.join()
+            // Likewise a save still reading the last read's files.
+            exportJob?.join()
             val form = _form.value
             val isoDep = IsoDep.get(tag)
             if (isoDep == null) {
@@ -379,8 +445,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun discardFiles() {
         val finished = _state.value as? ReadState.Finished ?: return
-        sweepDocuments(keep = null)
         _state.value = finished.copy(filesOnDisk = false)
+        // After any save in progress, which is reading them.
+        val export = exportJob
+        viewModelScope.launch(Dispatchers.IO) {
+            export?.join()
+            sweepDocuments(keep = null)
+        }
     }
 
     /**

@@ -46,9 +46,9 @@ import androidx.compose.material3.Text
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
+import android.net.Uri
 import zone.ave.passauf.Exporting
+import zone.ave.passauf.PendingExport
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -100,39 +100,22 @@ fun ResultScreen(
     onDone: () -> Unit,
     onRetry: () -> Unit,
     onDiscardFiles: () -> Unit,
+    onBeginExport: (PendingExport) -> Unit,
+    onFinishExport: (Uri?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
-    // What to write once the user has named a file. The system picker is a round trip,
-    // so the payload has to wait somewhere in the meantime.
-    var pending by remember { mutableStateOf<PendingExport?>(null) }
+    // The export itself waits in the view model while the picker is open; this is only
+    // the question of whether to show the warning first.
     var asking by remember { mutableStateOf<PendingExport?>(null) }
 
     val saver = rememberLauncherForActivityResult(
         // One mime type for every kind of export here; the name carries the extension,
         // and asking for a tree instead would hand over a whole directory.
-        ActivityResultContracts.CreateDocument("*/*")
-    ) { target ->
-        val job = pending
-        pending = null
-        if (target == null || job == null) {
-            return@rememberLauncherForActivityResult
-        }
-        // A read with images in it is megabytes, and this is the main thread.
-        scope.launch(Dispatchers.IO) {
-            try {
-                when (job) {
-                    is PendingExport.Everything -> Exporting.zipInto(context, target, job.files)
-                    is PendingExport.Log -> Exporting.textInto(context, target, job.text)
-                    is PendingExport.One -> Exporting.fileInto(context, target, job.file)
-                }
-            } catch (error: Exception) {
-                Log.e("passauf", "Could not write the export.", error)
-            }
-        }
-    }
+        ActivityResultContracts.CreateDocument("*/*"),
+        onFinishExport,
+    )
 
     // What the picker suggests. Worked out here rather than where a file is tapped,
     // because a single file's name depends on the document, not only on the file.
@@ -153,7 +136,7 @@ fun ResultScreen(
         if (oweExportWarning(context)) {
             asking = job
         } else {
-            pending = job
+            onBeginExport(job)
             saver.launch(suggestedName(job))
         }
     }
@@ -163,7 +146,7 @@ fun ResultScreen(
             onConfirm = {
                 asking = null
                 rememberExportWarningShown(context)
-                pending = job
+                onBeginExport(job)
                 saver.launch(suggestedName(job))
             },
             onDismiss = { asking = null },
@@ -1199,12 +1182,6 @@ private fun formatDate(isoDate: String?): String? {
  * because a name like passauf-export-L898-2026-08-05-NEVER-SHARE.zip is doing as much
  * work as anything else here.
  */
-private sealed interface PendingExport {
-    data class Everything(val name: String, val files: List<File>) : PendingExport
-    data class Log(val name: String, val text: String) : PendingExport
-    /** Named when it is saved; see [Exporting.singleFileName]. */
-    data class One(val file: File) : PendingExport
-}
 
 /**
  * Says where this came from, because it changes what the rest of the screen means.

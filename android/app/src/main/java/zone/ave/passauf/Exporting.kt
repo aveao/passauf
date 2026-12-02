@@ -3,6 +3,8 @@ package zone.ave.passauf
 import android.content.Context
 import android.net.Uri
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
 import java.time.LocalDate
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -20,7 +22,28 @@ import java.util.zip.ZipOutputStream
  * That is also why it is not ACTION_OPEN_DOCUMENT_TREE. A tree grants write access to
  * an entire directory for as long as the app cares to keep it.
  */
+/** Something the user has asked to save, waiting for them to name the file. */
+sealed interface PendingExport {
+    data class Everything(val name: String, val files: List<File>) : PendingExport
+    data class Log(val name: String, val text: String) : PendingExport
+    /** Named when it is saved; see [Exporting.singleFileName]. */
+    data class One(val file: File) : PendingExport
+}
+
 object Exporting {
+
+    /** Write a pending export into the file the user named. Throws if it could not. */
+    fun write(context: Context, target: Uri, export: PendingExport) {
+        when (export) {
+            is PendingExport.Everything -> zipInto(context, target, export.files)
+            is PendingExport.Log -> textInto(context, target, export.text)
+            is PendingExport.One -> fileInto(context, target, export.file)
+        }
+    }
+
+    private fun open(context: Context, target: Uri): OutputStream =
+        context.contentResolver.openOutputStream(target)
+            ?: throw IOException("The system would not open that file for writing.")
 
     /**
      * What a read is saved as.
@@ -78,7 +101,7 @@ object Exporting {
      * the cache while this happens.
      */
     fun zipInto(context: Context, target: Uri, files: List<File>) {
-        context.contentResolver.openOutputStream(target)?.use { sink ->
+        open(context, target).use { sink ->
             ZipOutputStream(sink.buffered()).use { zip ->
                 for (file in files) {
                     if (!file.exists()) {
@@ -126,14 +149,14 @@ object Exporting {
 
     /** Write text out to the URI the user named. */
     fun textInto(context: Context, target: Uri, text: String) {
-        context.contentResolver.openOutputStream(target)?.use { sink ->
+        open(context, target).use { sink ->
             sink.write(text.toByteArray())
         }
     }
 
     /** Copy one file out to the URI the user named. */
     fun fileInto(context: Context, target: Uri, file: File) {
-        context.contentResolver.openOutputStream(target)?.use { sink ->
+        open(context, target).use { sink ->
             file.inputStream().use { source -> source.copyTo(sink) }
         }
     }
