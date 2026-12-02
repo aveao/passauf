@@ -1,8 +1,9 @@
-///! EF.CardAccess SecurityInfos (ICAO 9303 p11 section 9.2)
+///! SecurityInfos (ICAO 9303 p11 section 9.2)
 ///
-/// EF.CardAccess carries a `SecurityInfos ::= SET OF SecurityInfo`, where each
-/// entry is a SEQUENCE opening with an object identifier that decides how the
-/// rest of the entry is read:
+/// EF.CardAccess, EF.CardSecurity and DG14 all carry a
+/// `SecurityInfos ::= SET OF SecurityInfo`, where each entry is a SEQUENCE
+/// opening with an object identifier that decides how the rest of the entry is
+/// read:
 ///
 /// ```text
 /// SecurityInfo ::= SEQUENCE {
@@ -12,12 +13,54 @@
 /// }
 /// ```
 ///
-/// Only the entries PACE needs are modelled. Anything else is kept as an
-/// unrecognized entry rather than being dropped, so the file can still be
-/// displayed in full.
+/// Every entry ICAO 9303 p11 and TR-03110 define for these files is modelled,
+/// though passauf only acts on PACEInfo and the Chip Authentication public keys.
+/// The rest are read so they can be shown: which algorithms and key sizes a
+/// document relies on is worth knowing even where passauf does not run the
+/// protocol. Anything else is kept as an unrecognized entry rather than being
+/// dropped, so a file can still be displayed in full.
 use std::fmt;
 
-use crate::pace::oids::PaceAlgorithm;
+use crate::pace::domain::EcCurve;
+use crate::pace::oids::{KeyAgreement, PaceAlgorithm};
+
+/// One SecurityInfo, with what it was and what was made of it.
+#[derive(Debug, Clone)]
+pub struct SecurityInfo {
+    /// The DER value bytes of the entry's object identifier.
+    pub protocol: Vec<u8>,
+    /// The whole entry as the document encoded it.
+    ///
+    /// Kept so entries can be compared between files exactly. ICAO 9303 p11
+    /// section 9.2.11 has DG14 and EF.CardSecurity repeat EF.CardAccess's
+    /// entries, and DER leaves only one way to encode each.
+    pub der: Vec<u8>,
+    pub content: SecurityInfoContent,
+}
+
+#[derive(Debug, Clone)]
+pub enum SecurityInfoContent {
+    /// PACEInfo (ICAO 9303 p11 section 9.2.1).
+    Pace(PaceInfo),
+    /// PACEDomainParameterInfo (section 9.2.2): explicit domain parameters for
+    /// PACE, which a terminal must not use unless it knows them to be secure.
+    PaceDomainParameters(DomainParameterInfo),
+    /// ActiveAuthenticationInfo (section 9.2.4).
+    ActiveAuthentication(ActiveAuthenticationInfo),
+    /// ChipAuthenticationInfo (section 9.2.5).
+    ChipAuthentication(ChipAuthenticationInfo),
+    /// ChipAuthenticationPublicKeyInfo (section 9.2.6).
+    ChipAuthenticationPublicKey(ChipAuthenticationPublicKeyInfo),
+    /// ChipAuthenticationDomainParameterInfo (TR-03110 Part 3 A.1.1.2).
+    ChipAuthenticationDomainParameters(DomainParameterInfo),
+    /// TerminalAuthenticationInfo (section 9.2.8).
+    TerminalAuthentication(TerminalAuthenticationInfo),
+    /// EFDIRInfo (section 9.2.10): a signed copy of EF.DIR, which is unsigned
+    /// itself and could otherwise hide an application from a reader.
+    EfDir(Vec<u8>),
+    /// Something we have no model for, or a known kind that did not parse.
+    Unknown,
+}
 
 /// A PACEInfo entry (ICAO 9303 p11 section 9.2.1).
 #[derive(Debug, Clone)]
@@ -30,11 +73,65 @@ pub struct PaceInfo {
     pub parameter_id: Option<u64>,
 }
 
-/// A SecurityInfo entry we recognized but do not model in detail.
+/// The domain parameters an AlgorithmIdentifier names.
+///
+/// TR-03110 Part 3 A.2.1 allows two forms: a standardized parameter ID, or the
+/// parameters spelled out in full. RFC 5480's named curves are not allowed there,
+/// but are understood anyway, since a chip that uses them is still saying
+/// something about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DomainParameters {
+    /// An ID from TR-03110 Part 3 Table 4.
+    Standardized(u64),
+    /// A curve named by its RFC 5480 object identifier.
+    NamedCurve(EcCurve),
+    /// ECParameters spelled out. The curve is named when its prime and
+    /// coefficients are those of one we know.
+    ExplicitEc {
+        curve: Option<EcCurve>,
+        field_bits: usize,
+    },
+    /// DH domain parameters spelled out, by the size of their prime.
+    ExplicitDh { modulus_bits: usize },
+    /// An AlgorithmIdentifier we could not make sense of, or none at all.
+    Unrecognized,
+}
+
+impl DomainParameters {
+    /// The standardized ID, if that is how the parameters were given.
+    pub fn parameter_id(&self) -> Option<u64> {
+        return match self {
+            DomainParameters::Standardized(parameter_id) => Some(*parameter_id),
+            _ => None,
+        };
+    }
+}
+
+/// PACEDomainParameterInfo and ChipAuthenticationDomainParameterInfo, which
+/// differ only in what their protocol names and what their identifier is for.
 #[derive(Debug, Clone)]
-pub struct UnknownSecurityInfo {
-    /// The DER value bytes of the entry's object identifier.
-    pub protocol: Vec<u8>,
+pub struct DomainParameterInfo {
+    pub domain_parameters: DomainParameters,
+    /// A local parameter ID for PACE, a key ID for Chip Authentication.
+    pub id: Option<u64>,
+}
+
+/// An ActiveAuthenticationInfo entry (ICAO 9303 p11 section 9.2.4).
+///
+/// Only present when Active Authentication uses ECDSA. The key itself is in DG15.
+#[derive(Debug, Clone)]
+pub struct ActiveAuthenticationInfo {
+    pub version: u64,
+    /// The DER value bytes of a TR-03111 signature algorithm identifier.
+    pub signature_algorithm: Vec<u8>,
+}
+
+/// A ChipAuthenticationInfo entry (ICAO 9303 p11 section 9.2.5).
+#[derive(Debug, Clone)]
+pub struct ChipAuthenticationInfo {
+    pub version: u64,
+    /// Which ChipAuthenticationPublicKeyInfo this goes with, when there are several.
+    pub key_id: Option<u64>,
 }
 
 /// A ChipAuthenticationPublicKeyInfo entry (ICAO 9303 p11 section 9.2.6).
@@ -43,18 +140,33 @@ pub struct UnknownSecurityInfo {
 /// PACE-CAM checks its mapping key against.
 #[derive(Debug, Clone)]
 pub struct ChipAuthenticationPublicKeyInfo {
-    /// Standardized domain parameter ID the key belongs to.
-    pub parameter_id: Option<u64>,
-    /// The public key, SEC1 encoded for ECDH.
+    /// id-PK-DH or id-PK-ECDH. Only ECDH keys can be checked by PACE-CAM.
+    pub key_agreement: KeyAgreement,
+    pub domain_parameters: DomainParameters,
+    /// The public key, SEC1 encoded for ECDH. For DH it is the DER INTEGER
+    /// holding the public value.
     pub public_key: Vec<u8>,
     /// Distinguishes keys when the chip holds more than one.
     pub key_id: Option<u64>,
 }
 
+impl ChipAuthenticationPublicKeyInfo {
+    /// The standardized domain parameter ID the key belongs to, if it names one.
+    pub fn parameter_id(&self) -> Option<u64> {
+        return self.domain_parameters.parameter_id();
+    }
+}
+
+/// A TerminalAuthenticationInfo entry (ICAO 9303 p11 section 9.2.8).
+///
+/// Its presence says the document protects DG3 and DG4 with Extended Access
+/// Control, which passauf does not perform.
 #[derive(Debug, Clone)]
-pub enum SecurityInfo {
-    Pace(PaceInfo),
-    Unknown(UnknownSecurityInfo),
+pub struct TerminalAuthenticationInfo {
+    pub version: u64,
+    /// The file ID of EF.CVCA, which names the CVCA keys the chip trusts. Only
+    /// TR-03110's version 1 carries it, and only when it is not the default.
+    pub ef_cvca: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]
@@ -62,17 +174,41 @@ pub struct EFCardAccess {
     pub security_infos: Vec<SecurityInfo>,
 }
 
+/// Every PACEInfo among some SecurityInfos.
+pub fn pace_infos(security_infos: &[SecurityInfo]) -> Vec<&PaceInfo> {
+    return security_infos
+        .iter()
+        .filter_map(|security_info| match &security_info.content {
+            SecurityInfoContent::Pace(pace_info) => Some(pace_info),
+            _ => None,
+        })
+        .collect();
+}
+
+/// Every ECDH Chip Authentication public key among some SecurityInfos.
+///
+/// DH keys are left out: they share the structure, but PACE-CAM is ECDH-only,
+/// so there is nothing to check one against.
+pub fn ecdh_chip_authentication_public_keys(
+    security_infos: &[SecurityInfo],
+) -> Vec<ChipAuthenticationPublicKeyInfo> {
+    return security_infos
+        .iter()
+        .filter_map(|security_info| match &security_info.content {
+            SecurityInfoContent::ChipAuthenticationPublicKey(key)
+                if key.key_agreement == KeyAgreement::Ecdh =>
+            {
+                Some(key.clone())
+            }
+            _ => None,
+        })
+        .collect();
+}
+
 impl EFCardAccess {
     /// Every PACEInfo entry the document offers.
     pub fn pace_infos(&self) -> Vec<&PaceInfo> {
-        return self
-            .security_infos
-            .iter()
-            .filter_map(|security_info| match security_info {
-                SecurityInfo::Pace(pace_info) => Some(pace_info),
-                _ => None,
-            })
-            .collect();
+        return pace_infos(&self.security_infos);
     }
 
     /// Whether the document offers PACE at all, regardless of whether we can

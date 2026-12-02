@@ -9,7 +9,8 @@ use serde::Serialize;
 
 use crate::dg_parsers::helpers as dg_helpers;
 use crate::session::{
-    self, Authentication, ChipAuthentication, DocumentRead, FileRead, HashCheck, Integrity,
+    self, Authentication, CardAccessCheck, ChipAuthentication, DocumentRead, FileRead, HashCheck,
+    Integrity,
 };
 use crate::types::{self, ParsedDataGroup};
 
@@ -34,6 +35,9 @@ pub struct Report {
     pub chip_authentication: Option<ChipAuthenticationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integrity: Option<IntegrityReport>,
+    /// Whether EF.CardAccess agrees with the signed files that repeat it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_access_check: Option<CardAccessCheckReport>,
     /// The document's printed details, gathered from DG1, DG11 and DG12.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document: Option<DocumentReport>,
@@ -91,6 +95,20 @@ pub struct IntegrityReport {
     pub mismatched: Vec<u64>,
     pub unchecked: Vec<u64>,
     pub missing_from_ef_com: Vec<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardAccessCheckReport {
+    /// "noSignedCopy", "matches" or "differs". Absent from the report when the
+    /// document had no EF.CardAccess at all.
+    pub status: String,
+    /// The signed files EF.CardAccess was checked against.
+    pub sources: Vec<String>,
+    /// Entries EF.CardAccess has that no signed file repeats.
+    pub unconfirmed: Vec<String>,
+    /// PACE entries a signed file has that EF.CardAccess leaves out.
+    pub missing_from_card_access: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -210,6 +228,7 @@ pub fn build(read: &DocumentRead, log: Vec<String>) -> Report {
         authentication: read.authentication.as_ref().map(authentication),
         chip_authentication: Some(chip_authentication(&read.chip_authentication)),
         integrity: Some(integrity(&read.integrity)),
+        card_access_check: card_access_check(&read.card_access_check),
         document: Some(document(read)),
         files: read.files.iter().map(file).collect(),
         portraits: portraits(read),
@@ -253,6 +272,32 @@ fn chip_authentication(chip_authentication: &ChipAuthentication) -> ChipAuthenti
             source: None,
             curve: None,
         },
+    };
+}
+
+fn card_access_check(check: &CardAccessCheck) -> Option<CardAccessCheckReport> {
+    let report = |status: &str, sources: &[String], unconfirmed: &[String], missing: &[String]| {
+        CardAccessCheckReport {
+            status: status.to_string(),
+            sources: sources.to_vec(),
+            unconfirmed: unconfirmed.to_vec(),
+            missing_from_card_access: missing.to_vec(),
+        }
+    };
+    return match check {
+        CardAccessCheck::NotApplicable => None,
+        CardAccessCheck::NoSignedCopy => Some(report("noSignedCopy", &[], &[], &[])),
+        CardAccessCheck::Matches { sources } => Some(report("matches", sources, &[], &[])),
+        CardAccessCheck::Differs {
+            sources,
+            unconfirmed,
+            missing_from_card_access,
+        } => Some(report(
+            "differs",
+            sources,
+            unconfirmed,
+            missing_from_card_access,
+        )),
     };
 }
 
@@ -722,67 +767,32 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
         }
         ParsedDataGroup::EFDG11(dg11) => details = personal_details(dg11),
         ParsedDataGroup::EFDG12(dg12) => details = document_details(dg12),
+        // The three SecurityInfos files read the same way, through the same
+        // describer the CLI uses, so the app and the terminal agree on what an
+        // entry says. The label names the protocol as the standards do; the value
+        // is what the entry says about it, curve and key size included.
         #[cfg(feature = "pace")]
         ParsedDataGroup::EFCardAccess(card_access) => {
-            for security_info in card_access.security_infos.iter() {
-                // The identifier is what each entry is; the label may as well say so.
-                // "Other" carried nothing, and the name it was hiding was repeated
-                // underneath it — one line per entry says the same thing in half the
-                // room. "Other" is left for the ones we genuinely cannot name.
-                match security_info {
-                    types::ef_cardaccess::SecurityInfo::Pace(pace_info) => {
-                        let oid =
-                            types::ef_cardaccess::format_oid(&pace_info.algorithm.to_oid_bytes());
-                        let mut value = oid.clone();
-                        value.push_str(&format!(", version {}", pace_info.version));
-                        if let Some(parameter_id) = pace_info.parameter_id {
-                            value.push_str(&format!(", domain parameter {}", parameter_id));
-                        }
-                        let label = types::ef_cardaccess::describe_protocol_oid(&oid)
-                            .unwrap_or_else(|| "PACE".to_string());
-                        details.push(Detail::new(&label, value));
-                    }
-                    types::ef_cardaccess::SecurityInfo::Unknown(unknown) => {
-                        let oid = types::ef_cardaccess::format_oid(&unknown.protocol);
-                        let label = types::ef_cardaccess::describe_protocol_oid(&oid)
-                            .unwrap_or_else(|| "Other".to_string());
-                        details.push(Detail::new(&label, oid));
-                    }
-                }
-            }
+            details = security_info_details(&card_access.security_infos)
         }
         #[cfg(feature = "pace")]
         ParsedDataGroup::EFCardSecurity(card_security) => {
-            details = chip_authentication_keys(&card_security.chip_authentication_public_keys)
+            details = security_info_details(&card_security.security_infos)
         }
         #[cfg(feature = "pace")]
-        ParsedDataGroup::EFDG14(dg14) => {
-            details = chip_authentication_keys(&dg14.chip_authentication_public_keys)
-        }
+        ParsedDataGroup::EFDG14(dg14) => details = security_info_details(&dg14.security_infos),
     }
     return details;
 }
 
 #[cfg(feature = "pace")]
-fn chip_authentication_keys(
-    keys: &[types::ef_cardaccess::ChipAuthenticationPublicKeyInfo],
-) -> Vec<Detail> {
-    return keys
+fn security_info_details(security_infos: &[types::SecurityInfo]) -> Vec<Detail> {
+    return security_infos
         .iter()
-        .enumerate()
-        .map(|(index, key)| {
-            let label = match key.key_id {
-                Some(key_id) => format!("Chip Authentication key {}", key_id),
-                None => format!("Chip Authentication key {}", index + 1),
-            };
-            let parameters = match key.parameter_id {
-                Some(parameter_id) => format!("domain parameter {}, ", parameter_id),
-                None => String::new(),
-            };
-            return Detail::new(
-                &label,
-                format!("{}{} bytes", parameters, key.public_key.len()),
-            );
+        .map(|security_info| {
+            let (label, value) =
+                crate::dg_parsers::security_infos::describe_security_info(security_info);
+            Detail::new(&label, value)
         })
         .collect();
 }
@@ -869,6 +879,12 @@ mod tests {
                 unchecked: vec![],
                 missing_from_ef_com: vec![],
             }),
+            card_access_check: Some(CardAccessCheckReport {
+                status: "matches".to_string(),
+                sources: vec!["DG14".to_string()],
+                unconfirmed: vec![],
+                missing_from_card_access: vec![],
+            }),
             document: Some(DocumentReport {
                 surname: Some("MUSTERMANN".to_string()),
                 ..Default::default()
@@ -901,6 +917,8 @@ mod tests {
             "\"securityObjectRead\"",
             "\"hashAlgorithm\"",
             "\"missingFromEfCom\"",
+            "\"cardAccessCheck\"",
+            "\"missingFromCardAccess\"",
             "\"document\"",
             "\"surname\"",
             "\"files\"",

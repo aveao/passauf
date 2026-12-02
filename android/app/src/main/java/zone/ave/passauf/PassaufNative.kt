@@ -260,6 +260,8 @@ data class DocumentReport(
     val authentication: AuthenticationReport? = null,
     val chipAuthentication: ChipAuthenticationReport? = null,
     val integrity: IntegrityReport? = null,
+    /** Absent when the document had no EF.CardAccess. */
+    val cardAccessCheck: CardAccessCheckReport? = null,
     val document: DocumentDetails? = null,
     val files: List<FileReport> = emptyList(),
     /** Paths of the portraits that were extracted, best first. */
@@ -297,6 +299,22 @@ data class IntegrityReport(
     val mismatched: List<Long> = emptyList(),
     val unchecked: List<Long> = emptyList(),
     val missingFromEfCom: List<Long> = emptyList(),
+)
+
+/**
+ * Whether EF.CardAccess, which nothing signs, agrees with the signed files that
+ * repeat it (DG14 and EF.CardSecurity). PACE is chosen from EF.CardAccess, so an
+ * option removed from it is one the reader is never offered.
+ */
+@Serializable
+data class CardAccessCheckReport(
+    /** noSignedCopy, matches or differs. */
+    val status: String,
+    val sources: List<String> = emptyList(),
+    /** Entries EF.CardAccess has that no signed file repeats. */
+    val unconfirmed: List<String> = emptyList(),
+    /** PACE entries a signed file has that EF.CardAccess leaves out. */
+    val missingFromCardAccess: List<String> = emptyList(),
 )
 
 @Serializable

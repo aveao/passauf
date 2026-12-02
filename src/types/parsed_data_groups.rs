@@ -89,20 +89,43 @@ pub struct EFSOD {
 #[derive(Debug)]
 pub struct EFCardSecurity {
     // ICAO 9303 part 11, section 9.2
-    /// The chip's Chip Authentication public keys. ICAO 9303 p11 Appendix I
-    /// takes the PACE-CAM key from here rather than DG14.
-    pub chip_authentication_public_keys:
-        Vec<crate::types::ef_cardaccess::ChipAuthenticationPublicKeyInfo>,
+    /// Every SecurityInfo in the file. ICAO 9303 p11 Appendix I takes the
+    /// PACE-CAM key from here rather than DG14.
+    pub security_infos: Vec<crate::types::ef_cardaccess::SecurityInfo>,
+}
+
+#[cfg(feature = "pace")]
+impl EFCardSecurity {
+    /// The chip's ECDH Chip Authentication public keys.
+    pub fn chip_authentication_public_keys(
+        &self,
+    ) -> Vec<crate::types::ef_cardaccess::ChipAuthenticationPublicKeyInfo> {
+        return crate::types::ef_cardaccess::ecdh_chip_authentication_public_keys(
+            &self.security_infos,
+        );
+    }
 }
 
 #[cfg(feature = "pace")]
 #[derive(Debug)]
 pub struct EFDG14 {
     // ICAO 9303 part 10, edition 8, 4.7.14
-    /// The chip's static Chip Authentication public keys, which PACE-CAM
-    /// verifies the chip's mapping key against.
-    pub chip_authentication_public_keys:
-        Vec<crate::types::ef_cardaccess::ChipAuthenticationPublicKeyInfo>,
+    /// Every SecurityInfo in the file: the chip's static Chip Authentication
+    /// keys, which PACE-CAM verifies the chip's mapping key against, alongside
+    /// a copy of EF.CardAccess's entries and whatever else the chip supports.
+    pub security_infos: Vec<crate::types::ef_cardaccess::SecurityInfo>,
+}
+
+#[cfg(feature = "pace")]
+impl EFDG14 {
+    /// The chip's static ECDH Chip Authentication public keys.
+    pub fn chip_authentication_public_keys(
+        &self,
+    ) -> Vec<crate::types::ef_cardaccess::ChipAuthenticationPublicKeyInfo> {
+        return crate::types::ef_cardaccess::ecdh_chip_authentication_public_keys(
+            &self.security_infos,
+        );
+    }
 }
 
 #[derive(Debug)]

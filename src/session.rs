@@ -348,6 +348,32 @@ impl Integrity {
     }
 }
 
+/// Whether EF.CardAccess says what the signed files say it does.
+///
+/// EF.CardAccess is the one SecurityInfos file nothing signs, yet it is what PACE
+/// is chosen from. ICAO 9303 p11 section 9.2.11 has DG14 and EF.CardSecurity
+/// repeat its entries, and section 4.2 requires a reader to check it against one
+/// of them. Neither signature is verified here (that is Passive Authentication),
+/// so a match shows the files agree, not that they are genuine.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum CardAccessCheck {
+    /// There was no EF.CardAccess, or this build cannot parse one.
+    #[default]
+    NotApplicable,
+    /// Neither DG14 nor EF.CardSecurity was there to check it against.
+    NoSignedCopy,
+    /// Every entry is repeated in `sources`, and no PACE option is missing.
+    Matches { sources: Vec<String> },
+    Differs {
+        sources: Vec<String>,
+        /// Entries EF.CardAccess has that none of `sources` repeats.
+        unconfirmed: Vec<String>,
+        /// PACE entries a signed file has that EF.CardAccess leaves out, which is
+        /// what stripping an option from EF.CardAccess would look like.
+        missing_from_card_access: Vec<String>,
+    },
+}
+
 /// Everything one read of a document produced.
 #[derive(Debug)]
 pub struct DocumentRead {
@@ -358,6 +384,7 @@ pub struct DocumentRead {
     /// Every file that was attempted, in the order they were read.
     pub files: Vec<FileRead>,
     pub integrity: Integrity,
+    pub card_access_check: CardAccessCheck,
     /// Things worth telling the user that aren't tied to one file.
     pub warnings: Vec<String>,
 }
@@ -538,7 +565,7 @@ where
                     Some(ParsedDataGroup::EFCardSecurity(ref parsed)) => {
                         verify_chip_authentication(
                             &pending,
-                            &parsed.chip_authentication_public_keys,
+                            &parsed.chip_authentication_public_keys(),
                             "EF.CardSecurity",
                         )
                     }
@@ -698,11 +725,26 @@ where
         #[cfg(feature = "pace")]
         if let Some(pending) = pending_chip_authentication.take() {
             match file.parsed {
+                // A DG14 that does not match EF.SOD is not the one the issuer
+                // signed, so a key in it proves nothing about the chip: a forged
+                // chip could publish its own key there and pass.
+                Some(ParsedDataGroup::EFDG14(_))
+                    if matches!(file.hash, HashCheck::Mismatch { .. }) =>
+                {
+                    let warning = "DG14 does not match its hash in EF.SOD, so its Chip \
+                                   Authentication key was not used and the chip's genuineness \
+                                   is unverified."
+                        .to_string();
+                    warn!("{}", warning);
+                    warnings.push(warning);
+                    chip_authentication =
+                        chip_authentication.strongest(ChipAuthentication::NoKeyAvailable);
+                }
                 Some(ParsedDataGroup::EFDG14(ref dg14)) => {
                     chip_authentication =
                         chip_authentication.strongest(verify_chip_authentication(
                             &pending,
-                            &dg14.chip_authentication_public_keys,
+                            &dg14.chip_authentication_public_keys(),
                             "DG14",
                         ));
                     if chip_authentication == ChipAuthentication::Failed {
@@ -747,12 +789,15 @@ where
             .collect();
     }
 
+    let card_access_check = check_card_access(&files, &mut warnings);
+
     progress(Progress::Done);
     return Ok(DocumentRead {
         authentication: Some(authentication),
         chip_authentication,
         files,
         integrity,
+        card_access_check,
         warnings,
     });
 }
@@ -888,11 +933,14 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
         );
     }
 
+    let card_access_check = check_card_access(&reads, &mut warnings);
+
     return DocumentRead {
         authentication: None,
         chip_authentication: ChipAuthentication::NotAttempted,
         files: reads,
         integrity,
+        card_access_check,
         warnings,
     };
 }
@@ -958,6 +1006,149 @@ where
 /// it presented. It does not prove that key belongs to a genuine document:
 /// ICAO 9303 p11 section 4.4.3.5.2 requires Passive Authentication alongside
 /// CAM for that, and while EF.SOD's hashes are checked, its signature is not.
+/// Hold EF.CardAccess against the signed files that repeat it, and warn about
+/// anything that does not line up.
+///
+/// DG14 only counts when it matches EF.SOD: one that does not is not the file the
+/// issuer signed, and agreeing with it would prove nothing.
+#[cfg(feature = "pace")]
+fn check_card_access(files: &[FileRead], warnings: &mut Vec<String>) -> CardAccessCheck {
+    let card_access = files.iter().find_map(|file| match file.parsed {
+        Some(ParsedDataGroup::EFCardAccess(ref parsed)) => Some(parsed),
+        _ => None,
+    });
+    let card_access = match card_access {
+        Some(card_access) => card_access,
+        None => return CardAccessCheck::NotApplicable,
+    };
+
+    let mut signed: Vec<(&str, &[types::SecurityInfo])> = vec![];
+    for file in files.iter() {
+        match file.parsed {
+            Some(ParsedDataGroup::EFDG14(ref dg14))
+                if !matches!(file.hash, HashCheck::Mismatch { .. }) =>
+            {
+                signed.push(("DG14", &dg14.security_infos))
+            }
+            Some(ParsedDataGroup::EFCardSecurity(ref card_security)) => {
+                signed.push(("EF.CardSecurity", &card_security.security_infos))
+            }
+            _ => {}
+        }
+    }
+
+    let check = compare_card_access(&card_access.security_infos, &signed);
+    match &check {
+        CardAccessCheck::NoSignedCopy if card_access.supports_pace() => {
+            let warning = "Neither DG14 nor EF.CardSecurity could be used to check EF.CardAccess, \
+                           so the PACE options it lists are unconfirmed. ICAO 9303 requires DG14 \
+                           on a document that offers PACE."
+                .to_string();
+            warn!("{}", warning);
+            warnings.push(warning);
+        }
+        CardAccessCheck::Differs {
+            sources,
+            unconfirmed,
+            missing_from_card_access,
+        } => {
+            for entry in unconfirmed.iter() {
+                let warning = format!(
+                    "EF.CardAccess lists {}, but {} does not. EF.CardAccess is the only one of \
+                     these files that is not signed, so this entry is unconfirmed.",
+                    entry,
+                    sources.join(" or ")
+                );
+                warn!("{}", warning);
+                warnings.push(warning);
+            }
+            for entry in missing_from_card_access.iter() {
+                let warning = format!(
+                    "EF.CardAccess leaves out {}, which a signed file lists. EF.CardAccess is not \
+                     signed, so this is what removing a PACE option from it would look like, \
+                     though it can also be the issuer's mistake.",
+                    entry
+                );
+                warn!("{}", warning);
+                warnings.push(warning);
+            }
+        }
+        _ => {}
+    }
+    return check;
+}
+
+#[cfg(not(feature = "pace"))]
+fn check_card_access(_files: &[FileRead], _warnings: &mut Vec<String>) -> CardAccessCheck {
+    return CardAccessCheck::NotApplicable;
+}
+
+/// Compare EF.CardAccess's entries with those of the signed files.
+///
+/// Entries are compared by their encoding. DER allows one encoding per value, and
+/// the standard has the signed files carry a copy of each entry, so anything
+/// short of identical bytes is a difference worth reporting.
+///
+/// Both directions are checked, but only PACE entries count in the second: DG14
+/// legitimately carries Chip and Terminal Authentication entries that EF.CardAccess
+/// has no reason to, whereas a PACE option missing from EF.CardAccess is one a
+/// reader would never be offered.
+#[cfg(feature = "pace")]
+fn compare_card_access(
+    card_access: &[types::SecurityInfo],
+    signed: &[(&str, &[types::SecurityInfo])],
+) -> CardAccessCheck {
+    use crate::dg_parsers::security_infos::describe_security_info;
+    use crate::types::SecurityInfoContent;
+
+    if signed.is_empty() {
+        return CardAccessCheck::NoSignedCopy;
+    }
+    let sources: Vec<String> = signed.iter().map(|(name, _)| name.to_string()).collect();
+    let describe = |entry: &types::SecurityInfo| {
+        let (label, value) = describe_security_info(entry);
+        format!("{} ({})", label, value)
+    };
+
+    let unconfirmed: Vec<String> = card_access
+        .iter()
+        .filter(|entry| {
+            !signed
+                .iter()
+                .any(|(_, infos)| infos.iter().any(|signed| signed.der == entry.der))
+        })
+        .map(describe)
+        .collect();
+
+    let mut missing_seen: Vec<&[u8]> = vec![];
+    let mut missing_from_card_access: Vec<String> = vec![];
+    for (_, infos) in signed.iter() {
+        for entry in infos.iter() {
+            let is_pace = matches!(
+                entry.content,
+                SecurityInfoContent::Pace(_) | SecurityInfoContent::PaceDomainParameters(_)
+            );
+            if !is_pace
+                || card_access.iter().any(|unsigned| unsigned.der == entry.der)
+                || missing_seen.contains(&entry.der.as_slice())
+            {
+                continue;
+            }
+            missing_seen.push(&entry.der);
+            missing_from_card_access.push(describe(entry));
+        }
+    }
+
+    if unconfirmed.is_empty() && missing_from_card_access.is_empty() {
+        return CardAccessCheck::Matches { sources };
+    }
+    return CardAccessCheck::Differs {
+        sources,
+        unconfirmed,
+        missing_from_card_access,
+    };
+}
+
 #[cfg(feature = "pace")]
 fn verify_chip_authentication(
     pending: &crate::pace::PendingChipAuthentication,
@@ -1526,5 +1717,171 @@ pub(crate) mod import_tests {
 
         let read = read_from_files(&files, None);
         assert_eq!(read.integrity.mismatched, vec![1]);
+    }
+}
+
+#[cfg(all(test, feature = "pace"))]
+mod card_access_tests {
+    use super::*;
+    use crate::dg_parsers::security_infos::parse_security_infos;
+    use iso7816_tlv::ber;
+
+    fn hex(text: &str) -> Vec<u8> {
+        let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        return (0..cleaned.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&cleaned[i..i + 2], 16).unwrap())
+            .collect();
+    }
+
+    /// Parse entries given as hex, one per SecurityInfo.
+    fn infos(entries: &[&str]) -> Vec<types::SecurityInfo> {
+        let tlvs: Vec<ber::Tlv> = entries
+            .iter()
+            .map(|entry| ber::Tlv::parse(&hex(entry)).0.unwrap())
+            .collect();
+        return parse_security_infos(&tlvs);
+    }
+
+    // The two PACEInfos off a Reiseausweis für Ausländer, both BrainpoolP256r1.
+    const PACE_GM: &str = "3012 060A 04007F00070202040202 020102 02010D";
+    const PACE_CAM: &str = "3012 060A 04007F00070202040602 020102 02010D";
+    // A ChipAuthenticationInfo, which DG14 carries and EF.CardAccess need not.
+    const CA_INFO: &str = "3012 060A 04007F00070202030202 020101 02010D";
+
+    #[test]
+    fn matches_when_dg14_repeats_everything() {
+        let card_access = infos(&[PACE_GM, PACE_CAM]);
+        let dg14 = infos(&[PACE_GM, PACE_CAM, CA_INFO]);
+        assert_eq!(
+            compare_card_access(&card_access, &[("DG14", &dg14)]),
+            CardAccessCheck::Matches {
+                sources: vec!["DG14".to_string()]
+            }
+        );
+    }
+
+    /// The downgrade case: a PACE option the signed file lists has been taken
+    /// out of EF.CardAccess.
+    #[test]
+    fn notices_a_pace_option_missing_from_card_access() {
+        let card_access = infos(&[PACE_GM]);
+        let dg14 = infos(&[PACE_GM, PACE_CAM, CA_INFO]);
+        match compare_card_access(&card_access, &[("DG14", &dg14)]) {
+            CardAccessCheck::Differs {
+                unconfirmed,
+                missing_from_card_access,
+                ..
+            } => {
+                assert!(unconfirmed.is_empty());
+                // Only the PACE entry; DG14's Chip Authentication entry is its own business.
+                assert_eq!(missing_from_card_access.len(), 1);
+                assert!(missing_from_card_access[0].contains("id-PACE-ECDH-CAM-AES-CBC-CMAC-128"));
+            }
+            other => panic!("Expected a difference, got {:?}", other),
+        }
+    }
+
+    /// An entry only EF.CardAccess has cannot be confirmed by anything.
+    #[test]
+    fn notices_an_entry_no_signed_file_repeats() {
+        let card_access = infos(&[PACE_GM, PACE_CAM]);
+        let dg14 = infos(&[PACE_GM]);
+        match compare_card_access(&card_access, &[("DG14", &dg14)]) {
+            CardAccessCheck::Differs { unconfirmed, .. } => {
+                assert_eq!(unconfirmed.len(), 1);
+                assert!(unconfirmed[0].contains("CAM"));
+            }
+            other => panic!("Expected a difference, got {:?}", other),
+        }
+    }
+
+    /// Same protocol, different parameter: not the same entry.
+    #[test]
+    fn compares_whole_entries_not_just_protocols() {
+        let card_access = infos(&["3012 060A 04007F00070202040202 020102 02010C"]);
+        let dg14 = infos(&[PACE_GM]);
+        assert!(matches!(
+            compare_card_access(&card_access, &[("DG14", &dg14)]),
+            CardAccessCheck::Differs { .. }
+        ));
+    }
+
+    /// Either signed file is enough to confirm an entry, as section 4.2 allows.
+    #[test]
+    fn either_signed_file_confirms_an_entry() {
+        let card_access = infos(&[PACE_GM, PACE_CAM]);
+        let dg14 = infos(&[PACE_GM]);
+        let card_security = infos(&[PACE_CAM]);
+        assert_eq!(
+            compare_card_access(
+                &card_access,
+                &[("DG14", &dg14), ("EF.CardSecurity", &card_security)]
+            ),
+            CardAccessCheck::Matches {
+                sources: vec!["DG14".to_string(), "EF.CardSecurity".to_string()]
+            }
+        );
+    }
+
+    #[test]
+    fn says_so_when_there_is_nothing_to_compare_with() {
+        assert_eq!(
+            compare_card_access(&infos(&[PACE_GM]), &[]),
+            CardAccessCheck::NoSignedCopy
+        );
+    }
+
+    fn file(name: &'static str, data: Vec<u8>, hash: HashCheck) -> FileRead {
+        let dg_info = types::DATA_GROUPS
+            .iter()
+            .find(|dg_info| dg_info.name == name)
+            .unwrap();
+        return FileRead {
+            name,
+            description: dg_info.description,
+            file_id: dg_info.file_id,
+            parsed: (dg_info.parser)(&data, dg_info, false),
+            data: Some(data),
+            hash,
+            dumped: vec![],
+        };
+    }
+
+    /// A DG14 that does not match EF.SOD is not what the issuer signed, so
+    /// agreeing with it would prove nothing.
+    #[test]
+    fn ignores_a_dg14_that_does_not_match_ef_sod() {
+        let card_access = hex(&format!("3114 {}", PACE_GM));
+        let dg14 = hex(&format!("6E16 3114 {}", PACE_GM));
+        let mut warnings = vec![];
+
+        let files = vec![
+            file("EF.CardAccess", card_access.clone(), HashCheck::NotCovered),
+            file("EF.DG14", dg14.clone(), HashCheck::Matches),
+        ];
+        assert!(matches!(
+            check_card_access(&files, &mut warnings),
+            CardAccessCheck::Matches { .. }
+        ));
+        assert!(warnings.is_empty());
+
+        let files = vec![
+            file("EF.CardAccess", card_access, HashCheck::NotCovered),
+            file(
+                "EF.DG14",
+                dg14,
+                HashCheck::Mismatch {
+                    expected: vec![1],
+                    actual: vec![2],
+                },
+            ),
+        ];
+        assert_eq!(
+            check_card_access(&files, &mut warnings),
+            CardAccessCheck::NoSignedCopy
+        );
+        // And the reader is told, since the document offers PACE.
+        assert_eq!(warnings.len(), 1);
     }
 }

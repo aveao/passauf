@@ -82,6 +82,10 @@ class WireFormatTest {
         assertEquals(listOf(1L, 2L), report.integrity?.checked)
         assertEquals(emptyList(), report.integrity?.missingFromEfCom)
 
+        assertEquals("matches", report.cardAccessCheck?.status)
+        assertEquals(listOf("DG14"), report.cardAccessCheck?.sources)
+        assertEquals(emptyList(), report.cardAccessCheck?.missingFromCardAccess)
+
         assertEquals("MUSTERMANN", report.document?.surname)
 
         assertEquals(1, report.files.size)
@@ -149,6 +153,8 @@ class WireFormatTest {
                                    "curve":"brainpoolP256r1"},
              "integrity":{"securityObjectRead":true,"hashAlgorithm":"SHA-256","consistent":true,
                           "checked":[1,2],"mismatched":[],"unchecked":[],"missingFromEfCom":[]},
+             "cardAccessCheck":{"status":"matches","sources":["DG14"],"unconfirmed":[],
+                                "missingFromCardAccess":[]},
              "document":{"surname":"MUSTERMANN","personalDetails":[],"documentDetails":[]},
              "files":[{"name":"EF.DG1","description":"Details recorded in MRZ","fileId":"0x0101",
                        "present":true,"size":93,"hashStatus":"matches",

@@ -335,6 +335,35 @@ impl EcCurve {
         });
     }
 
+    /// The size of the curve's prime field in bits, which is the size the standards
+    /// quote it by (TR-03110 Part 3 Table 4).
+    pub fn field_bits(&self) -> usize {
+        return match self {
+            EcCurve::NistP192 | EcCurve::BrainpoolP192r1 => 192,
+            EcCurve::NistP224 | EcCurve::BrainpoolP224r1 => 224,
+            EcCurve::NistP256 | EcCurve::BrainpoolP256r1 => 256,
+            EcCurve::BrainpoolP320r1 => 320,
+            EcCurve::NistP384 | EcCurve::BrainpoolP384r1 => 384,
+            EcCurve::BrainpoolP512r1 => 512,
+            EcCurve::NistP521 => 521,
+        };
+    }
+
+    /// Every curve with a standardized domain parameter ID.
+    pub const ALL: [EcCurve; 11] = [
+        EcCurve::NistP192,
+        EcCurve::BrainpoolP192r1,
+        EcCurve::NistP224,
+        EcCurve::BrainpoolP224r1,
+        EcCurve::NistP256,
+        EcCurve::BrainpoolP256r1,
+        EcCurve::BrainpoolP320r1,
+        EcCurve::NistP384,
+        EcCurve::BrainpoolP384r1,
+        EcCurve::BrainpoolP512r1,
+        EcCurve::NistP521,
+    ];
+
     /// ICAO 9303 p11 section 9.5.1 excludes NIST P-224 from the Integrated
     /// Mapping, whose point encoding requires p = 3 mod 4.
     pub fn allows_mapping(&self, mapping: Mapping) -> bool {

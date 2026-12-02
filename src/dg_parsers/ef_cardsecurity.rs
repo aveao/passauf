@@ -26,28 +26,7 @@ impl types::EFCardSecurity {
     #[cfg(feature = "cli")]
     pub fn fancy_print(&self, data_group: &types::DataGroup) {
         dg_helpers::print_section_intro(data_group);
-
-        if self.chip_authentication_public_keys.is_empty() {
-            info!(
-                "{:>pad_len$} <yellow>none</>",
-                "CA public keys",
-                pad_len = 15
-            );
-        }
-        for key_info in self.chip_authentication_public_keys.iter() {
-            let key_id = match key_info.key_id {
-                Some(key_id) => format!(", key {}", key_id),
-                None => String::new(),
-            };
-            info!(
-                "{:>pad_len$} <yellow>{}{} ({} bytes)</>",
-                "CA public key",
-                security_infos::describe_domain_parameters(key_info),
-                key_id,
-                key_info.public_key.len(),
-                pad_len = 15
-            );
-        }
+        security_infos::print_security_infos(&self.security_infos, false);
         info!("<d>The signature on this file is not verified.</>");
         info!("");
     }
@@ -95,7 +74,10 @@ fn find_security_infos(tlv: &ber::Tlv) -> Option<Vec<ber::Tlv>> {
     // only at the top level, so SignedData's inner SETs cannot be mistaken
     // for it.
     if helpers::get_tlv_tag(tlv) == TAG_SET {
-        return Some(helpers::get_tlv_constructed_value(tlv));
+        return Some(match tlv.value() {
+            ber::Value::Constructed(children) => children.clone(),
+            ber::Value::Primitive(_) => vec![],
+        });
     }
     return None;
 }
@@ -119,11 +101,8 @@ pub fn parser(
         }
     };
 
-    let chip_authentication_public_keys =
-        security_infos::parse_chip_authentication_public_keys(&security_infos);
-
     let result = types::EFCardSecurity {
-        chip_authentication_public_keys,
+        security_infos: security_infos::parse_security_infos(&security_infos),
     };
     debug!("EF.CardSecurity: {:02x?}", result);
 
@@ -205,9 +184,9 @@ mod tests {
         let security_infos = encode_ber(&[0x31], &worked_example_key_info());
         let parsed = parse(wrap_in_signed_data(security_infos));
 
-        assert_eq!(parsed.chip_authentication_public_keys.len(), 1);
-        let key = &parsed.chip_authentication_public_keys[0];
-        assert_eq!(key.parameter_id, Some(13));
+        assert_eq!(parsed.chip_authentication_public_keys().len(), 1);
+        let key = &parsed.chip_authentication_public_keys()[0];
+        assert_eq!(key.parameter_id(), Some(13));
         assert_eq!(key.key_id, Some(13));
         assert_eq!(
             key.public_key,
@@ -232,8 +211,8 @@ mod tests {
         let security_infos = encode_ber(&[0x31], &vec![worked_example_key_info(), second].concat());
         let parsed = parse(wrap_in_signed_data(security_infos));
 
-        assert_eq!(parsed.chip_authentication_public_keys.len(), 2);
-        assert_eq!(parsed.chip_authentication_public_keys[1].key_id, Some(65));
+        assert_eq!(parsed.chip_authentication_public_keys().len(), 2);
+        assert_eq!(parsed.chip_authentication_public_keys()[1].key_id, Some(65));
     }
 
     /// A file with nothing resembling SecurityInfos is rejected rather than

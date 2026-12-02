@@ -560,7 +560,8 @@ private fun ValidationCard(report: DocumentReport) {
                     icon = Icons.AutoMirrored.Filled.Help,
                     tint = StatusColors.unknown,
                     title = "Chip Authentication incomplete",
-                    detail = "The document offered no key to check the chip against.",
+                    detail = "There was no usable key to check the chip against. The " +
+                        "warnings below say why.",
                 )
                 else -> CheckRow(
                     icon = Icons.AutoMirrored.Filled.Help,
@@ -604,6 +605,47 @@ private fun ValidationCard(report: DocumentReport) {
                                 integrity.unchecked.joinToString(", ") { "DG$it" } + "."
                         },
                 )
+            }
+
+            val cardAccess = report.cardAccessCheck
+            when (cardAccess?.status) {
+                "matches" -> CheckRow(
+                    icon = Icons.Default.CheckCircle,
+                    tint = StatusColors.good,
+                    title = "EF.CardAccess matches ${cardAccess.sources.joinToString(" and ")}",
+                    detail = "EF.CardAccess, which PACE options are chosen from, is not signed. " +
+                        "Every entry in it is repeated in a signed file, and none is missing.",
+                )
+                "differs" -> CheckRow(
+                    icon = Icons.Default.Cancel,
+                    tint = StatusColors.bad,
+                    title = "EF.CardAccess differs from " +
+                        cardAccess.sources.joinToString(" and "),
+                    detail = buildString {
+                        append(
+                            "EF.CardAccess is not signed, so this can mean it was altered, " +
+                                "though an issuer's mistake looks the same.",
+                        )
+                        if (cardAccess.missingFromCardAccess.isNotEmpty()) {
+                            append(" Left out of EF.CardAccess: ")
+                            append(cardAccess.missingFromCardAccess.joinToString("; "))
+                            append(".")
+                        }
+                        if (cardAccess.unconfirmed.isNotEmpty()) {
+                            append(" Not repeated in any signed file: ")
+                            append(cardAccess.unconfirmed.joinToString("; "))
+                            append(".")
+                        }
+                    },
+                )
+                "noSignedCopy" -> CheckRow(
+                    icon = Icons.AutoMirrored.Filled.Help,
+                    tint = StatusColors.unknown,
+                    title = "EF.CardAccess unchecked",
+                    detail = "Neither DG14 nor EF.CardSecurity could be used to check the " +
+                        "unsigned list of PACE options against.",
+                )
+                else -> {}
             }
 
             HorizontalDivider()

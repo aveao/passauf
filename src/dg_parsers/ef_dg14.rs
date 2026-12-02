@@ -1,11 +1,9 @@
 use iso7816_tlv::ber;
-#[cfg(feature = "cli")]
-use simplelog::info;
 use simplelog::{debug, warn};
 
 #[cfg(feature = "cli")]
 use crate::dg_parsers::helpers as dg_helpers;
-use crate::dg_parsers::security_infos::{self, TAG_SET};
+use crate::dg_parsers::security_infos;
 use crate::helpers;
 use crate::types;
 
@@ -13,23 +11,8 @@ impl types::EFDG14 {
     #[cfg(feature = "cli")]
     pub fn fancy_print(&self, data_group: &types::DataGroup) {
         dg_helpers::print_section_intro(data_group);
-
-        for key_info in self.chip_authentication_public_keys.iter() {
-            // The key ID only matters when the chip holds more than one key.
-            let key_id = match key_info.key_id {
-                Some(key_id) => format!(", key {}", key_id),
-                None => String::new(),
-            };
-            info!(
-                "{:>pad_len$} <yellow>{}{} ({} bytes)</>",
-                "CA public key",
-                security_infos::describe_domain_parameters(key_info),
-                key_id,
-                key_info.public_key.len(),
-                pad_len = 15
-            );
-        }
-        info!("");
+        security_infos::print_security_infos(&self.security_infos, false);
+        simplelog::info!("");
     }
 }
 
@@ -52,12 +35,12 @@ pub fn parser(
 
     // Inside the data group tag sits a SecurityInfos SET, the same structure
     // EF.CardAccess uses.
-    let security_infos = helpers::get_tlv_constructed_value(&base_tlv);
-    let security_infos = match security_infos
-        .iter()
-        .find(|tlv| helpers::get_tlv_tag(tlv) == TAG_SET)
-    {
-        Some(set) => helpers::get_tlv_constructed_value(set),
+    let contents = match base_tlv.value() {
+        ber::Value::Constructed(contents) => contents.clone(),
+        ber::Value::Primitive(_) => vec![],
+    };
+    let security_infos = match security_infos::parse_security_infos_set(&contents) {
+        Some(security_infos) => security_infos,
         None => {
             warn!(
                 "{} holds no SecurityInfos, skipping parsing.",
@@ -67,12 +50,7 @@ pub fn parser(
         }
     };
 
-    let chip_authentication_public_keys =
-        security_infos::parse_chip_authentication_public_keys(&security_infos);
-
-    let result = types::EFDG14 {
-        chip_authentication_public_keys,
-    };
+    let result = types::EFDG14 { security_infos };
     debug!("EF.DG14: {:02x?}", result);
 
     if print_data {
@@ -86,6 +64,7 @@ pub fn parser(
 mod tests {
     use super::*;
     use crate::dg_parsers::security_infos::identify_curve;
+    use crate::types::ef_cardaccess::DomainParameters;
 
     fn hex(text: &str) -> Vec<u8> {
         let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -125,11 +104,11 @@ mod tests {
         let dg14 = vec![vec![0x6E, set.len() as u8], set].concat();
 
         let parsed = parse(dg14);
-        assert_eq!(parsed.chip_authentication_public_keys.len(), 1);
-        let key = &parsed.chip_authentication_public_keys[0];
+        assert_eq!(parsed.chip_authentication_public_keys().len(), 1);
+        let key = &parsed.chip_authentication_public_keys()[0];
 
         // BrainpoolP256r1, and keyID 13 as the appendix notes.
-        assert_eq!(key.parameter_id, Some(13));
+        assert_eq!(key.parameter_id(), Some(13));
         assert_eq!(key.key_id, Some(13));
         // The key itself, an uncompressed SEC1 point.
         assert_eq!(
@@ -188,11 +167,20 @@ mod tests {
         let dg14 = encode_ber(&[0x6E], &encode_ber(&[0x31], &key_info));
 
         let parsed = parse(dg14);
-        assert_eq!(parsed.chip_authentication_public_keys.len(), 1);
-        let key = &parsed.chip_authentication_public_keys[0];
+        assert_eq!(parsed.chip_authentication_public_keys().len(), 1);
+        let key = &parsed.chip_authentication_public_keys()[0];
 
         // No standardized parameter ID, but the key is there and usable.
-        assert_eq!(key.parameter_id, None);
+        assert_eq!(key.parameter_id(), None);
+        // These parameters are too thin to name a curve, so the key names it.
+        assert_eq!(key.domain_parameters, DomainParameters::Unrecognized);
+        assert_eq!(
+            security_infos::describe_domain_parameters(
+                &key.domain_parameters,
+                Some(&key.public_key)
+            ),
+            "BrainpoolP256r1, identified from the key"
+        );
         assert_eq!(key.public_key.len(), 65);
         let ops =
             crate::pace::ecdh::ops_for(crate::pace::domain::EcCurve::BrainpoolP256r1).unwrap();
@@ -242,7 +230,10 @@ mod tests {
              02010D");
         let set = vec![vec![0x31, entry.len() as u8], entry].concat();
         let dg14 = vec![vec![0x6E, set.len() as u8], set].concat();
-        assert_eq!(parse(dg14).chip_authentication_public_keys.len(), 0);
+        let parsed = parse(dg14);
+        assert_eq!(parsed.chip_authentication_public_keys().len(), 0);
+        // Kept and shown all the same.
+        assert_eq!(parsed.security_infos.len(), 1);
     }
 
     #[test]
