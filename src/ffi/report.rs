@@ -120,6 +120,9 @@ pub struct CardAccessCheckReport {
     pub status: String,
     /// The signed files EF.CardAccess was checked against.
     pub sources: Vec<String>,
+    /// Entries left out of the check because the standard keeps them out of
+    /// every signed file this reader can open (PrivilegedTerminalInfo).
+    pub exempt: Vec<String>,
     /// Entries EF.CardAccess has that no signed file repeats.
     pub unconfirmed: Vec<String>,
     /// PACE entries a signed file has that EF.CardAccess leaves out.
@@ -309,25 +312,32 @@ fn cryptography(_read: &DocumentRead) -> Vec<CryptographyEntry> {
 }
 
 fn card_access_check(check: &CardAccessCheck) -> Option<CardAccessCheckReport> {
-    let report = |status: &str, sources: &[String], unconfirmed: &[String], missing: &[String]| {
-        CardAccessCheckReport {
-            status: status.to_string(),
-            sources: sources.to_vec(),
-            unconfirmed: unconfirmed.to_vec(),
-            missing_from_card_access: missing.to_vec(),
-        }
+    let report = |status: &str,
+                  sources: &[String],
+                  exempt: &[String],
+                  unconfirmed: &[String],
+                  missing: &[String]| CardAccessCheckReport {
+        status: status.to_string(),
+        sources: sources.to_vec(),
+        exempt: exempt.to_vec(),
+        unconfirmed: unconfirmed.to_vec(),
+        missing_from_card_access: missing.to_vec(),
     };
     return match check {
         CardAccessCheck::NotApplicable => None,
-        CardAccessCheck::NoSignedCopy => Some(report("noSignedCopy", &[], &[], &[])),
-        CardAccessCheck::Matches { sources } => Some(report("matches", sources, &[], &[])),
+        CardAccessCheck::NoSignedCopy => Some(report("noSignedCopy", &[], &[], &[], &[])),
+        CardAccessCheck::Matches { sources, exempt } => {
+            Some(report("matches", sources, exempt, &[], &[]))
+        }
         CardAccessCheck::Differs {
             sources,
+            exempt,
             unconfirmed,
             missing_from_card_access,
         } => Some(report(
             "differs",
             sources,
+            exempt,
             unconfirmed,
             missing_from_card_access,
         )),
@@ -958,6 +968,7 @@ mod tests {
             card_access_check: Some(CardAccessCheckReport {
                 status: "matches".to_string(),
                 sources: vec!["DG14".to_string()],
+                exempt: vec![],
                 unconfirmed: vec![],
                 missing_from_card_access: vec![],
             }),

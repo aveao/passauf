@@ -326,6 +326,11 @@ data class CardAccessCheckReport(
     /** noSignedCopy, matches or differs. */
     val status: String,
     val sources: List<String> = emptyList(),
+    /**
+     * Entries left out of the check because the standard keeps their signed copy
+     * where only privileged terminals can read it (PrivilegedTerminalInfo).
+     */
+    val exempt: List<String> = emptyList(),
     /** Entries EF.CardAccess has that no signed file repeats. */
     val unconfirmed: List<String> = emptyList(),
     /** PACE entries a signed file has that EF.CardAccess leaves out. */

@@ -37,6 +37,7 @@ const BSI_SMARTCARD_PREFIX: [u8; 7] = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02]
 const ARC_PK: u8 = 0x01;
 const ARC_TA: u8 = 0x02;
 const ARC_CA: u8 = 0x03;
+const ARC_PT: u8 = 0x08;
 /// id-icao-mrtd-security-aaProtocolObject, `2.23.136.1.1.5`.
 const OID_AA_PROTOCOL: [u8; 6] = [0x67, 0x81, 0x08, 0x01, 0x01, 0x05];
 /// id-EFDIR, `2.23.136.1.1.13`.
@@ -388,6 +389,13 @@ fn parse_content(protocol: &[u8], fields: &[ber::Tlv]) -> Option<SecurityInfoCon
                 },
             ))
         }
+        // id-PT, which wraps a SecurityInfos SET of its own.
+        [ARC_PT] => {
+            let set = first_with_tag(rest, TAG_SET)?;
+            Some(SecurityInfoContent::PrivilegedTerminal(
+                parse_security_infos(&children(set)),
+            ))
+        }
         // id-TA
         [ARC_TA] => {
             let version = small_integers(rest).first().copied()?;
@@ -595,6 +603,17 @@ pub fn describe_security_info(security_info: &SecurityInfo) -> (String, String) 
         SecurityInfoContent::EfDir(contents) => {
             format!("signed copy of EF.DIR, {} bytes", contents.len())
         }
+        SecurityInfoContent::PrivilegedTerminal(inner) if inner.is_empty() => {
+            "no entries".to_string()
+        }
+        SecurityInfoContent::PrivilegedTerminal(inner) => inner
+            .iter()
+            .map(|info| {
+                let (label, value) = describe_security_info(info);
+                format!("{}: {}", label, value)
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
         SecurityInfoContent::Unknown => oid,
     };
     return (label, value);
@@ -976,6 +995,34 @@ mod tests {
         assert!(parse_security_info(&tlv).is_none());
         let tlv = ber::Tlv::parse(&hex("3003 040100")).0.unwrap();
         assert!(parse_security_info(&tlv).is_none());
+    }
+
+    /// PrivilegedTerminalInfo wraps SecurityInfos of its own, which are read
+    /// and shown like any others.
+    #[test]
+    fn reads_privileged_terminal_info() {
+        // id-PT around a ChipAuthenticationInfo (id-CA-ECDH-AES-CBC-CMAC-128,
+        // version 2, keyId 2).
+        let info = parse_one(&hex(
+            "3020 0608 04007F0007020208 3114 3012 060A 04007F00070202030202 020102 020102",
+        ));
+        match &info.content {
+            SecurityInfoContent::PrivilegedTerminal(inner) => {
+                assert_eq!(inner.len(), 1);
+                assert!(matches!(
+                    inner[0].content,
+                    SecurityInfoContent::ChipAuthentication(_)
+                ));
+            }
+            other => panic!("Expected PrivilegedTerminalInfo, got {:?}", other),
+        }
+        assert_eq!(
+            describe_security_info(&info),
+            (
+                "Privileged terminal (id-PT)".to_string(),
+                "Chip Authentication (id-CA-ECDH-AES-CBC-CMAC-128): version 2, key 2".to_string()
+            )
+        );
     }
 
     /// An entry keeps its exact encoding, which is what files are compared by.

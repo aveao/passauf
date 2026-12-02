@@ -619,7 +619,12 @@ private fun ValidationCard(report: DocumentReport) {
                     tint = StatusColors.good,
                     title = "EF.CardAccess matches ${cardAccess.sources.joinToString(" and ")}",
                     detail = "EF.CardAccess, which PACE options are chosen from, is not signed. " +
-                        "Every entry in it is repeated in a signed file, and none is missing.",
+                        if (cardAccess.exempt.isEmpty()) {
+                            "Every entry in it is repeated in a signed file, and none is missing."
+                        } else {
+                            "Every entry that a signed file is meant to repeat is there, and " +
+                                "none is missing." + exemptNote(cardAccess.exempt)
+                        },
                 )
                 "differs" -> CheckRow(
                     icon = Icons.Default.Cancel,
@@ -641,6 +646,7 @@ private fun ValidationCard(report: DocumentReport) {
                             append(cardAccess.unconfirmed.joinToString("; "))
                             append(".")
                         }
+                        append(exemptNote(cardAccess.exempt))
                     },
                 )
                 "noSignedCopy" -> CheckRow(
@@ -667,6 +673,15 @@ private fun ValidationCard(report: DocumentReport) {
         }
     }
 }
+
+/** Why some EF.CardAccess entries were left out of the comparison, if any were. */
+private fun exemptNote(exempt: List<String>): String =
+    if (exempt.isEmpty()) {
+        ""
+    } else {
+        " Not checked, as only privileged terminals can read its signed copy: " +
+            exempt.joinToString("; ") + "."
+    }
 
 @Composable
 private fun CheckRow(icon: ImageVector, tint: Color, title: String, detail: String) {

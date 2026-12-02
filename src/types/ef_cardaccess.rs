@@ -58,6 +58,10 @@ pub enum SecurityInfoContent {
     /// EFDIRInfo (section 9.2.10): a signed copy of EF.DIR, which is unsigned
     /// itself and could otherwise hide an application from a reader.
     EfDir(Vec<u8>),
+    /// PrivilegedTerminalInfo (TR-03110 Part 3 A.1.1.9): the SecurityInfos for
+    /// Chip Authentication keys only privileged terminals may use. The only
+    /// signed copy is in EF.ChipSecurity, which only those terminals can read.
+    PrivilegedTerminal(Vec<SecurityInfo>),
     /// Something we have no model for, or a known kind that did not parse.
     Unknown,
 }

@@ -363,9 +363,15 @@ pub enum CardAccessCheck {
     /// Neither DG14 nor EF.CardSecurity was there to check it against.
     NoSignedCopy,
     /// Every entry is repeated in `sources`, and no PACE option is missing.
-    Matches { sources: Vec<String> },
+    Matches {
+        sources: Vec<String>,
+        /// Entries left out of the comparison because the standard keeps them out
+        /// of every file a reader like this can open. See [`never_signed_for_us`].
+        exempt: Vec<String>,
+    },
     Differs {
         sources: Vec<String>,
+        exempt: Vec<String>,
         /// Entries EF.CardAccess has that none of `sources` repeats.
         unconfirmed: Vec<String>,
         /// PACE entries a signed file has that EF.CardAccess leaves out, which is
@@ -1050,6 +1056,7 @@ fn check_card_access(files: &[FileRead], warnings: &mut Vec<String>) -> CardAcce
             sources,
             unconfirmed,
             missing_from_card_access,
+            ..
         } => {
             for entry in unconfirmed.iter() {
                 let warning = format!(
@@ -1082,6 +1089,21 @@ fn check_card_access(_files: &[FileRead], _warnings: &mut Vec<String>) -> CardAc
     return CardAccessCheck::NotApplicable;
 }
 
+/// Whether an EF.CardAccess entry is one no signed file we can read will repeat.
+///
+/// TR-03110 Part 3 A.1.2.2 has EF.CardSecurity repeat "all SecurityInfos
+/// contained in CardAccess except PrivilegedTerminalInfo". That entry's signed
+/// copy is in EF.ChipSecurity, which only authenticated privileged terminals may
+/// read, and German documents leave it out of DG14 as well. Calling it
+/// unconfirmed would flag every compliant eID card and residence permit.
+#[cfg(feature = "pace")]
+fn never_signed_for_us(entry: &types::SecurityInfo) -> bool {
+    return matches!(
+        entry.content,
+        types::SecurityInfoContent::PrivilegedTerminal(_)
+    );
+}
+
 /// Compare EF.CardAccess's entries with those of the signed files.
 ///
 /// Entries are compared by their encoding. DER allows one encoding per value, and
@@ -1109,8 +1131,14 @@ fn compare_card_access(
         format!("{} ({})", label, value)
     };
 
+    let exempt: Vec<String> = card_access
+        .iter()
+        .filter(|entry| never_signed_for_us(entry))
+        .map(describe)
+        .collect();
     let unconfirmed: Vec<String> = card_access
         .iter()
+        .filter(|entry| !never_signed_for_us(entry))
         .filter(|entry| {
             !signed
                 .iter()
@@ -1139,10 +1167,11 @@ fn compare_card_access(
     }
 
     if unconfirmed.is_empty() && missing_from_card_access.is_empty() {
-        return CardAccessCheck::Matches { sources };
+        return CardAccessCheck::Matches { sources, exempt };
     }
     return CardAccessCheck::Differs {
         sources,
+        exempt,
         unconfirmed,
         missing_from_card_access,
     };
@@ -1763,7 +1792,8 @@ mod card_access_tests {
         assert_eq!(
             compare_card_access(&card_access, &[("DG14", &dg14)]),
             CardAccessCheck::Matches {
-                sources: vec!["DG14".to_string()]
+                sources: vec!["DG14".to_string()],
+                exempt: vec![],
             }
         );
     }
@@ -1826,9 +1856,28 @@ mod card_access_tests {
                 &[("DG14", &dg14), ("EF.CardSecurity", &card_security)]
             ),
             CardAccessCheck::Matches {
-                sources: vec!["DG14".to_string(), "EF.CardSecurity".to_string()]
+                sources: vec!["DG14".to_string(), "EF.CardSecurity".to_string()],
+                exempt: vec![],
             }
         );
+    }
+
+    /// TR-03110 keeps PrivilegedTerminalInfo out of every file a reader without
+    /// privileged access can open, so its absence is expected, as on a German
+    /// residence permit. It is reported as exempt rather than unconfirmed.
+    #[test]
+    fn does_not_expect_privileged_terminal_info_to_be_repeated() {
+        const PRIVILEGED_TERMINAL: &str =
+            "3020 0608 04007F0007020208 3114 3012 060A 04007F00070202030202 020102 020102";
+        let card_access = infos(&[PACE_GM, PRIVILEGED_TERMINAL]);
+        let card_security = infos(&[PACE_GM, CA_INFO]);
+        match compare_card_access(&card_access, &[("EF.CardSecurity", &card_security)]) {
+            CardAccessCheck::Matches { exempt, .. } => {
+                assert_eq!(exempt.len(), 1);
+                assert!(exempt[0].starts_with("Privileged terminal (id-PT)"));
+            }
+            other => panic!("Expected a match, got {:?}", other),
+        }
     }
 
     #[test]
