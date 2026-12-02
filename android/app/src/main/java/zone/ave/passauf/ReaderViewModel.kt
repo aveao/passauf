@@ -190,10 +190,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * file — the chip that answered is long out of the picture.
      */
     fun openSavedRead(source: Uri) {
-        abandonRead()
+        val previous = abandonRead()
         _state.value = ReadState.Reading("opening", "Opening the saved read")
 
         readJob = viewModelScope.launch(Dispatchers.IO) {
+            // See onTagDiscovered: the directory below sweeps the old one away.
+            previous?.join()
             val directory = documentDirectory(name = "imported")
             val report = try {
                 val files = Exporting.importFrom(getApplication(), source, directory)
@@ -228,10 +230,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * answers or the timeout runs out — twenty seconds per exchange, and there are
      * hundreds. The other half is the transceiver, which starts returning nothing once
      * the job is no longer active, so the read unwinds at the next APDU instead.
+     *
+     * Returns the job, which may still be inside that native call. Whatever starts next
+     * waits for it: it holds the tag and is writing into its own directory, and the next
+     * read would otherwise start talking to the same chip and sweep that directory away.
      */
-    private fun abandonRead() {
-        readJob?.cancel()
-        readJob = null
+    private fun abandonRead(): Job? {
+        val job = readJob
+        job?.cancel()
+        return job
     }
 
     /** Whether a tag arriving now should be read. */
@@ -247,15 +254,20 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (!wantsTag()) {
             return
         }
-        // One at a time. A previous read still running owns the tag connection, and
-        // starting a second would have two of them talking to one chip.
+        // One at a time. A read still running owns the tag connection, and starting a
+        // second would have two of them talking to one chip. Only a live one is
+        // refused here; an abandoned one is waited out below.
         if (readJob?.isActive == true) {
             Log.w(TAG, "A read is already running; ignoring this tag.")
             return
         }
+        // Cancelled is not finished: an abandoned read can still be inside a blocking
+        // native call for one more exchange.
+        val previous = readJob
         _state.value = ReadState.Reading("connecting", "Connecting to the document")
 
         readJob = viewModelScope.launch(Dispatchers.IO) {
+            previous?.join()
             val form = _form.value
             val isoDep = IsoDep.get(tag)
             if (isoDep == null) {
@@ -315,7 +327,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     },
                     progress = { stage, message ->
-                        _state.value = ReadState.Reading(stage, message)
+                        // An abandoned read still reports progress until it unwinds,
+                        // and would put a spinner back over the form.
+                        if (isActive) {
+                            _state.value = ReadState.Reading(stage, message)
+                        }
                     },
                 )
                 // A read the user walked away from must not write itself over whatever
@@ -334,15 +350,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 // only restarting the app helps. That is the failure this catch exists
                 // for, far more than the ordinary ones.
                 Log.e(TAG, "Read failed", error)
-                _state.value = ReadState.Finished(
-                    DocumentReport(
-                        ok = false,
-                        error = error.message ?: error.javaClass.simpleName,
-                    ),
-                    directory,
-                    form.kind,
-                    lost.get(),
-                )
+                // Same rule as a report: nothing over what the user has moved on to.
+                if (isActive) {
+                    _state.value = ReadState.Finished(
+                        DocumentReport(
+                            ok = false,
+                            error = error.message ?: error.javaClass.simpleName,
+                        ),
+                        directory,
+                        form.kind,
+                        lost.get(),
+                    )
+                }
             } finally {
                 runCatching { isoDep.close() }
                 Log.i(TAG, "Read finished, tag released.")
