@@ -771,16 +771,21 @@ where
         #[cfg(feature = "pace")]
         if let Some(pending) = pending_chip_authentication.take() {
             match file.parsed {
-                // A DG14 that does not match EF.SOD is not the one the issuer
-                // signed, so a key in it proves nothing about the chip: a forged
-                // chip could publish its own key there and pass.
-                Some(ParsedDataGroup::EFDG14(_))
-                    if matches!(file.hash, HashCheck::Mismatch { .. }) =>
-                {
-                    let warning = "DG14 does not match its hash in EF.SOD, so its Chip \
-                                   Authentication key was not used and the chip's genuineness \
-                                   is unverified."
-                        .to_string();
+                // A DG14 that EF.SOD does not vouch for proves nothing about the chip:
+                // a forged chip could publish its own key there and pass. That covers a
+                // DG14 that does not match, one EF.SOD has no hash for, and any DG14
+                // at all when EF.SOD could not be read.
+                Some(ParsedDataGroup::EFDG14(_)) if file.hash != HashCheck::Matches => {
+                    let reason = match file.hash {
+                        HashCheck::Mismatch { .. } => "DG14 does not match its hash in EF.SOD",
+                        HashCheck::NotCovered => "EF.SOD has no hash for DG14",
+                        _ => "EF.SOD could not be read to check DG14 against",
+                    };
+                    let warning = format!(
+                        "{}, so its Chip Authentication key was not used and the chip's \
+                         genuineness is unverified.",
+                        reason
+                    );
                     warn!("{}", warning);
                     warnings.push(warning);
                     chip_authentication =
@@ -1058,9 +1063,9 @@ fn check_card_access(files: &[FileRead], warnings: &mut Vec<String>) -> CardAcce
     let mut signed: Vec<(&str, &[types::SecurityInfo])> = vec![];
     for file in files.iter() {
         match file.parsed {
-            Some(ParsedDataGroup::EFDG14(ref dg14))
-                if !matches!(file.hash, HashCheck::Mismatch { .. }) =>
-            {
+            // Only a DG14 that EF.SOD vouches for: one that does not match, that EF.SOD
+            // has no hash for, or that there was no EF.SOD to check is anyone's file.
+            Some(ParsedDataGroup::EFDG14(ref dg14)) if file.hash == HashCheck::Matches => {
                 signed.push(("DG14", &dg14.security_infos))
             }
             Some(ParsedDataGroup::EFCardSecurity(ref card_security)) => {
@@ -1993,5 +1998,32 @@ mod card_access_tests {
         );
         // And the reader is told, since the document offers PACE.
         assert_eq!(warnings.len(), 1);
+    }
+
+    /// Nor does one that EF.SOD has no hash for, or one with no EF.SOD to check:
+    /// only a DG14 that matches is the issuer's.
+    #[test]
+    fn ignores_a_dg14_that_ef_sod_does_not_vouch_for() {
+        for hash in [HashCheck::NotCovered, HashCheck::NoSecurityObject] {
+            let files = vec![
+                file(
+                    "EF.CardAccess",
+                    hex(&format!("3114 {}", PACE_GM)),
+                    HashCheck::NotCovered,
+                ),
+                file(
+                    "EF.DG14",
+                    hex(&format!("6E16 3114 {}", PACE_GM)),
+                    hash.clone(),
+                ),
+            ];
+            let mut warnings = vec![];
+            assert_eq!(
+                check_card_access(&files, &mut warnings),
+                CardAccessCheck::NoSignedCopy,
+                "{:?}",
+                hash
+            );
+        }
     }
 }
