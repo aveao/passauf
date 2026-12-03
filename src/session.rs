@@ -831,14 +831,6 @@ where
                             &dg14.chip_authentication_public_keys(),
                             "DG14",
                         ));
-                    if chip_authentication == ChipAuthentication::Failed {
-                        let warning = "Chip Authentication FAILED: no key in EF.CardSecurity or \
-                                       DG14 matches the chip's mapping key. The chip may not be \
-                                       genuine."
-                            .to_string();
-                        warn!("{}", warning);
-                        warnings.push(warning);
-                    }
                 }
                 // Not DG14, so keep waiting.
                 _ => pending_chip_authentication = Some(pending),
@@ -856,6 +848,19 @@ where
         warn!("{}", warning);
         warnings.push(warning);
         chip_authentication = chip_authentication.strongest(ChipAuthentication::NoKeyAvailable);
+    }
+
+    // Said once, here, whichever file the failure came from. A key in EF.CardSecurity
+    // that did not match stays a failure when DG14 then turns out to be missing or
+    // not vouched for, and those paths only warn that the chip is unverified, which
+    // is a weaker thing to be told than that a check was made and failed.
+    #[cfg(feature = "pace")]
+    if chip_authentication == ChipAuthentication::Failed {
+        let warning = "Chip Authentication FAILED: no key checked from EF.CardSecurity or DG14 \
+                       matches the chip's mapping key. The chip may not be genuine."
+            .to_string();
+        warn!("{}", warning);
+        warnings.push(warning);
     }
 
     // Anything EF.SOD covers that we never read stays unchecked.
