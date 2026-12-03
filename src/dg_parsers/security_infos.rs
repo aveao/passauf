@@ -218,9 +218,12 @@ pub fn parse_domain_parameters(algorithm_identifier: &ber::Tlv) -> DomainParamet
 /// }
 /// ```
 ///
-/// The curve is named only when its prime and both coefficients are those of a
-/// curve we hold the parameters for. Brainpool's twisted curves share a prime
-/// with the untwisted ones, so the prime alone would not do.
+/// The curve is named only when its prime, both coefficients and its base point
+/// are those of a curve we hold the parameters for. Brainpool's twisted curves
+/// share a prime with the untwisted ones, so the prime alone would not do, and the
+/// same curve with another base point is a different set of domain parameters:
+/// keys agreed over it are not keys over the curve the name promises. The order
+/// and cofactor are not compared, since the curve and the base point fix them.
 fn parse_explicit_ec_parameters(ec_parameters: &ber::Tlv) -> DomainParameters {
     let fields = children(ec_parameters);
     let sequences: Vec<&ber::Tlv> = fields
@@ -247,13 +250,15 @@ fn parse_explicit_ec_parameters(ec_parameters: &ber::Tlv) -> DomainParameters {
         .filter(|tlv| helpers::get_tlv_tag(tlv) == TAG_OCTET_STRING)
         .filter_map(primitive_bytes)
         .collect();
-    let identified = match coefficients.as_slice() {
-        [a, b, ..] => EcCurve::ALL.into_iter().find(|candidate| {
+    // base is the OCTET STRING beside the two SEQUENCEs, not one of those inside curve.
+    let base = first_with_tag(&fields, TAG_OCTET_STRING).and_then(primitive_bytes);
+    let identified = match (coefficients.as_slice(), base) {
+        ([a, b, ..], Some(base)) => EcCurve::ALL.into_iter().find(|candidate| {
             candidate.parameters().is_some_and(|known| {
                 strip_leading_zeros(known.p) == strip_leading_zeros(prime)
                     && strip_leading_zeros(known.a) == strip_leading_zeros(a)
                     && strip_leading_zeros(known.b) == strip_leading_zeros(b)
-            })
+            }) && is_standard_generator(*candidate, base)
         }),
         _ => None,
     };
@@ -261,6 +266,28 @@ fn parse_explicit_ec_parameters(ec_parameters: &ber::Tlv) -> DomainParameters {
     return DomainParameters::ExplicitEc {
         curve: identified,
         field_bits: bit_length(prime),
+    };
+}
+
+/// Whether an encoded point is a curve's standard generator.
+///
+/// SEC1 allows the point uncompressed, `04 || X || Y`, or compressed to `02 || X`
+/// or `03 || X` by the parity of Y, and explicit parameters use either.
+fn is_standard_generator(curve: EcCurve, base: &[u8]) -> bool {
+    let generator = match crate::pace::ecdh::ops_for(curve) {
+        Some(ops) => ops.generator(),
+        None => return false,
+    };
+    if base == generator.as_slice() {
+        return true;
+    }
+    let coordinate_length = (generator.len() - 1) / 2;
+    let (x, y) = generator[1..].split_at(coordinate_length);
+    return match base.split_first() {
+        Some((marker @ (0x02 | 0x03), base_x)) => {
+            base_x == x && y.last().is_some_and(|last| (last & 1) == (marker & 1))
+        }
+        _ => false,
     };
 }
 
@@ -702,8 +729,14 @@ mod tests {
         return parse_security_info(&tlv).unwrap();
     }
 
-    /// The prime, a and b of a curve, as explicit ECParameters.
+    /// A curve's parameters as explicit ECParameters, around its own generator.
     fn explicit_ec_parameters(curve: EcCurve) -> Vec<u8> {
+        let generator = crate::pace::ecdh::ops_for(curve).unwrap().generator();
+        return explicit_ec_parameters_with_base(curve, &generator);
+    }
+
+    /// The prime, a and b of a curve, as explicit ECParameters around a base point.
+    fn explicit_ec_parameters_with_base(curve: EcCurve, base: &[u8]) -> Vec<u8> {
         let known = curve.parameters().unwrap();
         // DER INTEGERs need a leading zero when the high bit is set.
         let prime = vec![vec![0x00], known.p.to_vec()].concat();
@@ -723,8 +756,8 @@ mod tests {
                     &[0x30],
                     &vec![encode_ber(&[0x04], known.a), encode_ber(&[0x04], known.b)].concat(),
                 ),
-                // base and order matter to nobody here.
-                encode_ber(&[0x04], &[0x04]),
+                encode_ber(&[0x04], base),
+                // The order matters to nobody here.
                 encode_ber(&[0x02], &[0x01]),
             ]
             .concat(),
@@ -777,8 +810,9 @@ mod tests {
     #[test]
     fn does_not_name_a_curve_by_its_prime_alone() {
         let mut ec_parameters = explicit_ec_parameters(EcCurve::BrainpoolP256r1);
-        // Flip a bit in b, the last OCTET STRING before base.
-        let b_end = ec_parameters.len() - 3 - 3;
+        // Flip a bit in b, the last OCTET STRING before base. Behind it sit the
+        // base point (a 65-byte point under a two-byte header) and the order.
+        let b_end = ec_parameters.len() - 3 - (2 + 65);
         ec_parameters[b_end - 1] ^= 0x01;
         let algorithm_identifier = encode_ber(
             &[0x30],
@@ -792,6 +826,47 @@ mod tests {
                 field_bits: 256
             }
         );
+    }
+
+    /// The right curve around someone else's base point is not the named curve's
+    /// domain parameters, whatever the rest says.
+    #[test]
+    fn does_not_name_a_curve_with_another_base_point() {
+        let parse = |base: &[u8]| {
+            let algorithm_identifier = encode_ber(
+                &[0x30],
+                &vec![
+                    encode_ber(&[0x06], &OID_EC_PUBLIC_KEY),
+                    explicit_ec_parameters_with_base(EcCurve::BrainpoolP256r1, base),
+                ]
+                .concat(),
+            );
+            return parse_domain_parameters(&ber::Tlv::parse(&algorithm_identifier).0.unwrap());
+        };
+        let unnamed = DomainParameters::ExplicitEc {
+            curve: None,
+            field_bits: 256,
+        };
+        let named = DomainParameters::ExplicitEc {
+            curve: Some(EcCurve::BrainpoolP256r1),
+            field_bits: 256,
+        };
+
+        let generator = crate::pace::ecdh::ops_for(EcCurve::BrainpoolP256r1)
+            .unwrap()
+            .generator();
+        let mut moved = generator.clone();
+        moved[40] ^= 0x01;
+        assert_eq!(parse(&moved), unnamed);
+        assert_eq!(parse(&[0xDE, 0xAD]), unnamed);
+        assert_eq!(parse(&[]), unnamed);
+
+        // The generator compressed is still the generator; its mirror image is not.
+        let parity = generator[64] & 1;
+        let compressed = vec![vec![0x02 | parity], generator[1..33].to_vec()].concat();
+        assert_eq!(parse(&compressed), named);
+        let mirrored = vec![vec![0x03 ^ parity], generator[1..33].to_vec()].concat();
+        assert_eq!(parse(&mirrored), unnamed);
     }
 
     #[test]
