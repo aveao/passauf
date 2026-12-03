@@ -60,6 +60,18 @@ object PassaufNative {
         fun onProgress(stage: String, message: String)
     }
 
+    /**
+     * What to put in logcat about JSON that would not decode.
+     *
+     * Not the JSON, and not the exception either: kotlinx.serialization quotes the
+     * input it stopped at in its message, and that input is a document's contents or
+     * a machine readable zone. Logcat is the system's log, read by adb and by bug
+     * reports, and nothing the app does takes a line back out of it. The kind of
+     * failure is as much as belongs there.
+     */
+    private fun withoutInput(error: Exception): String =
+        error.javaClass.simpleName ?: "an exception"
+
     private external fun nativeReadDocument(
         optionsJson: String,
         transceiver: Transceiver,
@@ -89,7 +101,7 @@ object PassaufNative {
         return try {
             passaufJson.decodeFromString<DocumentReport>(json)
         } catch (error: Exception) {
-            Log.e(TAG, "Could not read what passauf made of those files.", error)
+            Log.e(TAG, "Could not read what passauf made of those files: ${withoutInput(error)}")
             DocumentReport(ok = false, error = "Could not read what passauf returned.")
         }
     }
@@ -140,7 +152,7 @@ object PassaufNative {
         return try {
             passaufJson.decodeFromString<MrzScanResult>(json)
         } catch (error: Exception) {
-            Log.e(TAG, "Could not read the parsed MRZ: $json", error)
+            Log.e(TAG, "Could not read the parsed MRZ: ${withoutInput(error)}")
             MrzScanResult(problem = "Could not read what passauf returned.")
         }
     }

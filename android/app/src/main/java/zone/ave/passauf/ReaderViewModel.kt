@@ -499,7 +499,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 continue
             }
             if (!directory.deleteRecursively()) {
-                Log.w(TAG, "Could not delete ${directory.name}")
+                // Not by name: a read's directory is named after its document number.
+                Log.w(TAG, "Could not delete an earlier read's files.")
             }
         }
     }
