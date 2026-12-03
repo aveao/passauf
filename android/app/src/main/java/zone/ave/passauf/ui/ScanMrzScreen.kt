@@ -1,12 +1,17 @@
 package zone.ave.passauf.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.net.Uri
+import android.provider.Settings
 import android.util.Log
 import android.util.Size
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -74,6 +79,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -220,12 +226,32 @@ fun ScanMrzScreen(
         )
     }
     var refused by remember { mutableStateOf(false) }
+    // After a second refusal Android stops showing its dialog and answers "no" by
+    // itself, so asking again does nothing the user can see. What it does still
+    // say is that no explanation is owed, straight after a refusal, and that is how
+    // the two cases are told apart. From there the only way back is the app's page
+    // in the system settings.
+    var blocked by remember { mutableStateOf(false) }
+    val activity = LocalActivity.current
 
     val request = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { allowed ->
         granted = allowed
         refused = !allowed
+        blocked = !allowed && activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.CAMERA,
+            )
+    }
+    // Settings report nothing back, so on return the permission is looked at afresh.
+    val settings = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        blocked = false
     }
 
     LaunchedEffect(Unit) {
@@ -237,7 +263,20 @@ fun ScanMrzScreen(
     if (!granted) {
         CameraRefused(
             refused = refused,
+            blocked = blocked,
             onRetry = { request.launch(Manifest.permission.CAMERA) },
+            onOpenSettings = {
+                try {
+                    settings.launch(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                    )
+                } catch (error: ActivityNotFoundException) {
+                    Log.w("passauf", "Nothing here shows the app's settings.", error)
+                }
+            },
             onCancel = onCancel,
             modifier = modifier,
         )
@@ -382,7 +421,9 @@ fun ScanMrzScreen(
 @Composable
 private fun CameraRefused(
     refused: Boolean,
+    blocked: Boolean,
     onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -406,7 +447,16 @@ private fun CameraRefused(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (refused) {
+        if (blocked) {
+            Text(
+                "Android does not ask again once it has been told no twice. The camera can " +
+                    "still be allowed from this app's permissions in the system settings.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Button(onClick = onOpenSettings) { Text("Open settings") }
+        } else if (refused) {
             Button(onClick = onRetry) { Text("Ask again") }
         }
         TextButton(onClick = onCancel) { Text("Type it in instead") }
