@@ -241,6 +241,111 @@ pub fn parse_certificate(certificate: &ber::Tlv) -> Option<CertificateSummary> {
     });
 }
 
+/// The context tag of a TBSCertificate's extensions.
+const TAG_CONTEXT_3: u32 = 0xA3;
+/// The tag of a SignerInfo's sid when it is a subjectKeyIdentifier, `[0] IMPLICIT`.
+const TAG_CONTEXT_0_PRIMITIVE: u32 = 0x80;
+/// id-ce-subjectKeyIdentifier, `2.5.29.14`.
+const OID_SUBJECT_KEY_IDENTIFIER: [u8; 3] = [0x55, 0x1D, 0x0E];
+
+/// How a SignerInfo names the certificate whose key made its signature.
+///
+/// ```text
+/// SignerIdentifier ::= CHOICE {
+///     issuerAndSerialNumber SEQUENCE { issuer Name, serialNumber INTEGER },
+///     subjectKeyIdentifier [0] IMPLICIT OCTET STRING }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SignerIdentifier {
+    /// The issuer as [`format_name`] writes it, so that two encodings of one name
+    /// (a PrintableString here, a UTF8String there) still meet.
+    IssuerAndSerialNumber {
+        issuer: String,
+        serial: Vec<u8>,
+    },
+    SubjectKeyIdentifier(Vec<u8>),
+}
+
+/// Read a SignerInfo's sid, its second field.
+fn parse_signer_identifier(signer_info: &ber::Tlv) -> Option<SignerIdentifier> {
+    let fields = children(signer_info);
+    let sid = fields.get(1)?;
+    if tag(sid) == TAG_CONTEXT_0_PRIMITIVE {
+        return Some(SignerIdentifier::SubjectKeyIdentifier(
+            primitive_bytes(sid)?.clone(),
+        ));
+    }
+    return match children(sid).as_slice() {
+        [issuer, serial] if tag(sid) == TAG_SEQUENCE && tag(serial) == TAG_INTEGER => {
+            Some(SignerIdentifier::IssuerAndSerialNumber {
+                issuer: format_name(issuer),
+                serial: primitive_bytes(serial)?.clone(),
+            })
+        }
+        _ => None,
+    };
+}
+
+/// A certificate's subjectKeyIdentifier extension, when it has one.
+///
+/// ```text
+/// extensions [3] EXPLICIT SEQUENCE OF Extension
+/// Extension ::= SEQUENCE { extnID OID, critical BOOLEAN DEFAULT FALSE, extnValue OCTET STRING }
+/// ```
+///
+/// extnValue holds the DER of the extension's own type, here another OCTET STRING.
+fn subject_key_identifier(tbs_fields: &[ber::Tlv]) -> Option<Vec<u8>> {
+    let extensions = tbs_fields
+        .iter()
+        .find(|field| tag(field) == TAG_CONTEXT_3)
+        .map(children)?;
+    let extensions = extensions.first().map(children)?;
+    for extension in extensions.iter() {
+        let fields = children(extension);
+        let is_identifier = fields.first().is_some_and(|oid| {
+            tag(oid) == TAG_OBJECT_IDENTIFIER
+                && primitive_bytes(oid).is_some_and(|oid| *oid == OID_SUBJECT_KEY_IDENTIFIER)
+        });
+        if !is_identifier {
+            continue;
+        }
+        let value = fields
+            .iter()
+            .find(|field| tag(field) == TAG_OCTET_STRING)
+            .and_then(primitive_bytes)?;
+        // An identifier is a hash or shorter, so its length is always one byte.
+        return match value.as_slice() {
+            [0x04, length, identifier @ ..] if usize::from(*length) == identifier.len() => {
+                Some(identifier.to_vec())
+            }
+            _ => None,
+        };
+    }
+    return None;
+}
+
+/// Whether a certificate is the one a SignerInfo's sid names.
+fn is_named_by(certificate: &ber::Tlv, signer: &SignerIdentifier) -> bool {
+    let tbs_fields: Vec<ber::Tlv> = match children(certificate).first() {
+        Some(tbs) => children(tbs)
+            .into_iter()
+            .filter(|field| tag(field) != TAG_CONTEXT_0)
+            .collect(),
+        None => return false,
+    };
+    return match signer {
+        SignerIdentifier::IssuerAndSerialNumber { issuer, serial } => match tbs_fields.as_slice() {
+            [own_serial, _signature, own_issuer, ..] if tag(own_serial) == TAG_INTEGER => {
+                primitive_bytes(own_serial) == Some(serial) && format_name(own_issuer) == *issuer
+            }
+            _ => false,
+        },
+        SignerIdentifier::SubjectKeyIdentifier(identifier) => {
+            subject_key_identifier(&tbs_fields).as_ref() == Some(identifier)
+        }
+    };
+}
+
 /// Read a SignerInfo's signature.
 fn parse_signer_info(signer_info: &ber::Tlv) -> Option<SignatureSummary> {
     let fields = children(signer_info);
@@ -272,19 +377,45 @@ pub fn parse_sod_signer(sod: &ber::Tlv) -> SodSigner {
         None => return SodSigner::default(),
     };
 
-    let certificate = signed_data
-        .iter()
-        .find(|field| tag(field) == TAG_CONTEXT_0)
-        .map(children)
-        .and_then(|certificates| certificates.iter().find_map(parse_certificate));
-
-    // signerInfos is the last SET, digestAlgorithms the first.
-    let signature = signed_data
+    // signerInfos is the last SET, digestAlgorithms the first. The SignerInfo whose
+    // signature is reported is also the one asked which certificate is its own.
+    let signer_info = signed_data
         .iter()
         .filter(|field| tag(field) == TAG_SET)
         .last()
         .map(children)
-        .and_then(|signer_infos| signer_infos.iter().find_map(parse_signer_info));
+        .and_then(|signer_infos| {
+            signer_infos
+                .into_iter()
+                .find(|signer_info| parse_signer_info(signer_info).is_some())
+        });
+    let signature = signer_info.as_ref().and_then(parse_signer_info);
+
+    // certificates is a set, in no promised order, and may carry more than the
+    // Document Signer: a CSCA link certificate travels there in some documents. So
+    // the Document Signer is the one the SignerInfo names, not the one that comes
+    // first. With a single certificate and a sid that will not match it (names are
+    // compared as written, which is stricter than RFC 5280 asks), that certificate
+    // is still the only candidate. With several and no match, saying nothing beats
+    // describing the wrong one.
+    let certificates = signed_data
+        .iter()
+        .find(|field| tag(field) == TAG_CONTEXT_0)
+        .map(children)
+        .unwrap_or_default();
+    let named = signer_info
+        .as_ref()
+        .and_then(parse_signer_identifier)
+        .and_then(|signer| {
+            certificates
+                .iter()
+                .find(|certificate| is_named_by(certificate, &signer))
+        });
+    let certificate = match (named, certificates.as_slice()) {
+        (Some(named), _) => parse_certificate(named),
+        (None, [only]) => parse_certificate(only),
+        (None, _) => None,
+    };
 
     return SodSigner {
         certificate,
@@ -332,6 +463,12 @@ pub(crate) mod tests {
     /// A Document Signer certificate with an RSA-2048 key, signed by a CSCA
     /// with ECDSA over a 384-bit curve.
     pub(crate) fn document_signer_certificate() -> Vec<u8> {
+        return certificate("Document Signer 7", "020101", None);
+    }
+
+    /// A certificate from CSCA Utopia, with the serialNumber given as its DER and,
+    /// when asked for, a subjectKeyIdentifier extension.
+    fn certificate(subject: &str, serial: &str, key_identifier: Option<&[u8]>) -> Vec<u8> {
         let mut modulus = vec![0x00, 0x80];
         modulus.extend(vec![0x01; 255]);
         let rsa_public_key = encode_ber(
@@ -355,7 +492,7 @@ pub(crate) mod tests {
             &[0x30],
             &vec![
                 hex("A003 020102"),
-                hex("020101"),
+                hex(serial),
                 ecdsa_sha384.clone(),
                 name("UT", "CSCA Utopia"),
                 encode_ber(
@@ -366,8 +503,25 @@ pub(crate) mod tests {
                     ]
                     .concat(),
                 ),
-                name("UT", "Document Signer 7"),
+                name("UT", subject),
                 spki,
+                match key_identifier {
+                    Some(identifier) => encode_ber(
+                        &[0xA3],
+                        &encode_ber(
+                            &[0x30],
+                            &encode_ber(
+                                &[0x30],
+                                &vec![
+                                    encode_ber(&[0x06], &OID_SUBJECT_KEY_IDENTIFIER),
+                                    encode_ber(&[0x04], &encode_ber(&[0x04], identifier)),
+                                ]
+                                .concat(),
+                            ),
+                        ),
+                    ),
+                    None => vec![],
+                },
             ]
             .concat(),
         );
@@ -392,15 +546,21 @@ pub(crate) mod tests {
 
     /// An EF.SOD around a certificate and a SignerInfo with an RSA signature.
     pub(crate) fn signed_sod(e_content: &[u8]) -> Vec<u8> {
+        // sid: issuerAndSerialNumber
+        let sid = encode_ber(
+            &[0x30],
+            &vec![name("UT", "CSCA Utopia"), hex("020101")].concat(),
+        );
+        return signed_sod_with(e_content, &sid, &document_signer_certificate());
+    }
+
+    /// An EF.SOD whose SignerInfo carries the sid given, around the certificates given.
+    fn signed_sod_with(e_content: &[u8], sid: &[u8], certificates: &[u8]) -> Vec<u8> {
         let signer_info = encode_ber(
             &[0x30],
             &vec![
                 hex("020101"),
-                // sid: issuerAndSerialNumber
-                encode_ber(
-                    &[0x30],
-                    &vec![name("UT", "CSCA Utopia"), hex("020101")].concat(),
-                ),
+                sid.to_vec(),
                 hex("300D 0609 608648016503040201 0500"),
                 // signedAttrs, which hold OIDs and SEQUENCEs of their own
                 encode_ber(&[0xA0], &hex("3009 0603 550403 3102 0500")),
@@ -422,7 +582,7 @@ pub(crate) mod tests {
                     ]
                     .concat(),
                 ),
-                encode_ber(&[0xA0], &document_signer_certificate()),
+                encode_ber(&[0xA0], certificates),
                 encode_ber(&[0x31], &signer_info),
             ]
             .concat(),
@@ -462,6 +622,60 @@ pub(crate) mod tests {
         let signature = signer.signature.unwrap();
         assert_eq!(signature.algorithm, "RSA with SHA-256");
         assert_eq!(signature.signer_key_bits, Some(2048));
+    }
+
+    /// A CSCA link certificate ahead of the Document Signer's must not be taken for it.
+    #[test]
+    fn picks_the_certificate_the_signer_info_names() {
+        let link = certificate("CSCA Link Cert", "020109", None);
+        let certificates = vec![link, document_signer_certificate()].concat();
+        let sid = encode_ber(
+            &[0x30],
+            &vec![name("UT", "CSCA Utopia"), hex("020101")].concat(),
+        );
+        let sod = signed_sod_with(&hex("3000"), &sid, &certificates);
+        let signer = parse_sod_signer(&ber::Tlv::parse(&sod).0.unwrap());
+        assert_eq!(
+            signer.certificate.unwrap().subject,
+            "C=UT, CN=Document Signer 7"
+        );
+    }
+
+    #[test]
+    fn picks_the_certificate_a_key_identifier_names() {
+        let link = certificate("CSCA Link Cert", "020109", Some(&[0xAA; 20]));
+        let signer = certificate("Document Signer 7", "020101", Some(&[0xBB; 20]));
+        let sid = encode_ber(&[0x80], &[0xBB; 20]);
+        let sod = signed_sod_with(&hex("3000"), &sid, &vec![link, signer].concat());
+        let signer = parse_sod_signer(&ber::Tlv::parse(&sod).0.unwrap());
+        assert_eq!(
+            signer.certificate.unwrap().subject,
+            "C=UT, CN=Document Signer 7"
+        );
+    }
+
+    /// One certificate is the only candidate, whatever the sid says. Several with
+    /// none of them named is a question this cannot answer, and a wrong answer
+    /// would go on to be shown as the Document Signer.
+    #[test]
+    fn does_not_guess_among_certificates_nothing_names() {
+        let sid = encode_ber(
+            &[0x30],
+            &vec![name("UT", "CSCA Utopia"), hex("020142")].concat(),
+        );
+        let sod = signed_sod_with(&hex("3000"), &sid, &document_signer_certificate());
+        let signer = parse_sod_signer(&ber::Tlv::parse(&sod).0.unwrap());
+        assert_eq!(
+            signer.certificate.unwrap().subject,
+            "C=UT, CN=Document Signer 7"
+        );
+
+        let link = certificate("CSCA Link Cert", "020109", None);
+        let certificates = vec![link, document_signer_certificate()].concat();
+        let sod = signed_sod_with(&hex("3000"), &sid, &certificates);
+        let signer = parse_sod_signer(&ber::Tlv::parse(&sod).0.unwrap());
+        assert!(signer.certificate.is_none());
+        assert!(signer.signature.is_some());
     }
 
     #[test]
