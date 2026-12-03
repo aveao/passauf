@@ -557,7 +557,7 @@ impl TD1Mrz {
             ),
             composite_check_digit: input.chars().nth(59)?,
             // Line 3
-            name_of_holder: dg_helpers::remove_mrz_padding(&input[60..89].to_string()),
+            name_of_holder: dg_helpers::remove_mrz_padding(&input[60..90].to_string()),
         });
     }
 
@@ -723,6 +723,19 @@ mod tests {
         assert_eq!(result.document_number, "123456789");
         assert_eq!(result.document_number_check_digit, '7');
         assert_eq!(result.optional_data_elements_line_1, "ABCDEFGH");
+    }
+
+    /// The third row is all thirty characters of the name, with no check digit after it.
+    #[test]
+    fn td1_name_filling_its_row_keeps_its_last_character() {
+        let mrz = format!(
+            "{}{}{}",
+            "I<UTO1234567897ABCDEFGH<<<<<<<",
+            "0001029<3001020UTO<<<<<<<<<<<8",
+            "MUSTERMANN<<MAXIMILIAN<ALEXAND"
+        );
+        let result = TD1Mrz::deserialize(&mrz).unwrap();
+        assert_eq!(result.name_of_holder, "MUSTERMANN<<MAXIMILIAN<ALEXAND");
     }
 
     #[test]
