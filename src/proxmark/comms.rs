@@ -65,11 +65,7 @@ pub fn send_and_get_command(
     ng: bool,
 ) -> Result<PM3PacketResponseNG, Box<dyn std::error::Error>> {
     send_command(port, cmd, data, ng)?;
-    let response = get_response(port, cmd)?;
-
-    if response.cmd == Command::DebugPrintString as u16 {
-        warn!("{}", str::from_utf8(&response.data)?);
-    }
+    let response = skip_debug_prints(|| get_response(port, cmd))?;
 
     let expected_command = (if ng { cmd } else { Command::Ack }) as u16;
     if response.cmd != expected_command {
@@ -82,6 +78,35 @@ pub fn send_and_get_command(
     }
 
     return Ok(response);
+}
+
+/// The most debug prints to read past while waiting for one answer.
+///
+/// Firmware with debugging on prints a handful of lines per command. Far more than
+/// that is something stuck in a loop, and waiting on it forever helps nobody.
+const MAX_DEBUG_PRINTS: usize = 64;
+
+/// Take frames until one is not a debug print, logging those that are.
+///
+/// A Proxmark with its firmware's debug output on sends print frames whenever it has
+/// something to say, which can be between a command and its answer. They are not the
+/// answer, and the answer is still on its way behind them.
+fn skip_debug_prints(
+    mut next_frame: impl FnMut() -> Result<PM3PacketResponseNG, Box<dyn std::error::Error>>,
+) -> Result<PM3PacketResponseNG, Box<dyn std::error::Error>> {
+    for _ in 0..=MAX_DEBUG_PRINTS {
+        let response = next_frame()?;
+        if response.cmd != Command::DebugPrintString as u16 {
+            return Ok(response);
+        }
+        warn!(
+            "Proxmark: {}",
+            crate::helpers::for_terminal(String::from_utf8_lossy(&response.data).trim_end())
+        );
+    }
+    return Err(unexpected(
+        "The Proxmark sent nothing but debug messages in place of a response.",
+    ));
 }
 
 pub fn send_command(
@@ -318,6 +343,49 @@ mod tests {
         frame.extend_from_slice(&RESPONSENG_POSTAMBLE_MAGIC.to_le_bytes());
         frame.resize(CMD_MAX_FRAME_SIZE, 0);
         return frame;
+    }
+
+    fn response(cmd: Command, data: &[u8]) -> PM3PacketResponseNG {
+        return PM3PacketResponseNG {
+            length: data.len() as u16,
+            ng: true,
+            status: 0,
+            reason: 0,
+            cmd: cmd as u16,
+            arg0: 0,
+            arg1: 0,
+            arg2: 0,
+            data: data.to_vec(),
+        };
+    }
+
+    /// Debug prints ahead of an answer are read past, and the answer is what comes back.
+    #[test]
+    fn debug_prints_do_not_stand_in_for_the_answer() {
+        let mut frames = vec![
+            response(Command::DebugPrintString, b"field on\n"),
+            response(Command::DebugPrintString, b"\xFF not utf-8"),
+            response(Command::Ping, &[1, 2, 3]),
+        ]
+        .into_iter();
+        let answer = skip_debug_prints(|| Ok(frames.next().unwrap())).unwrap();
+        assert_eq!(answer.cmd, Command::Ping as u16);
+        assert_eq!(answer.data, vec![1, 2, 3]);
+        assert!(frames.next().is_none());
+    }
+
+    /// A Proxmark that only ever prints is given up on, and a read error is passed on.
+    #[test]
+    fn endless_debug_prints_are_an_error() {
+        let mut taken = 0;
+        let result = skip_debug_prints(|| {
+            taken += 1;
+            return Ok(response(Command::DebugPrintString, b"again"));
+        });
+        assert!(result.is_err());
+        assert_eq!(taken, MAX_DEBUG_PRINTS + 1);
+
+        assert!(skip_debug_prints(|| Err(unexpected("gone"))).is_err());
     }
 
     #[test]
