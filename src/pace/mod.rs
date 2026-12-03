@@ -398,6 +398,28 @@ pub fn select_pace_info(pace_infos: &[&PaceInfo]) -> Result<PaceInfo, PaceError>
     };
 }
 
+/// What a warning status from MSE:Set AT says, or `None` for a status that is not one.
+///
+/// TR-03110-3 B.14.1 lets a chip answer the selection of a password with a warning
+/// and still have selected it: `63CX` when the password has fewer tries left than it
+/// started with, and `6283` when it is deactivated. Neither is the chip refusing the
+/// algorithm, and a chip that counts failed attempts answers `63CX` to the very next
+/// attempt after a mistyped password, which is the attempt most worth letting through.
+fn mse_set_at_warning(status_code: u16) -> Option<String> {
+    return match status_code {
+        0x63C0 => Some("the password is blocked and has to be unblocked first".to_string()),
+        0x63C1 => Some(
+            "the password is suspended, with one try left once it has been resumed".to_string(),
+        ),
+        0x63C2..=0x63CF => Some(format!(
+            "the password has {} tries left",
+            status_code & 0x000F
+        )),
+        0x6283 => Some("the password is deactivated".to_string()),
+        _ => None,
+    };
+}
+
 /// Run PACE and return the secure messaging session it establishes.
 /// Returns the session, plus a Chip Authentication check to run once DG14 has
 /// been read, when the document used Chip Authentication Mapping.
@@ -438,11 +460,20 @@ pub fn do_pace_authentication(
         Some(parameter_id),
     );
     let (_, status_code) = apdu.exchange(smartcard, false)?;
-    if status_code != iso7816::StatusCode::Ok as u16 {
-        return Err(PaceError::Protocol(format!(
-            "MSE:Set AT returned status {:04X}, the chip likely does not offer {}",
-            status_code, algorithm
-        )));
+    match mse_set_at_warning(status_code) {
+        // Selected all the same, so the protocol goes on. If the password really
+        // cannot be used, the chip says so at the step that needs it.
+        Some(warning) => warn!(
+            "MSE:Set AT returned status {:04X}: {}",
+            status_code, warning
+        ),
+        None if status_code == iso7816::StatusCode::Ok as u16 => {}
+        None => {
+            return Err(PaceError::Protocol(format!(
+                "MSE:Set AT returned status {:04X}, the chip likely does not offer {}",
+                status_code, algorithm
+            )));
+        }
     }
 
     // Step 1: ask for the encrypted nonce and decrypt it with the password key.
@@ -1087,6 +1118,45 @@ mod tests {
         assert!(matches!(result, Err(PaceError::Protocol(_))));
         // MSE:Set AT, then the first GENERAL AUTHENTICATE and its one resend.
         assert_eq!(sent, 3);
+    }
+
+    /// A chip that counts failed attempts answers the next MSE:Set AT with 63CX. The
+    /// password is selected all the same, so PACE has to go on to GENERAL AUTHENTICATE
+    /// rather than conclude the chip lacks the algorithm.
+    #[test]
+    fn a_warning_from_mse_set_at_does_not_end_pace() {
+        for warning in [[0x63, 0xC2], [0x63, 0xC1], [0x62, 0x83]] {
+            let mut general_authenticates = 0;
+            let mut smartcard: Box<dyn Smartcard> = Box::new(
+                crate::smartcard_abstractions::CallbackSmartcard::new(|apdu: &[u8]| {
+                    return match apdu[1] {
+                        0x22 => Some(warning.to_vec()),
+                        _ => {
+                            general_authenticates += 1;
+                            None
+                        }
+                    };
+                }),
+            );
+            let result = do_pace_authentication(
+                &mut smartcard,
+                &pace_info(0x02, 0x02, Some(13)),
+                &Password::Can("123456".to_string()),
+            );
+            drop(smartcard);
+            assert!(matches!(result, Err(PaceError::Exchange(_))));
+            assert_eq!(general_authenticates, 1);
+        }
+    }
+
+    /// Anything else that is not 9000 is still the chip turning the selection down.
+    #[test]
+    fn an_error_from_mse_set_at_still_ends_pace() {
+        assert_eq!(mse_set_at_warning(0x9000), None);
+        assert_eq!(mse_set_at_warning(0x6A80), None);
+        assert_eq!(mse_set_at_warning(0x6A88), None);
+        assert_eq!(mse_set_at_warning(0x6300), None);
+        assert!(mse_set_at_warning(0x63C3).unwrap().contains("3 tries"));
     }
 
     /// Selection skips what we cannot run and takes the first usable entry.
