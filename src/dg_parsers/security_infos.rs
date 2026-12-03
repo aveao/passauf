@@ -93,13 +93,25 @@ fn first_with_tag(fields: &[ber::Tlv], tag: u32) -> Option<&ber::Tlv> {
     return fields.iter().find(|tlv| helpers::get_tlv_tag(tlv) == tag);
 }
 
-/// Every INTEGER among some fields that fits an unsigned 64-bit value.
-fn small_integers(fields: &[ber::Tlv]) -> Vec<u64> {
+/// Every INTEGER among some fields, in order, each as its value or as None when
+/// it is not one this can hold: negative, empty, or wider than 64 bits.
+///
+/// One that will not read keeps its place, because callers tell these INTEGERs
+/// apart by position: the first is a version, the second an ID. Leaving it out
+/// would move the next one up, and an entry would report its parameter ID as its
+/// version.
+fn small_integers(fields: &[ber::Tlv]) -> Vec<Option<u64>> {
     return fields
         .iter()
         .filter(|tlv| helpers::get_tlv_tag(tlv) == TAG_INTEGER)
-        .filter_map(parse_unsigned_integer)
+        .map(parse_unsigned_integer)
         .collect();
+}
+
+/// The INTEGER at a position among those [`small_integers`] found, when it is
+/// there and it read.
+fn integer_at(integers: &[Option<u64>], position: usize) -> Option<u64> {
+    return integers.get(position).copied().flatten();
 }
 
 /// Big-endian bytes without their leading zeros.
@@ -285,7 +297,7 @@ fn parse_chip_authentication_public_key(
 
     // keyId, when present, is the INTEGER sitting beside the SubjectPublicKeyInfo
     // rather than inside it.
-    let key_id = small_integers(fields).first().copied();
+    let key_id = integer_at(&small_integers(fields), 0);
 
     return Some(ChipAuthenticationPublicKeyInfo {
         key_agreement,
@@ -308,7 +320,7 @@ fn parse_domain_parameter_info(fields: &[ber::Tlv]) -> Option<DomainParameterInf
     let algorithm_identifier = first_with_tag(fields, TAG_SEQUENCE)?;
     return Some(DomainParameterInfo {
         domain_parameters: parse_domain_parameters(algorithm_identifier),
-        id: small_integers(fields).first().copied(),
+        id: integer_at(&small_integers(fields), 0),
     });
 }
 
@@ -323,11 +335,11 @@ fn parse_content(protocol: &[u8], fields: &[ber::Tlv]) -> Option<SecurityInfoCon
     if let Some(algorithm) = PaceAlgorithm::from_oid_bytes(protocol) {
         // requiredData is the version and optionalData the parameter ID.
         let integers = small_integers(rest);
-        let version = match integers.first() {
-            Some(version) => *version,
+        let version = match integer_at(&integers, 0) {
+            Some(version) => version,
             None => {
                 warn!(
-                    "PACEInfo for {} has no version, skipping it.",
+                    "PACEInfo for {} has no readable version, skipping it.",
                     format_oid(protocol)
                 );
                 return None;
@@ -336,7 +348,7 @@ fn parse_content(protocol: &[u8], fields: &[ber::Tlv]) -> Option<SecurityInfoCon
         return Some(SecurityInfoContent::Pace(PaceInfo {
             algorithm,
             version,
-            parameter_id: integers.get(1).copied(),
+            parameter_id: integer_at(&integers, 1),
         }));
     }
 
@@ -346,7 +358,7 @@ fn parse_content(protocol: &[u8], fields: &[ber::Tlv]) -> Option<SecurityInfoCon
     }
 
     if protocol == OID_AA_PROTOCOL {
-        let version = small_integers(rest).first().copied()?;
+        let version = integer_at(&small_integers(rest), 0)?;
         let signature_algorithm =
             primitive_bytes(first_with_tag(rest, TAG_OBJECT_IDENTIFIER)?)?.clone();
         return Some(SecurityInfoContent::ActiveAuthentication(
@@ -384,8 +396,8 @@ fn parse_content(protocol: &[u8], fields: &[ber::Tlv]) -> Option<SecurityInfoCon
             let integers = small_integers(rest);
             Some(SecurityInfoContent::ChipAuthentication(
                 ChipAuthenticationInfo {
-                    version: *integers.first()?,
-                    key_id: integers.get(1).copied(),
+                    version: integer_at(&integers, 0)?,
+                    key_id: integer_at(&integers, 1),
                 },
             ))
         }
@@ -398,7 +410,7 @@ fn parse_content(protocol: &[u8], fields: &[ber::Tlv]) -> Option<SecurityInfoCon
         }
         // id-TA
         [ARC_TA] => {
-            let version = small_integers(rest).first().copied()?;
+            let version = integer_at(&small_integers(rest), 0)?;
             // TR-03110 wraps the file ID in a FileID SEQUENCE; older documents
             // carry the bare OCTET STRING.
             let ef_cvca = match rest
@@ -999,6 +1011,21 @@ mod tests {
 
     /// PrivilegedTerminalInfo wraps SecurityInfos of its own, which are read
     /// and shown like any others.
+    /// An INTEGER that will not read must not let the next one take its place: a
+    /// version of 0x80 (negative, as DER has it) beside parameter ID 13 is not
+    /// version 13, and a key ID after a bad version is not the version either.
+    #[test]
+    fn an_unreadable_integer_does_not_shift_the_next_one() {
+        let pace = parse_one(&hex("3012 060A 04007F00070202040202 020180 02010D"));
+        assert!(matches!(pace.content, SecurityInfoContent::Unknown));
+
+        let chip_authentication = parse_one(&hex("3012 060A 04007F00070202030202 0201FF 020102"));
+        assert!(matches!(
+            chip_authentication.content,
+            SecurityInfoContent::Unknown
+        ));
+    }
+
     #[test]
     fn reads_privileged_terminal_info() {
         // id-PT around a ChipAuthenticationInfo (id-CA-ECDH-AES-CBC-CMAC-128,
