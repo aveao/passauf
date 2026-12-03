@@ -58,6 +58,23 @@ LICENCES_BY_GROUP = {
 }
 
 LICENCE_FILE = re.compile(r"(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT)", re.IGNORECASE)
+# What a licence or notice file is saved as. The name alone is not enough: a
+# class called CopyrightKt.class matches it too, and is not text.
+LICENCE_FILE_SUFFIXES = ("", ".txt", ".md")
+
+TESSERACT4ANDROID = ("cz.adaptech.tesseract4android", "tesseract4android")
+# The C libraries each Tesseract4Android release is built with. They are compiled
+# into its .so files, so nothing in the artifact names them: the versions here
+# were looked up by hand, and a new release has to be looked up and added the
+# same way before its notices can be written.
+BUNDLED_BY_TESSERACT4ANDROID = {
+    "4.9.0": {
+        "tesseract": "5.5.1",
+        "leptonica": "1.85.0",
+        "libjpeg": "9f",
+        "libpng": "1.6.48",
+    },
+}
 RULE = "=" * 78
 
 
@@ -128,8 +145,13 @@ def licence_for_group(group):
 def files_inside(group, name, version):
     """Licence and notice files shipped inside an artifact, if Gradle has it."""
     files = []
-    for archive in sorted(GRADLE_CACHE.glob(f"{group}/{name}/{version}/*/{name}-{version}.*")):
+    # Any archive there, not only <name>-<version>: Gradle stores an AAR published
+    # through module metadata under the file name the metadata gives it, so
+    # ui-android's is ui.aar.
+    for archive in sorted(GRADLE_CACHE.glob(f"{group}/{name}/{version}/*/*")):
         if archive.suffix not in (".jar", ".aar"):
+            continue
+        if archive.stem.endswith(("-sources", "-javadoc")):
             continue
         with zipfile.ZipFile(archive) as outer:
             zips = [outer]
@@ -137,10 +159,36 @@ def files_inside(group, name, version):
                 zips.append(zipfile.ZipFile(BytesIO(outer.read("classes.jar"))))
             for container in zips:
                 for entry in container.namelist():
-                    if entry.endswith("/") or not LICENCE_FILE.search(entry.rsplit("/", 1)[-1]):
+                    if entry.endswith("/") or not is_licence_file(entry):
                         continue
-                    files.append((entry, container.read(entry).decode(errors="replace")))
+                    found = (entry, container.read(entry).decode(errors="replace"))
+                    # The same file often sits in both the AAR and its classes.jar.
+                    if found not in files:
+                        files.append(found)
     return files
+
+
+def is_licence_file(entry):
+    """Whether an archive entry is a licence or notice, going by its name."""
+    base = entry.rsplit("/", 1)[-1]
+    return bool(LICENCE_FILE.search(base)) and Path(base).suffix.lower() in LICENCE_FILE_SUFFIXES
+
+
+def bundled_native_libraries(artifacts):
+    """Tesseract4Android's version and those of the C libraries built into it."""
+    versions = [
+        version for group, name, version in artifacts if (group, name) == TESSERACT4ANDROID
+    ]
+    if len(versions) != 1:
+        sys.exit(f"Expected one Tesseract4Android on the classpath, found {versions}.")
+    bundled = BUNDLED_BY_TESSERACT4ANDROID.get(versions[0])
+    if bundled is None:
+        sys.exit(
+            f"Tesseract4Android {versions[0]} is not in BUNDLED_BY_TESSERACT4ANDROID. Add "
+            "the Tesseract, Leptonica, libjpeg and libpng versions it is built with, and "
+            "check android/licenses/ still holds the texts those versions ship."
+        )
+    return versions[0], bundled
 
 
 def main():
@@ -169,10 +217,15 @@ def main():
         "described in tesseract-ocrb-passauf/ in passauf's source.\n"
     )
 
-    write(f"\n{RULE}\nNative libraries bundled by Tesseract4Android 4.9.0\n{RULE}\n")
+    artifacts = gradle_artifacts()
+    tesseract4android, bundled = bundled_native_libraries(artifacts)
     write(
-        "Tesseract OCR 5.5.1 - Apache-2.0 (see the end of this file)\n"
-        "Leptonica 1.85.0, libjpeg 9f, libpng 1.6.48 - licences follow.\n"
+        f"\n{RULE}\nNative libraries bundled by Tesseract4Android {tesseract4android}\n{RULE}\n"
+    )
+    write(
+        f"Tesseract OCR {bundled['tesseract']} - Apache-2.0 (see the end of this file)\n"
+        f"Leptonica {bundled['leptonica']}, libjpeg {bundled['libjpeg']}, "
+        f"libpng {bundled['libpng']} - licences follow.\n"
     )
     write("\n--- Leptonica ---\n" + (LICENSES / "leptonica-license.txt").read_text())
     write(
@@ -184,7 +237,7 @@ def main():
 
     write(f"\n{RULE}\nJava and Kotlin libraries\n{RULE}\n")
     unknown = []
-    for group, name, version in gradle_artifacts():
+    for group, name, version in artifacts:
         licence = licence_for_group(group)
         if licence is None:
             unknown.append(f"{group}:{name}:{version}")
