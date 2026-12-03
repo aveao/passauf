@@ -692,7 +692,11 @@ pub fn parse_mrz_document_code(document_code: &String, country_code: &String) ->
 
 #[cfg(feature = "cli")]
 pub(crate) fn print_string_element(title: &str, value: &String) {
-    info!("{} <yellow>{}</>", pad_with_ellipses(title), value.clone());
+    info!(
+        "{} <yellow>{}</>",
+        pad_with_ellipses(title),
+        helpers::for_terminal(value)
+    );
 }
 
 #[cfg(feature = "cli")]
@@ -703,7 +707,7 @@ pub(crate) fn print_option_string_element(title: &str, value: &Option<String>) {
     info!(
         "{} <yellow>{}</>",
         pad_with_ellipses(title),
-        value.clone().unwrap()
+        helpers::for_terminal(&value.clone().unwrap())
     );
 }
 
@@ -717,8 +721,8 @@ pub(crate) fn print_option_string_element_as_name(title: &str, value: &Option<St
     info!(
         "{} <yellow>{} {}</>",
         pad_with_ellipses(title),
-        &first_name,
-        &last_name
+        helpers::for_terminal(&first_name),
+        helpers::for_terminal(&last_name)
     );
 }
 
@@ -728,8 +732,8 @@ pub(crate) fn print_string_element_as_name(title: &str, value: &String) {
     info!(
         "{} <yellow>{} {}</>",
         pad_with_ellipses(title),
-        &first_name,
-        &last_name
+        helpers::for_terminal(&first_name),
+        helpers::for_terminal(&last_name)
     );
 }
 
@@ -741,7 +745,11 @@ pub(crate) fn print_string_element_as_mrz_date(title: &str, value: &String, kind
         Some((dd, mm, yyyy)) => format_date(dd, mm, yyyy),
         None => value.clone(),
     };
-    info!("{} <yellow>{}</>", pad_with_ellipses(title), date_str);
+    info!(
+        "{} <yellow>{}</>",
+        pad_with_ellipses(title),
+        helpers::for_terminal(&date_str)
+    );
 }
 
 #[cfg(feature = "cli")]
@@ -754,7 +762,11 @@ pub(crate) fn print_option_string_element_as_dg_date(title: &str, value: &Option
         Some((dd, mm, yyyy)) => format_date(dd, mm, yyyy),
         None => text,
     };
-    info!("{} <yellow>{}</>", pad_with_ellipses(title), date_str);
+    info!(
+        "{} <yellow>{}</>",
+        pad_with_ellipses(title),
+        helpers::for_terminal(&date_str)
+    );
 }
 
 #[cfg(feature = "cli")]
@@ -791,10 +803,11 @@ where
     if value.is_none() {
         return;
     }
+    // Debug formatting already escapes control characters, but not markup.
     info!(
-        "{} <yellow>{:02x?}</>",
+        "{} <yellow>{}</>",
         pad_with_ellipses(title),
-        value.clone().unwrap()
+        helpers::for_terminal(&format!("{:02x?}", value.clone().unwrap()))
     );
 }
 

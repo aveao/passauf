@@ -196,7 +196,10 @@ fn print_cryptography(read: &session::DocumentRead) {
     for entry in entries.iter() {
         info!(
             "  <yellow>{}</>: {} <d>({})</>",
-            entry.mechanism, entry.description, entry.source
+            passauf::helpers::for_terminal(&entry.mechanism),
+            // Descriptions quote the names in the document's certificates.
+            passauf::helpers::for_terminal(&entry.description),
+            passauf::helpers::for_terminal(&entry.source)
         );
     }
     info!("<d>Read, not verified: a forged document can describe itself however it likes.</>");

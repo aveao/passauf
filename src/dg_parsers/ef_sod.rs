@@ -68,12 +68,13 @@ impl types::EFSOD {
 impl types::EFSOD {
     fn print_signer(&self) {
         use crate::dg_parsers::public_keys::{describe_public_key, describe_signer_key};
+        use crate::helpers::for_terminal;
 
         if let Some(certificate) = &self.signer.certificate {
             info!(
                 "{:>pad_len$} <yellow>{}</>",
                 "Signer",
-                certificate.subject,
+                for_terminal(&certificate.subject),
                 pad_len = 15
             );
             if let Some(public_key) = &certificate.public_key {
@@ -98,7 +99,7 @@ impl types::EFSOD {
             info!(
                 "{:>pad_len$} <yellow>{}</>",
                 "Issued by",
-                certificate.issuer,
+                for_terminal(&certificate.issuer),
                 pad_len = 15
             );
             let mut issuer_signature = certificate.signature.algorithm.clone();

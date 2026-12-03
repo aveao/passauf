@@ -233,9 +233,51 @@ pub fn unix_time() -> u64 {
         .as_secs();
 }
 
+/// Make text from a document safe to hand to the terminal log macros.
+///
+/// Those macros run the whole formatted line through paris, which reads `<red>`,
+/// `</>`, `<tick>` and the like as markup wherever they sit, including inside a
+/// value that came off a chip. A name in a certificate or a data group could
+/// otherwise restyle its own line, say in the green the tool uses for a check
+/// that passed. And the terminal itself acts on control characters, so an escape
+/// sequence or a line break in such a value could redraw or forge output.
+///
+/// paris only takes `<`, some characters that are neither `<` nor `>`, then `>`
+/// for a tag, and has no way to escape one. A zero-width space ahead of every `>`
+/// leaves the text looking the same and no longer a tag. Control characters are
+/// shown as U+FFFD, since nothing a document legitimately says needs them here.
+pub fn for_terminal(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            control if control.is_control() => result.push('\u{FFFD}'),
+            '>' => result.push_str("\u{200B}>"),
+            other => result.push(other),
+        }
+    }
+    return result;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What paris would act on is defused, and what the terminal would act on is gone.
+    #[test]
+    fn document_text_cannot_style_or_redraw_the_terminal() {
+        let hostile = "CN=</><green>genuine<tick>\x1b[2J\nnext line";
+        let safe = for_terminal(hostile);
+        assert!(!safe.chars().any(|character| character.is_control()));
+        assert!(!safe.contains("</>") && !safe.contains("<green>") && !safe.contains("<tick>"));
+        // The same text run through paris comes back with nothing interpreted.
+        assert_eq!(
+            simplelog::__private::paris::formatter::colorize_string(safe.clone()),
+            safe
+        );
+        // Ordinary document text, an MRZ name included, is left exactly as it was.
+        assert_eq!(for_terminal("ERIKSSON<<ANNA<MARIA"), "ERIKSSON<<ANNA<MARIA");
+        assert_eq!(for_terminal("C=UT, CN=Åsa Örn"), "C=UT, CN=Åsa Örn");
+    }
 
     #[test]
     fn deep_nesting_is_refused_before_it_reaches_the_parser() {
