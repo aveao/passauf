@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -250,12 +251,15 @@ fun ScanMrzScreen(
         found?.let(onFound)
     }
 
-    var shape by remember { mutableStateOf(DocumentShape.Passport) }
+    // Saved along with the diagnostics switch below, so that turning the phone does not
+    // put the scanner back to a passport with them off. The torch is not: the camera
+    // is bound afresh with its light off, and the icon should say so.
+    var shape by rememberSaveable { mutableStateOf(DocumentShape.Passport) }
     val currentShape by rememberUpdatedState(shape)
 
     // Off by default: this puts what is printed on the document on the screen, which is
     // wanted while working out why a scan will not land and not otherwise.
-    var showDiagnostics by remember { mutableStateOf(false) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     // The camera runs either way, so without saying so a scanner that cannot read
     // looks exactly like one that has not managed to yet.
     var unavailable by remember { mutableStateOf(false) }

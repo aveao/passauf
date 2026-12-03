@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,8 +77,9 @@ fun InputScreen(
     ) { source -> source?.let(onOpenSaved) }
     // Local to this screen rather than a state in the ViewModel: scanning is a way of
     // filling the form in, not a step of reading a document, and the back stack should
-    // treat it that way.
-    var scanning by remember { mutableStateOf(false) }
+    // treat it that way. Saved, because turning the phone to fit a document under the
+    // camera recreates the activity, and that should not be a way out of the scanner.
+    var scanning by rememberSaveable { mutableStateOf(false) }
 
     if (scanning) {
         BackHandler { scanning = false }

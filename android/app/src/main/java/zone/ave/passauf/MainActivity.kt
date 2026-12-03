@@ -43,7 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import zone.ave.passauf.ui.SettingsScreen
 import zone.ave.passauf.ui.LicencesScreen
@@ -218,9 +218,10 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
 
     // Local rather than a ReadState: settings are somewhere you step aside to, not a
     // stage of reading a document, and the back stack should treat them that way.
-    var settings by remember { mutableStateOf(false) }
+    // Saved, so a rotation or a theme change leaves the user where they were.
+    var settings by rememberSaveable { mutableStateOf(false) }
     // One step further aside, reached only from settings.
-    var licences by remember { mutableStateOf(false) }
+    var licences by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
