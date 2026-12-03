@@ -510,25 +510,63 @@ pub fn describe_protocol_oid(oid: &str) -> Option<String> {
 
 /// Render an object identifier's DER value bytes in dotted notation.
 ///
-/// The first byte packs the first two arcs as `40 * first + second`, and every
-/// arc after that is base-128 with the high bit marking continuation.
+/// Every sub-identifier is base-128 with the high bit marking continuation. The
+/// first one packs the first two arcs as `40 * first + second`, where the first
+/// arc is 0, 1 or 2, so anything from 80 up belongs to arc 2 and can run past one
+/// byte (X.690, 8.19).
+///
+/// Callers compare what this returns with dotted strings to recognise algorithms,
+/// so two encodings must never come out as one name. DER has exactly one encoding
+/// per identifier: a sub-identifier may not open with a padding byte of 0x80, and
+/// the last one has to end. Bytes that break that are not an identifier and are
+/// rendered as such, in hex, which matches nothing.
 pub fn format_oid(oid_bytes: &[u8]) -> String {
     if oid_bytes.is_empty() {
         return String::new();
     }
-    let mut arcs = vec![
-        (oid_bytes[0] / 40).to_string(),
-        (oid_bytes[0] % 40).to_string(),
-    ];
+    let malformed = || {
+        let hex: String = oid_bytes
+            .iter()
+            .map(|byte| format!("{:02X}", byte))
+            .collect();
+        return format!("malformed OID {}", hex);
+    };
+
+    let mut sub_identifiers: Vec<u64> = vec![];
     let mut current: u64 = 0;
-    for byte in &oid_bytes[1..] {
+    let mut in_progress = false;
+    for byte in oid_bytes {
+        // A leading 0x80 adds nothing but a second spelling of the same number.
+        if !in_progress && *byte == 0x80 {
+            return malformed();
+        }
+        // Seven more bits would not fit.
+        if current > (u64::MAX >> 7) {
+            return malformed();
+        }
         current = (current << 7) | u64::from(byte & 0x7F);
-        if byte & 0x80 == 0 {
-            arcs.push(current.to_string());
+        in_progress = byte & 0x80 != 0;
+        if !in_progress {
+            sub_identifiers.push(current);
             current = 0;
         }
     }
-    return arcs.join(".");
+    if in_progress {
+        return malformed();
+    }
+
+    let first = sub_identifiers[0];
+    let mut arcs = match first {
+        0..=39 => vec![0, first],
+        40..=79 => vec![1, first - 40],
+        _ => vec![2, first - 80],
+    };
+    arcs.extend_from_slice(&sub_identifiers[1..]);
+    return arcs
+        .iter()
+        .map(|arc| arc.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
 }
 
 impl fmt::Display for PaceInfo {
@@ -644,5 +682,27 @@ mod tests {
             "1.2.840.10045.2.1"
         );
         assert_eq!(format_oid(&[]), "");
+        // The first arc stops at 2, so 2.999.3 is 88 37 03 and not 3.16.55.3.
+        assert_eq!(format_oid(&[0x88, 0x37, 0x03]), "2.999.3");
+        assert_eq!(format_oid(&[0x55, 0x04, 0x03]), "2.5.4.3");
+        assert_eq!(format_oid(&[0x27]), "0.39");
+    }
+
+    /// rsaEncryption with a padding byte in front of an arc is not rsaEncryption, and
+    /// must not be given its name by whoever compares the dotted string.
+    #[test]
+    fn does_not_alias_a_malformed_oid_to_a_real_one() {
+        let rsa_encryption = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
+        assert_eq!(format_oid(&rsa_encryption), "1.2.840.113549.1.1.1");
+
+        let padded = [0x2A, 0x80, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
+        assert_eq!(format_oid(&padded), "malformed OID 2A80864886F70D010101");
+        // Cut off in the middle of an arc.
+        assert_eq!(format_oid(&[0x2A, 0x86]), "malformed OID 2A86");
+        // An arc too large to hold.
+        assert!(format_oid(&[
+            0x2A, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F
+        ])
+        .starts_with("malformed OID"));
     }
 }
