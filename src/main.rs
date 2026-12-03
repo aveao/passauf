@@ -255,9 +255,12 @@ fn main() {
         Ok(result) => result,
         Err(error) => {
             error!("<red>{}</>", error);
-            // The reader still needs releasing, so fall out rather than exiting
-            // from here.
+            // exit runs no destructors, and the reader still needs releasing: a
+            // Proxmark is told its session is over when its interface is dropped,
+            // and stays in it otherwise. So both go by hand, card first, since it
+            // borrows the interface.
             drop(smartcard);
+            drop(interface);
             std::process::exit(match error {
                 SessionError::NoFileList => 2,
                 _ => 1,
