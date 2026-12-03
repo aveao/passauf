@@ -101,6 +101,12 @@ pub enum MrzScanFailure {
         length: usize,
         failed: Vec<&'static str>,
     },
+    /// Check digits that all agreed, over fields holding what those fields never hold.
+    Fields {
+        lines: usize,
+        length: usize,
+        failed: Vec<&'static str>,
+    },
 }
 
 impl MrzScanFailure {
@@ -114,6 +120,7 @@ impl MrzScanFailure {
             Self::NoLayout { .. } => 1,
             Self::Unparsed { .. } => 2,
             Self::CheckDigits { .. } => 3,
+            Self::Fields { .. } => 4,
         };
     }
 }
@@ -153,6 +160,18 @@ impl fmt::Display for MrzScanFailure {
                 failed.join(" and "),
                 if failed.len() == 1 { "" } else { "s" }
             ),
+            Self::Fields {
+                lines,
+                length,
+                failed,
+            } => write!(
+                f,
+                "{}x{} read, but the {} cannot be right. A character is being misread; \
+                 hold steadier or move closer.",
+                lines,
+                length,
+                failed.join(" and "),
+            ),
         };
     }
 }
@@ -182,6 +201,9 @@ impl MRZ {
     /// found here and has to be typed in by hand, which is the right trade against a live
     /// camera: there is always another frame, and a wrong answer taken quietly is worse
     /// than no answer at all.
+    ///
+    /// The check digits alone are not enough, because they cannot see every misread: see
+    /// [`MRZ::implausible_fields`] for the ones they miss and what catches those instead.
     ///
     /// When nothing is found, the [`MrzScanFailure`] says how far the lines got, because
     /// a camera that will not scan is a different problem depending on where it stopped.
@@ -234,7 +256,16 @@ impl MRZ {
 
                 let valid = mrz.validate_check_digits(false);
                 if valid.iter().all(|passed| *passed) {
-                    return Ok(mrz);
+                    let implausible = mrz.implausible_fields();
+                    if implausible.is_empty() {
+                        return Ok(mrz);
+                    }
+                    remember(MrzScanFailure::Fields {
+                        lines: line_count,
+                        length: line_length,
+                        failed: implausible,
+                    });
+                    continue;
                 }
                 remember(MrzScanFailure::CheckDigits {
                     lines: line_count,
@@ -253,6 +284,47 @@ impl MRZ {
         return Err(furthest.unwrap_or(MrzScanFailure::NoLayout {
             lengths: candidates.iter().map(|line| line.len()).collect(),
         }));
+    }
+
+    /// The fields holding something their place in the zone never holds.
+    ///
+    /// A check digit weighs each character by its value modulo ten, so it cannot tell
+    /// apart two characters whose values differ by a multiple of ten: `<` and `K`, `8`
+    /// and `S`, `6` and `G`, `1` and `L`, `0` and `U`. Those are also shapes a recogniser
+    /// confuses, and the composite digit weighs them the same way, so a zone can pass
+    /// every digit with a letter sitting in a date. What does notice is that a date is
+    /// only ever digits.
+    ///
+    /// A date of birth may be fillers where the issuer did not know part of it (Doc
+    /// 9303-3, 4.8); a date of expiry is always known.
+    ///
+    /// This is for text out of a recogniser. DG1 off a chip is taken as it comes, and
+    /// shown as it is, however odd.
+    pub fn implausible_fields(&self) -> Vec<&'static str> {
+        let sex = match self {
+            Self::TD1(mrz) => mrz.sex,
+            Self::TD3(mrz) => mrz.sex,
+        };
+
+        let mut implausible = vec![];
+        if !self
+            .date_of_birth()
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == '<')
+        {
+            implausible.push("date of birth");
+        }
+        if !self
+            .date_of_expiry()
+            .chars()
+            .all(|character| character.is_ascii_digit())
+        {
+            implausible.push("date of expiry");
+        }
+        if !matches!(sex, 'M' | 'F' | '<') {
+            implausible.push("sex");
+        }
+        return implausible;
     }
 
     /// The zone as the document prints it, one string per row.
@@ -875,6 +947,37 @@ mod tests {
                 failed: vec!["document number", "composite"],
             }
         );
+    }
+
+    /// `8` read as `S` is worth 28 instead of 8, which no check digit can see, the
+    /// composite included. A date holding a letter is what gives it away.
+    #[test]
+    fn rejects_a_misread_the_check_digits_cannot_see() {
+        let misread = "L898902C36UTO740S122F1204159ZE184226B<<<<<10";
+        assert_eq!(misread.len(), TD3_LINE_2.len());
+        let line = misread.to_string();
+        let parsed = MRZ::deserialize(&format!("{}{}", TD3_LINE_1, line)).unwrap();
+        assert!(parsed.validate_check_digits(false).iter().all(|ok| *ok));
+
+        assert_eq!(
+            MRZ::from_recognized_lines(&lines(&[TD3_LINE_1, misread])).unwrap_err(),
+            MrzScanFailure::Fields {
+                lines: 2,
+                length: 44,
+                failed: vec!["date of birth"],
+            }
+        );
+    }
+
+    /// An issuer that does not know a date of birth prints fillers for the part it lacks.
+    #[test]
+    fn an_unknown_date_of_birth_is_not_a_misread() {
+        let unknown_day = MRZ::deserialize(&format!(
+            "{}{}",
+            TD3_LINE_1, "L898902C36UTO7408<<2F1204159ZE184226B<<<<<10"
+        ))
+        .unwrap();
+        assert!(unknown_day.implausible_fields().is_empty());
     }
 
     /// Nothing the right length at all is a different problem from something close.

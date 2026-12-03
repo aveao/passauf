@@ -195,9 +195,9 @@ data class ScanDiagnostics(
  *
  * Only what falls inside the guide is recognised, which keeps the rest of the page out
  * of it, and everything that comes back goes to the passauf library to decide whether
- * it holds together. Nothing is reported until every check digit passes, so this either
- * hands back fields that are right or keeps looking; there is no state where it offers
- * a guess.
+ * it holds together. Nothing is reported until every check digit passes and two frames
+ * have read the same zone, so this either hands back fields that are right or keeps
+ * looking; there is no state where it offers a guess.
  *
  * Frames are looked at and dropped. Nothing is recorded, and the app holds no INTERNET
  * permission, so nothing here can leave the device.
@@ -808,6 +808,19 @@ private class MrzAnalyzer(
 
     private var framesSeen = 0
 
+    /**
+     * The last zone a frame gave, waiting for another frame to give the same one.
+     *
+     * The check digits cannot see every misread: they weigh a character by its value
+     * modulo ten, so `<` for `K` or `1` for `L` passes all of them. A misread like that
+     * is the recogniser wavering on one frame, though, and it rarely wavers the same way
+     * twice. A wrong zone taken here is a failed read at the chip with nothing on screen
+     * to say why, so one more frame is cheap against that.
+     *
+     * Only ever touched from the analysis thread.
+     */
+    private var awaitingAgreement: PassaufNative.ScannedMrz? = null
+
     // Reaching for the underlying frame is what the crop below wants, and CameraX marks
     // that access experimental rather than gating it behind opt-in.
     @ExperimentalGetImage
@@ -886,13 +899,21 @@ private class MrzAnalyzer(
                     framesSeen = framesSeen,
                     recognizeMillis = (System.nanoTime() - startedAt) / 1_000_000,
                     lines = lines,
-                    problem = result.problem,
+                    problem = result.problem
+                        ?: "Read once. Hold still while another frame confirms it."
+                            .takeIf { result.mrz != awaitingAgreement },
                 )
             )
 
+            // A frame that read nothing changes nothing: the next one that does read
+            // still has to match the last one that did.
             result.mrz?.let { scanned ->
-                done = true
-                onFound(scanned)
+                if (scanned == awaitingAgreement) {
+                    done = true
+                    onFound(scanned)
+                } else {
+                    awaitingAgreement = scanned
+                }
             }
         } finally {
             proxy.close()
