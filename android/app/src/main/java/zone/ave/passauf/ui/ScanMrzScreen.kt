@@ -20,6 +20,7 @@ import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.TorchState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -82,6 +83,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import zone.ave.passauf.MrzRecognizer
 import zone.ave.passauf.PassaufNative
@@ -307,7 +309,19 @@ fun ScanMrzScreen(
     // A document under glass or laminate is often easiest to read with the light on, and
     // hardest with it on at the wrong angle, so this is the user's call rather than ours.
     var camera by remember { mutableStateOf<Camera?>(null) }
+    // What the camera says its light is doing, not what this screen last asked for.
+    // The two part ways whenever the camera closes with the light on, as it does when
+    // the app goes to the background: the light goes off with it and stays off when
+    // the camera comes back, and an icon that remembered "on" would then be wrong,
+    // with a first tap that appears to do nothing.
     var torch by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(camera, lifecycleOwner) {
+        val state = camera?.cameraInfo?.torchState
+        val observer = Observer<Int> { latest -> torch = latest == TorchState.ON }
+        state?.observe(lifecycleOwner, observer)
+        onDispose { state?.removeObserver(observer) }
+    }
 
     // The guide has to sit over the frame the recogniser is given, not over the screen,
     // or the box on screen would be pointing somewhere the crop is not looking. Holding
@@ -338,10 +352,8 @@ fun ScanMrzScreen(
 
         if (camera?.cameraInfo?.hasFlashUnit() == true) {
             IconButton(
-                onClick = {
-                    torch = !torch
-                    camera?.cameraControl?.enableTorch(torch)
-                },
+                // The icon follows once the camera reports the change.
+                onClick = { camera?.cameraControl?.enableTorch(!torch) },
                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
             ) {
                 Icon(
