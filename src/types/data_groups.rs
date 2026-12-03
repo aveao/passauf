@@ -9,7 +9,7 @@ pub static DATA_GROUPS: [DataGroup; 22] = [
         description: "Header and Data Group Presence Information",
         pace_only: false,
         eac_only: false,
-        in_lds1: false,
+        in_lds1: true,
         parser: dg_parsers::ef_com::parser,
         dumper: dg_parsers::generic::dumper,
         is_binary: false,
