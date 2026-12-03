@@ -56,6 +56,13 @@ impl PaceAlgorithm {
             0x04 => SmAlgorithm::Aes256,
             _ => return None,
         };
+        // The arcs are not independent: Chip Authentication Mapping is assigned with
+        // AES only (Doc 9303-11, 9.2.3, id-PACE-ECDH-CAM 2 to 4). An entry claiming
+        // it with 3DES names no protocol, and since selection prefers Chip
+        // Authentication Mapping, taking it for one would pass over an entry that works.
+        if mapping == Mapping::ChipAuthentication && cipher == SmAlgorithm::Tdes {
+            return None;
+        }
         return Some(PaceAlgorithm {
             key_agreement,
             mapping,
@@ -176,6 +183,10 @@ mod tests {
     fn oid_encoding_round_trips() {
         for mapping_arc in [0x01u8, 0x02, 0x03, 0x04, 0x06] {
             for cipher_arc in [0x01u8, 0x02, 0x03, 0x04] {
+                // Chip Authentication Mapping with 3DES is not assigned.
+                if (mapping_arc, cipher_arc) == (0x06, 0x01) {
+                    continue;
+                }
                 let oid_bytes =
                     vec![PACE_OID_PREFIX.as_slice(), &[mapping_arc, cipher_arc]].concat();
                 let algorithm = PaceAlgorithm::from_oid_bytes(&oid_bytes).unwrap();
@@ -194,6 +205,11 @@ mod tests {
         // 0x05 is not an assigned cipher arc.
         assert!(PaceAlgorithm::from_oid_bytes(&[
             0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x02, 0x05
+        ])
+        .is_none());
+        // Chip Authentication Mapping exists with AES only.
+        assert!(PaceAlgorithm::from_oid_bytes(&[
+            0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x06, 0x01
         ])
         .is_none());
         // Chip Authentication OID, not a PACE one.
