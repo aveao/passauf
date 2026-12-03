@@ -34,10 +34,16 @@ if [[ $# -gt 0 ]]; then
     ABIS=("$@")
 fi
 
-# The NDK can be pointed at directly, or found under the SDK.
+# The NDK can be pointed at directly, or found under the SDK. The SDK is looked
+# for where Gradle looks: the environment, then sdk.dir in local.properties,
+# which is the only place Android Studio writes it down.
 ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 if [[ -z "$ndk" ]]; then
-    sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+    sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+    if [[ -z "$sdk" && -f "$here/local.properties" ]]; then
+        sdk="$(sed -n 's/^sdk\.dir[[:space:]]*=[[:space:]]*//p' "$here/local.properties" | tail -1)"
+    fi
+    sdk="${sdk:-$HOME/Android/Sdk}"
     if [[ -d "$sdk/ndk" ]]; then
         # Newest installed version wins.
         ndk="$sdk/ndk/$(ls -1 "$sdk/ndk" | sort -V | tail -1)"
@@ -79,6 +85,18 @@ tool_prefix_for() {
     esac
 }
 
+# Where cargo puts what it builds is cargo's to say: CARGO_TARGET_DIR or a
+# target-dir in someone's cargo config moves it away from ./target, and copying
+# from ./target regardless would package whatever stale library was left there.
+target_dir="$(
+    cargo metadata --format-version 1 --no-deps --manifest-path "$crate_root/Cargo.toml" \
+        | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p'
+)"
+if [[ -z "$target_dir" ]]; then
+    echo "Could not ask cargo where its target directory is." >&2
+    exit 1
+fi
+
 for abi in "${ABIS[@]}"; do
     triple="$(triple_for "$abi")"
     tool_prefix="$(tool_prefix_for "$abi")"
@@ -97,6 +115,9 @@ for abi in "${ABIS[@]}"; do
     # Cargo reads the linker from an env var named after the target, shouting.
     triple_env="$(echo "$triple" | tr '[:lower:]-' '[:upper:]_')"
     echo "Building passauf for $abi ($triple, $profile)"
+    # --locked: what goes into the APK is what Cargo.lock names, which is what
+    # cooldown.toml's policy was checked against. A lockfile that disagrees with
+    # Cargo.toml is something to fix by hand, not to have re-resolved here.
     env \
         "CARGO_TARGET_${triple_env}_LINKER=$clang" \
         "CC_${triple}=$clang" \
@@ -105,11 +126,12 @@ for abi in "${ABIS[@]}"; do
             --manifest-path "$crate_root/Cargo.toml" \
             --target "$triple" \
             "${cargo_profile_flag[@]}" \
+            --locked \
             --no-default-features \
             --features android
 
     mkdir -p "$jni_libs/$abi"
-    cp "$crate_root/target/$triple/$profile/libpassauf.so" "$jni_libs/$abi/libpassauf.so"
+    cp "$target_dir/$triple/$profile/libpassauf.so" "$jni_libs/$abi/libpassauf.so"
 done
 
 echo "Wrote libpassauf.so for: ${ABIS[*]}"

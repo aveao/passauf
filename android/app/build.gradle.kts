@@ -159,7 +159,11 @@ val buildRust = tasks.register<Exec>("buildRust") {
     val crateRoot = rootProject.file("..")
 
     // Rebuilding takes long enough to be worth skipping when nothing changed.
+    // Cargo.lock counts as a change: a dependency update touches nothing else,
+    // and is exactly the build that must not package the old library.
     inputs.file(crateRoot.resolve("Cargo.toml"))
+    inputs.file(crateRoot.resolve("Cargo.lock"))
+    inputs.file(script)
     inputs.dir(crateRoot.resolve("src"))
     inputs.property("abis", rustAbis)
     outputs.dir(layout.projectDirectory.dir("src/main/jniLibs"))
