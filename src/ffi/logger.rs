@@ -4,6 +4,11 @@
 /// and a per-thread buffer that the JNI call hands back with its report. The
 /// app being a tool for looking at documents, the trace of what was read is
 /// worth showing rather than throwing away.
+///
+/// The two do not get the same lines. The buffer belongs to the app, which
+/// warns about what a detailed log holds and can discard it. Logcat belongs to
+/// the system: other tools and bug reports read it, and nothing the app does
+/// takes a line back out. So logcat stops at [`LOGCAT_LEVEL`].
 use std::cell::RefCell;
 use std::panic;
 use std::sync::Once;
@@ -11,6 +16,13 @@ use std::sync::Once;
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
 const TAG: &str = "passauf";
+
+/// The most detail logcat is given, whatever level a read asked for.
+///
+/// Debug and trace lines carry what the chip sent, decrypted: the MRZ, the
+/// holder's details, the face image. Info and above say what happened without
+/// saying what was in it.
+const LOGCAT_LEVEL: Level = Level::Info;
 
 thread_local! {
     /// Set for the duration of one read, on the thread doing the reading. Other
@@ -63,7 +75,9 @@ impl Log for AndroidLogger {
         // simplelog's macros run their argument through paris before handing it
         // to log, so what arrives here already has terminal escapes in it.
         let message = strip_ansi(&record.args().to_string());
-        write_to_logcat(record.level(), &message);
+        if goes_to_logcat(record.level()) {
+            write_to_logcat(record.level(), &message);
+        }
         CAPTURE.with(|capture| {
             if let Some(lines) = capture.borrow_mut().as_mut() {
                 lines.push(format!("{:<5} {}", record.level(), message));
@@ -72,6 +86,11 @@ impl Log for AndroidLogger {
     }
 
     fn flush(&self) {}
+}
+
+/// Whether a line of this level is one logcat may have.
+fn goes_to_logcat(level: Level) -> bool {
+    return level <= LOGCAT_LEVEL;
 }
 
 /// Remove ANSI escape sequences, which are only meaningful in a terminal.
@@ -143,6 +162,16 @@ fn write_to_logcat(level: Level, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A detailed log holds the document's contents, and those stay in the app.
+    #[test]
+    fn keeps_detail_out_of_logcat() {
+        assert!(goes_to_logcat(Level::Error));
+        assert!(goes_to_logcat(Level::Warn));
+        assert!(goes_to_logcat(Level::Info));
+        assert!(!goes_to_logcat(Level::Debug));
+        assert!(!goes_to_logcat(Level::Trace));
+    }
 
     /// paris colours everything it is given, and none of that belongs in a
     /// buffer the app is going to display.
