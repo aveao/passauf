@@ -286,11 +286,26 @@ fn exchange_step_objects(
 ///
 /// It holds the protocol OID from MSE:Set AT and the *peer's* ephemeral public
 /// key, with the domain parameters deliberately left out.
+///
+/// A DH public value goes in as the standard encodes it, in the fewest bytes
+/// (section 9.4.1), whatever width it arrived in. A chip may send its key padded
+/// to the prime's width and still compute the token it expects over the minimal
+/// form, which is the only form the standard defines; using the bytes as received
+/// would then fail whenever the key's top byte is zero, one run in 256, and look
+/// like a wrong password.
 fn authentication_token_input(
     algorithm: &PaceAlgorithm,
     agreement: &Agreement,
     peer_public_key: &[u8],
 ) -> Vec<u8> {
+    let minimal_public_key;
+    let peer_public_key = match agreement {
+        Agreement::Dh(_) => {
+            minimal_public_key = dh::minimal(peer_public_key.to_vec());
+            minimal_public_key.as_slice()
+        }
+        Agreement::Ec { .. } => peer_public_key,
+    };
     let oid_bytes = algorithm.to_oid_bytes();
     let mut inner = vec![];
     inner.extend_from_slice(&[TAG_PUBLIC_KEY_OID, oid_bytes.len() as u8]);
@@ -785,6 +800,28 @@ mod tests {
                  9CB852E111B768B326904B59A0193776F094"
             )
         );
+    }
+
+    /// A DH key is MACed in its minimal form however the chip chose to send it.
+    #[test]
+    fn a_padded_dh_key_gives_the_same_token_input_as_a_minimal_one() {
+        let algorithm = pace_info(0x01, 0x02, Some(0)).algorithm;
+        let agreement = Agreement::Dh(dh::DhGroupOps::new(
+            match domain::from_parameter_id(0).unwrap() {
+                DomainParameter::Modp(group) => group,
+                other => panic!("expected a MODP group, got {}", other),
+            },
+        ));
+        let minimal = hex("23FB3749EA030D2A25B278D2A562047A");
+        let padded = vec![vec![0x00, 0x00], minimal.clone()].concat();
+
+        let from_minimal = authentication_token_input(&algorithm, &agreement, &minimal);
+        assert_eq!(
+            authentication_token_input(&algorithm, &agreement, &padded),
+            from_minimal
+        );
+        // 7F49, its length, the OID object, then tag 0x84 with the sixteen bytes.
+        assert_eq!(from_minimal[15..17], [0x84, 0x10]);
     }
 
     /// And the tokens themselves, under the session keys the example derives.
