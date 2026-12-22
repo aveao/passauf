@@ -69,6 +69,9 @@ impl Report {
 pub struct AuthenticationReport {
     /// "PACE" or "BAC".
     pub method: String,
+    /// Whether the document offers PACE, which says whether BAC was the only way in or
+    /// what was left after PACE could not be used.
+    pub pace_offered: bool,
     /// The PACE variant that ran, when it was PACE.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub algorithm: Option<String>,
@@ -79,6 +82,9 @@ pub struct AuthenticationReport {
 pub struct ChipAuthenticationReport {
     /// "notAttempted", "passed", "failed" or "noKeyAvailable".
     pub status: String,
+    /// Whether the document offers PACE with Chip Authentication Mapping, which "not
+    /// attempted" alone does not say.
+    pub offered: bool,
     /// Which file published the key that was checked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -246,13 +252,16 @@ pub fn build(read: &DocumentRead, log: Vec<String>) -> Report {
         error: None,
         error_kind: None,
         // Absent for a read rebuilt from files: there was no session to describe.
-        authentication: read.authentication.as_ref().map(authentication),
+        authentication: read
+            .authentication
+            .as_ref()
+            .map(|used| authentication(used, pace_offered(read, false))),
         // Likewise: Chip Authentication runs inside the session, so a read rebuilt from
         // files has no result for it, rather than a result of "not attempted".
         chip_authentication: read
             .authentication
             .as_ref()
-            .map(|_| chip_authentication(&read.chip_authentication)),
+            .map(|_| chip_authentication(&read.chip_authentication, pace_offered(read, true))),
         integrity: Some(integrity(&read.integrity)),
         cryptography: cryptography(read),
         card_access_check: card_access_check(&read.card_access_check),
@@ -264,38 +273,69 @@ pub fn build(read: &DocumentRead, log: Vec<String>) -> Report {
     };
 }
 
-fn authentication(authentication: &Authentication) -> AuthenticationReport {
+/// Whether EF.CardAccess lists PACE, or with `chip_authentication_mapping`, that kind of it.
+#[cfg(feature = "pace")]
+fn pace_offered(read: &DocumentRead, chip_authentication_mapping: bool) -> bool {
+    return match read
+        .file("EF.CardAccess")
+        .and_then(|file| file.parsed.as_ref())
+    {
+        Some(ParsedDataGroup::EFCardAccess(card_access)) => {
+            card_access.pace_infos().iter().any(|pace_info| {
+                !chip_authentication_mapping
+                    || pace_info.algorithm.mapping == crate::pace::oids::Mapping::ChipAuthentication
+            })
+        }
+        _ => false,
+    };
+}
+
+#[cfg(not(feature = "pace"))]
+fn pace_offered(_read: &DocumentRead, _chip_authentication_mapping: bool) -> bool {
+    return false;
+}
+
+fn authentication(authentication: &Authentication, pace_offered: bool) -> AuthenticationReport {
     return match authentication {
         Authentication::Pace { algorithm } => AuthenticationReport {
             method: "PACE".to_string(),
+            pace_offered,
             algorithm: Some(algorithm.clone()),
         },
         Authentication::Bac => AuthenticationReport {
             method: "BAC".to_string(),
+            pace_offered,
             algorithm: None,
         },
     };
 }
 
-fn chip_authentication(chip_authentication: &ChipAuthentication) -> ChipAuthenticationReport {
+fn chip_authentication(
+    chip_authentication: &ChipAuthentication,
+    offered: bool,
+) -> ChipAuthenticationReport {
     return match chip_authentication {
         ChipAuthentication::NotAttempted => ChipAuthenticationReport {
             status: "notAttempted".to_string(),
+            offered,
             source: None,
             curve: None,
         },
         ChipAuthentication::Passed { source, curve } => ChipAuthenticationReport {
             status: "passed".to_string(),
+            offered,
             source: Some(source.clone()),
             curve: Some(curve.clone()),
         },
         ChipAuthentication::Failed => ChipAuthenticationReport {
             status: "failed".to_string(),
+            offered,
             source: None,
             curve: None,
         },
         ChipAuthentication::NoKeyAvailable => ChipAuthenticationReport {
             status: "noKeyAvailable".to_string(),
+            offered,
             source: None,
             curve: None,
         },
@@ -973,6 +1013,33 @@ mod tests {
         assert!(!json.contains("\"authentication\""), "{}", json);
     }
 
+    /// BAC on a document that offers PACE is a fallback, and the app has to be able to
+    /// say so rather than that there was nothing better.
+    #[cfg(feature = "pace")]
+    #[test]
+    fn says_whether_pace_was_offered_whatever_was_used() {
+        // One PACEInfo on BrainpoolP256r1, with the mapping's arc left to fill in.
+        let card_access = |mapping: u8| {
+            vec![
+                0x31, 0x14, 0x30, 0x12, 0x06, 0x0A, 0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04,
+                mapping, 0x02, 0x02, 0x01, 0x02, 0x02, 0x01, 0x0D,
+            ]
+        };
+        let offered = |files: Vec<(String, Vec<u8>)>| {
+            let mut read = crate::session::read_from_files(&files, None);
+            read.authentication = Some(Authentication::Bac);
+            let report = build(&read, vec![]);
+            (
+                report.authentication.unwrap().pace_offered,
+                report.chip_authentication.unwrap().offered,
+            )
+        };
+        let name = || "X-EF_CardAccess.bin".to_string();
+        assert_eq!(offered(vec![]), (false, false));
+        assert_eq!(offered(vec![(name(), card_access(0x02))]), (true, false));
+        assert_eq!(offered(vec![(name(), card_access(0x06))]), (true, true));
+    }
+
     #[test]
     fn serializes_the_keys_the_app_expects() {
         let report = Report {
@@ -980,10 +1047,12 @@ mod tests {
             error_kind: None,
             authentication: Some(AuthenticationReport {
                 method: "PACE".to_string(),
+                pace_offered: true,
                 algorithm: Some("PACE-ECDH-CAM-AES-CBC-CMAC-256".to_string()),
             }),
             chip_authentication: Some(ChipAuthenticationReport {
                 status: "passed".to_string(),
+                offered: true,
                 source: Some("EF.CardSecurity".to_string()),
                 curve: Some("brainpoolP256r1".to_string()),
             }),
@@ -1038,7 +1107,9 @@ mod tests {
         for key in [
             "\"ok\"",
             "\"authentication\"",
+            "\"paceOffered\"",
             "\"chipAuthentication\"",
+            "\"offered\"",
             "\"integrity\"",
             "\"securityObjectRead\"",
             "\"hashAlgorithm\"",

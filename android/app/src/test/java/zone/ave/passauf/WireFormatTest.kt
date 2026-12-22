@@ -73,7 +73,9 @@ class WireFormatTest {
         assertTrue(report.ok)
         assertEquals("PACE", report.authentication?.method)
         assertEquals("PACE-ECDH-CAM-AES-CBC-CMAC-256", report.authentication?.algorithm)
+        assertEquals(true, report.authentication?.paceOffered)
         assertEquals("passed", report.chipAuthentication?.status)
+        assertEquals(true, report.chipAuthentication?.offered)
         assertEquals("brainpoolP256r1", report.chipAuthentication?.curve)
         assertEquals("EF.CardSecurity", report.chipAuthentication?.source)
 
@@ -168,8 +170,8 @@ class WireFormatTest {
     private companion object {
         const val RUST_REPORT = """
             {"ok":true,
-             "authentication":{"method":"PACE","algorithm":"PACE-ECDH-CAM-AES-CBC-CMAC-256"},
-             "chipAuthentication":{"status":"passed","source":"EF.CardSecurity",
+             "authentication":{"method":"PACE","paceOffered":true,"algorithm":"PACE-ECDH-CAM-AES-CBC-CMAC-256"},
+             "chipAuthentication":{"status":"passed","offered":true,"source":"EF.CardSecurity",
                                    "curve":"brainpoolP256r1"},
              "integrity":{"securityObjectRead":true,"hashAlgorithm":"SHA-256","consistent":true,
                           "checked":[1,2],"mismatched":[],"unchecked":[],"uncovered":[],"missingFromEfCom":[]},

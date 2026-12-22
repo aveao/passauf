@@ -559,8 +559,14 @@ private fun ValidationCard(report: DocumentReport) {
                     tint = StatusColors.good,
                     title = "Authenticated with ${authentication.method}",
                     detail = authentication.algorithm?.let { "Using $it." }
-                        ?: "Basic Access Control, the older scheme. The document offered nothing " +
-                        "better, so the session key is derived from the MRZ alone.",
+                        ?: if (authentication.paceOffered) {
+                            "Basic Access Control, the older scheme, with a session key derived " +
+                                "from the MRZ alone. The document also offers PACE, which could " +
+                                "not be used. The warnings above say why."
+                        } else {
+                            "Basic Access Control, the older scheme. The document offered " +
+                                "nothing better, so the session key is derived from the MRZ alone."
+                        },
                 )
             }
 
@@ -605,8 +611,13 @@ private fun ValidationCard(report: DocumentReport) {
                         icon = Icons.AutoMirrored.Filled.Help,
                         tint = StatusColors.unknown,
                         title = "Chip Authentication not attempted",
-                        detail = "This document does not offer PACE with Chip Authentication " +
-                            "Mapping.",
+                        detail = if (chip?.offered == true) {
+                            "The document offers PACE with Chip Authentication Mapping, but " +
+                                "this session was set up another way."
+                        } else {
+                            "This document does not offer PACE with Chip Authentication " +
+                                "Mapping."
+                        },
                     )
                 }
             }
@@ -1209,7 +1220,7 @@ private fun chipAuthenticationSummary(report: DocumentReport): String {
         ).joinToString(" · ")
         "failed" -> "Failed — the chip did not prove it holds a published key"
         "noKeyAvailable" -> "Ran, but the document published no key to check"
-        else -> "Not offered by this document"
+        else -> if (chip.offered) "Offered, but not used" else "Not offered by this document"
     }
 }
 

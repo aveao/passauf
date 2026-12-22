@@ -292,6 +292,8 @@ data class DocumentReport(
 data class AuthenticationReport(
     /** "PACE" or "BAC". */
     val method: String,
+    /** Whether the document offers PACE, whichever of the two was used in the end. */
+    val paceOffered: Boolean = false,
     val algorithm: String? = null,
 )
 
@@ -299,6 +301,8 @@ data class AuthenticationReport(
 data class ChipAuthenticationReport(
     /** notAttempted, passed, failed or noKeyAvailable. */
     val status: String,
+    /** Whether the document offers PACE with Chip Authentication Mapping. */
+    val offered: Boolean = false,
     val source: String? = null,
     val curve: String? = null,
 )
