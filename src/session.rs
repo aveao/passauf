@@ -10,6 +10,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::iso7816;
+#[cfg(feature = "pace")]
+use crate::pace::ChipAuthenticationProof;
 use crate::secure_messaging::SecureMessaging;
 use crate::smartcard_abstractions::Smartcard;
 use crate::types::{self, DataGroupEnum, ParsedDataGroup};
@@ -269,7 +271,7 @@ pub enum ChipAuthentication {
     /// `source`, over `curve`.
     Passed { source: String, curve: String },
     /// CAM ran, but no key the document published matches the chip's mapping
-    /// key. The chip may not be genuine.
+    /// key, or the chip sent no usable proof to check. The chip may not be genuine.
     Failed,
     /// CAM ran, but neither EF.CardSecurity nor DG14 could be read, so there
     /// was nothing to check against.
@@ -597,7 +599,7 @@ where
                     let algorithm = pace_info.algorithm.to_string();
                     match crate::pace::do_pace_authentication(smartcard, &pace_info, &pace_password)
                     {
-                        Ok((sm, pending)) => Some((sm, pending, algorithm)),
+                        Ok((sm, proof)) => Some((sm, proof, algorithm)),
                         // BAC would only find the same card not answering.
                         Err(crate::pace::PaceError::Exchange(error)) => return Err(error.into()),
                         // The chip refused the password. BAC derives its key from the
@@ -618,7 +620,7 @@ where
         _ => None,
     };
     #[cfg(not(feature = "pace"))]
-    let pace_result: Option<(SecureMessaging, Option<()>, String)> = None;
+    let pace_result: Option<(SecureMessaging, (), String)> = None;
 
     #[cfg_attr(not(feature = "pace"), allow(unused_mut))]
     let mut chip_authentication = ChipAuthentication::NotAttempted;
@@ -626,9 +628,12 @@ where
     // once DG14 has been read, which needs secure messaging to be up first.
     #[cfg(feature = "pace")]
     let mut pending_chip_authentication: Option<crate::pace::PendingChipAuthentication> = None;
+    // Whether the chip sent something to hold against its keys at all.
+    #[cfg(feature = "pace")]
+    let mut chip_proof_checked = false;
 
     let (mut sm, authentication) = match pace_result {
-        Some((mut sm, pending, algorithm)) => {
+        Some((mut sm, proof, algorithm)) => {
             // Still at the master file, and secure messaging is up, so this is
             // the one moment EF.CardSecurity can be read. It is where ICAO 9303
             // p11 Appendix I takes the PACE-CAM key from, and a document can
@@ -646,7 +651,17 @@ where
                     Some(&mut sm),
                 )?;
 
-                if let Some(pending) = pending {
+                if let ChipAuthenticationProof::Unusable(reason) = &proof {
+                    let warning = format!(
+                        "Chip Authentication FAILED: {}. The chip may not be genuine.",
+                        reason
+                    );
+                    warn!("{}", warning);
+                    warnings.push(warning);
+                    chip_authentication = ChipAuthentication::Failed;
+                }
+                if let ChipAuthenticationProof::Pending(pending) = proof {
+                    chip_proof_checked = true;
                     chip_authentication = match card_security.parsed {
                         Some(ParsedDataGroup::EFCardSecurity(ref parsed)) => {
                             verify_chip_authentication(
@@ -667,7 +682,7 @@ where
                 files.push(card_security);
             }
             #[cfg(not(feature = "pace"))]
-            let _ = pending;
+            let _ = proof;
 
             // Selecting the applet now happens over secure messaging.
             info!("Selecting eMRTD LDS1 applet");
@@ -855,7 +870,7 @@ where
     // not vouched for, and those paths only warn that the chip is unverified, which
     // is a weaker thing to be told than that a check was made and failed.
     #[cfg(feature = "pace")]
-    if chip_authentication == ChipAuthentication::Failed {
+    if chip_proof_checked && chip_authentication == ChipAuthentication::Failed {
         let warning = "Chip Authentication FAILED: no key checked from EF.CardSecurity or DG14 \
                        matches the chip's mapping key. The chip may not be genuine."
             .to_string();

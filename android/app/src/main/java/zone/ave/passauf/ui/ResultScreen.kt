@@ -582,8 +582,8 @@ private fun ValidationCard(report: DocumentReport) {
                     icon = Icons.Default.Cancel,
                     tint = StatusColors.bad,
                     title = "Chip Authentication failed",
-                    detail = "No key the document published matches the chip's mapping key. " +
-                        "The chip may not be genuine.",
+                    detail = "The chip did not prove that it holds the private key for a key " +
+                        "the document published. The chip may not be genuine.",
                 )
                 "noKeyAvailable" -> CheckRow(
                     icon = Icons.AutoMirrored.Filled.Help,
@@ -1207,7 +1207,7 @@ private fun chipAuthenticationSummary(report: DocumentReport): String {
             chip.curve,
             chip.source?.let { "key from $it" },
         ).joinToString(" · ")
-        "failed" -> "Failed — no published key matches the chip"
+        "failed" -> "Failed — the chip did not prove it holds a published key"
         "noKeyAvailable" -> "Ran, but the document published no key to check"
         else -> "Not offered by this document"
     }

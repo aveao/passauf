@@ -145,6 +145,18 @@ impl PendingChipAuthentication {
     }
 }
 
+/// What PACE left behind for Chip Authentication.
+#[derive(Debug)]
+pub enum ChipAuthenticationProof {
+    /// The mapping that ran was not Chip Authentication Mapping.
+    NotRequested,
+    /// The chip sent its proof, which needs its static key to check.
+    Pending(PendingChipAuthentication),
+    /// The chip was asked for a proof and did not send a usable one, for this reason.
+    /// The session PACE set up is good all the same.
+    Unusable(String),
+}
+
 /// The key agreement in use, with its domain parameters resolved.
 enum Agreement {
     Ec {
@@ -442,7 +454,7 @@ pub fn do_pace_authentication(
     smartcard: &mut Box<impl Smartcard + ?Sized>,
     pace_info: &PaceInfo,
     pace_password: &Password,
-) -> Result<(SecureMessaging, Option<PendingChipAuthentication>), PaceError> {
+) -> Result<(SecureMessaging, ChipAuthenticationProof), PaceError> {
     let algorithm = pace_info.algorithm;
     let cipher = algorithm.cipher;
     info!("<d>Starting PACE with {}</>", algorithm);
@@ -623,56 +635,60 @@ pub fn do_pace_authentication(
         return Err(PaceError::AuthenticationFailed);
     }
 
-    // 4.4.5: the Encrypted Chip Authentication Data must be present for CAM and
-    // must not be present otherwise.
-    let pending_chip_authentication = match algorithm.mapping {
-        Mapping::ChipAuthentication => {
-            let encrypted = response
+    let chip_authentication_proof = match algorithm.mapping {
+        Mapping::ChipAuthentication => read_chip_authentication_proof(
+            &sm,
+            &parameter,
+            response
                 .get(&TAG_ENCRYPTED_CHIP_AUTHENTICATION_DATA)
-                .ok_or_else(|| {
-                    PaceError::Protocol(
-                        "Chip Authentication Mapping was used but the chip sent no \
-                         Encrypted Chip Authentication Data."
-                            .to_string(),
-                    )
-                })?;
-            debug!(
-                "A.IC (encrypted chip authentication data): {:02x?}",
-                encrypted
-            );
-            let chip_authentication_data = sm
-                .decrypt_chip_authentication_data(encrypted)
-                .ok_or_else(|| {
-                    PaceError::Protocol(
-                        "Could not decrypt the Chip Authentication Data.".to_string(),
-                    )
-                })?;
-
-            let curve = match parameter {
-                DomainParameter::Ec(curve) => curve,
-                // CAM is ECDH-only, and selection already enforced that the
-                // OID and the domain parameters agree.
-                DomainParameter::Modp(_) => {
-                    return Err(PaceError::Crypto(
-                        "Chip Authentication Mapping cannot be used with a MODP group.".to_string(),
-                    ))
-                }
-            };
-
-            Some(PendingChipAuthentication {
-                curve,
-                chip_authentication_data,
-                // Recorded during the mapping step above.
-                chip_mapping_public_key: chip_mapping_public_key.ok_or_else(|| {
-                    PaceError::Crypto("The chip sent no mapping public key.".to_string())
-                })?,
-            })
-        }
-        _ => None,
+                .map(Vec::as_slice),
+            // Recorded during the mapping step above.
+            chip_mapping_public_key,
+        ),
+        _ => ChipAuthenticationProof::NotRequested,
     };
 
     info!("Successfully authenticated!");
-    return Ok((sm, pending_chip_authentication));
+    return Ok((sm, chip_authentication_proof));
+}
+
+/// Take the chip's half of the Chip Authentication Mapping out of its last answer.
+///
+/// 4.4.5 requires the Encrypted Chip Authentication Data to be there for CAM. By now
+/// both sides have proved they know the password and secure messaging is up, so data
+/// that is missing or unreadable is the chip failing to prove itself, not PACE failing.
+fn read_chip_authentication_proof(
+    sm: &SecureMessaging,
+    parameter: &DomainParameter,
+    encrypted: Option<&[u8]>,
+    chip_mapping_public_key: Option<Vec<u8>>,
+) -> ChipAuthenticationProof {
+    let unusable = |reason: &str| ChipAuthenticationProof::Unusable(reason.to_string());
+
+    let curve = match parameter {
+        DomainParameter::Ec(curve) => *curve,
+        // CAM is ECDH-only, and selection already enforced that the OID and the
+        // domain parameters agree.
+        DomainParameter::Modp(_) => return unusable("it cannot be used with a MODP group"),
+    };
+    let Some(chip_mapping_public_key) = chip_mapping_public_key else {
+        return unusable("the chip sent no mapping public key");
+    };
+    let Some(encrypted) = encrypted else {
+        return unusable("the chip sent no Encrypted Chip Authentication Data");
+    };
+    debug!(
+        "A.IC (encrypted chip authentication data): {:02x?}",
+        encrypted
+    );
+    let Some(chip_authentication_data) = sm.decrypt_chip_authentication_data(encrypted) else {
+        return unusable("the Chip Authentication Data the chip sent could not be decrypted");
+    };
+    return ChipAuthenticationProof::Pending(PendingChipAuthentication {
+        curve,
+        chip_authentication_data,
+        chip_mapping_public_key,
+    });
 }
 
 /// The Integrated Mapping, for whichever key agreement is in use.
@@ -722,7 +738,7 @@ pub fn try_pace(
     smartcard: &mut Box<impl Smartcard + ?Sized>,
     pace_infos: &[&PaceInfo],
     pace_password: &Password,
-) -> Option<(SecureMessaging, Option<PendingChipAuthentication>)> {
+) -> Option<(SecureMessaging, ChipAuthenticationProof)> {
     let pace_info = match select_pace_info(pace_infos) {
         Ok(pace_info) => pace_info,
         Err(error) => {
@@ -984,6 +1000,39 @@ mod tests {
             "84D256A40E35EFCB59BF6753D3A489D28C7A4D973C2DA138A6E7A4A08F68E16F",
         );
         assert!(pending.verify(&static_public_key));
+    }
+
+    /// PACE itself has succeeded by the time the chip's proof is read, so a proof that
+    /// is missing or unreadable must not come back as a failure of PACE.
+    #[test]
+    fn a_chip_authentication_proof_that_cannot_be_used_is_not_an_error() {
+        let ks_enc = hex("0A9DA4DB03BDDE39FC5202BC44B2E89E");
+        let sm = SecureMessaging::new(SmAlgorithm::Aes128, ks_enc, vec![0x11u8; 16]);
+        let parameter = DomainParameter::Ec(EcCurve::BrainpoolP256r1);
+        let (pending, static_public_key) = worked_example_chip_authentication();
+        let mapping_key = Some(pending.chip_mapping_public_key);
+        let encrypted = hex(
+            "1EEA964DAAE372AC990E3EFDE6333353BFC89A6704D93DA8798CF77F5B7A54BD
+             10CBA372B42BE0B9B5F28AA8DE2F4F92",
+        );
+
+        match read_chip_authentication_proof(&sm, &parameter, Some(&encrypted), mapping_key.clone())
+        {
+            ChipAuthenticationProof::Pending(pending) => {
+                assert!(pending.verify(&static_public_key))
+            }
+            other => panic!("expected a proof to check, got {:?}", other),
+        }
+        for unusable in [None, Some(&encrypted[..15]), Some(&encrypted[..16])] {
+            let proof =
+                read_chip_authentication_proof(&sm, &parameter, unusable, mapping_key.clone());
+            assert!(
+                matches!(proof, ChipAuthenticationProof::Unusable(_)),
+                "{:02x?} gave {:?}",
+                unusable,
+                proof
+            );
+        }
     }
 
     /// Appendix I's authentication tokens, which use the CAM OID.
