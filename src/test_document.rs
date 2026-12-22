@@ -100,6 +100,37 @@ pub fn dg14(security_infos: &[Vec<u8>]) -> Vec<u8> {
     return encode_ber(&[0x6E], &encode_ber(&[0x31], &security_infos.concat()));
 }
 
+/// An Le field as a number: the most the reader has room for.
+fn le_field(bytes: &[u8]) -> usize {
+    return match bytes {
+        [] => 0,
+        [0x00] => 256,
+        [le] => usize::from(*le),
+        [.., 0x00, 0x00] => 65_536,
+        [.., high, low] => usize::from(u16::from_be_bytes([*high, *low])),
+    };
+}
+
+/// Take a command apart into its header, its data and its Le (ISO/IEC 7816-4 section 5.1).
+pub fn parse_apdu(apdu: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
+    let (header, rest) = apdu.split_at(4);
+    let (data, le) = match rest {
+        // No data, and Le in either form or not at all.
+        [] | [_] | [0x00, _, _] => (&[][..], rest),
+        [0x00, high, low, rest @ ..] => {
+            let (data, le) = rest.split_at(usize::from(u16::from_be_bytes([*high, *low])));
+            assert!(le.is_empty() || le.len() == 2, "Le in the wrong form");
+            (data, le)
+        }
+        [length, rest @ ..] => {
+            let (data, le) = rest.split_at(usize::from(*length));
+            assert!(le.len() <= 1, "Le in the wrong form");
+            (data, le)
+        }
+    };
+    return (header.to_vec(), data.to_vec(), le_field(le));
+}
+
 impl Document {
     /// A document with these data groups, listed in its EF.COM and covered by its EF.SOD.
     pub fn with_data_groups(data_groups: &[(u8, Vec<u8>)]) -> Document {
@@ -145,20 +176,11 @@ impl Document {
         if self.gone {
             return None;
         }
-        let header = apdu[..4].to_vec();
-        let rest = &apdu[4..];
-        // Three bytes of Lc when it is extended. A lone Le leaves no data at all.
-        let data = match rest {
-            [] | [_] => vec![],
-            [0x00, high, low, data @ ..] => {
-                data[..usize::from(u16::from_be_bytes([*high, *low]))].to_vec()
-            }
-            [length, data @ ..] => data[..usize::from(*length)].to_vec(),
-        };
+        let (header, data, outer_le) = parse_apdu(apdu);
 
         if header[0] & 0x0C != 0x0C {
-            let le = rest.last().copied().filter(|_| header[1] == 0xB0);
-            let (answer, status) = self.execute(&header, &data, le.map(usize::from));
+            let (answer, status) = self.execute(&header, &data, Some(outer_le));
+            assert!(answer.len() <= outer_le);
             return Some([answer, status.to_be_bytes().to_vec()].concat());
         }
 
@@ -192,7 +214,7 @@ impl Document {
         let command = cryptogram
             .map(|cryptogram| padding_method_2_unpad(&sm.decrypt(&cryptogram).unwrap()))
             .unwrap_or_default();
-        let le = le.map(|le| usize::from(*le.last().unwrap()));
+        let le = le.map(|le| le_field(&le));
         let (answer, status) = self.execute(&header, &command, le);
 
         // The answer goes out under the keys the command came in with.
@@ -208,6 +230,8 @@ impl Document {
         if self.sm.is_none() {
             self.sm = Some(sm);
         }
+        // A real chip has no way to send more than it was told there is room for.
+        assert!(answer.len() <= le.unwrap_or(0) && body.len() <= outer_le);
         return Some([body, status.to_be_bytes().to_vec()].concat());
     }
 
@@ -233,10 +257,7 @@ impl Document {
                     return (vec![], 0x6986);
                 };
                 let start = usize::from(u16::from_be_bytes([high, low])).min(file.len());
-                let wanted = match le {
-                    Some(0) | None => 256,
-                    Some(le) => le,
-                };
+                let wanted = le.unwrap_or(256);
                 return (file[start..(start + wanted).min(file.len())].to_vec(), OK);
             }
             (0x84, _, _) => return (RND_IC.to_vec(), OK),

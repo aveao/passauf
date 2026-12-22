@@ -38,8 +38,12 @@ cmac = "0.8.0"
 # PACE additions
 crypto-bigint = { version = "0.7", features = ["alloc"], optional = true }
 elliptic-curve = { version = "0.14", features = ["arithmetic"], optional = true }
+# What the bp crates are made of, for the Brainpool sizes that have none.
+primefield = { version = "0.14", optional = true }
+primeorder = { version = "0.14", optional = true }
 # Checks Active Authentication's ECDSA signatures.
 ecdsa = { version = "0.17", default-features = false, features = ["algorithm"], optional = true }
+p224 = { version = "0.14.0-rc.15", default-features = false, features = ["arithmetic", "ecdsa"], optional = true }
 p256 = { version = "0.14", features = ["arithmetic", "ecdsa"], optional = true }
 p384 = { version = "0.14", features = ["arithmetic", "ecdsa"], optional = true }
 p521 = { version = "0.14", features = ["arithmetic", "ecdsa"], optional = true }
@@ -94,9 +98,12 @@ pace = [
     "dep:crypto-bigint",
     "dep:elliptic-curve",
     "dep:ecdsa",
+    "dep:p224",
     "dep:p256",
     "dep:p384",
     "dep:p521",
     "dep:bp256",
     "dep:bp384",
+    "dep:primefield",
+    "dep:primeorder",
 ]

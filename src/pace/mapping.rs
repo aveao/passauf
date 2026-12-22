@@ -31,7 +31,7 @@ const C1_256: [u8; 32] = [
 ];
 
 /// Encrypt in CBC mode with an all-zero IV, under a key of the algorithm's size.
-fn cbc_encrypt(algorithm: SmAlgorithm, key: &[u8], data: &[u8]) -> Vec<u8> {
+pub(super) fn cbc_encrypt(algorithm: SmAlgorithm, key: &[u8], data: &[u8]) -> Vec<u8> {
     // The key comes from the previous round's output, which is as wide as the
     // PRF's output rather than the cipher's key. 4.4.3.3.2: "Where required,
     // the output ki MUST be truncated to key size k", which only bites for
@@ -341,8 +341,11 @@ mod tests {
             EcCurve::NistP256,
             EcCurve::NistP384,
             EcCurve::NistP521,
+            EcCurve::BrainpoolP224r1,
             EcCurve::BrainpoolP256r1,
+            EcCurve::BrainpoolP320r1,
             EcCurve::BrainpoolP384r1,
+            EcCurve::BrainpoolP512r1,
         ] {
             let parameters = curve.parameters().unwrap();
             let ops = ecdh::ops_for(curve).unwrap();
@@ -367,11 +370,15 @@ mod tests {
     #[test]
     fn curve_parameters_agree_with_the_curve_crates() {
         for curve in [
+            EcCurve::NistP224,
             EcCurve::NistP256,
             EcCurve::NistP384,
             EcCurve::NistP521,
+            EcCurve::BrainpoolP224r1,
             EcCurve::BrainpoolP256r1,
+            EcCurve::BrainpoolP320r1,
             EcCurve::BrainpoolP384r1,
+            EcCurve::BrainpoolP512r1,
         ] {
             let parameters = curve.parameters().unwrap();
             let ops = ecdh::ops_for(curve).unwrap();

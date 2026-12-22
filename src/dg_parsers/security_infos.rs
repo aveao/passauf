@@ -511,13 +511,7 @@ pub fn parse_security_infos_set(tlvs: &[ber::Tlv]) -> Option<Vec<SecurityInfo>> 
 /// curves of the same size could in principle both accept a point, so this is
 /// a good guess rather than a guarantee.
 pub fn identify_curve(public_key: &[u8]) -> Option<EcCurve> {
-    for curve in [
-        EcCurve::NistP256,
-        EcCurve::BrainpoolP256r1,
-        EcCurve::NistP384,
-        EcCurve::BrainpoolP384r1,
-        EcCurve::NistP521,
-    ] {
+    for curve in EcCurve::ALL {
         if crate::pace::ecdh::ops_for(curve).is_some_and(|ops| ops.validate_point(public_key)) {
             return Some(curve);
         }
@@ -779,10 +773,14 @@ mod tests {
     #[test]
     fn names_explicit_parameters_that_match_a_known_curve() {
         for curve in [
+            EcCurve::BrainpoolP224r1,
             EcCurve::BrainpoolP256r1,
+            EcCurve::BrainpoolP320r1,
+            EcCurve::BrainpoolP384r1,
+            EcCurve::BrainpoolP512r1,
+            EcCurve::NistP224,
             EcCurve::NistP256,
             EcCurve::NistP384,
-            EcCurve::BrainpoolP384r1,
             EcCurve::NistP521,
         ] {
             let algorithm_identifier = encode_ber(

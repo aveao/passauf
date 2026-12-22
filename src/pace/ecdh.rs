@@ -11,12 +11,14 @@
 use ecdsa::hazmat::verify_prehashed;
 use ecdsa::{EcdsaCurve, Signature, SignatureSize};
 use elliptic_curve::array::{Array, ArraySize};
+use elliptic_curve::ff::Field;
 use elliptic_curve::group::Group;
 use elliptic_curve::ops::Reduce;
 use elliptic_curve::point::AffineCoordinates;
 use elliptic_curve::{CurveArithmetic, FieldBytes, Generate};
 use std::marker::PhantomData;
 
+use crate::pace::brainpool;
 use crate::pace::domain::EcCurve;
 
 /// The uncompressed point marker of SEC1. PACE never uses compressed points.
@@ -84,9 +86,18 @@ impl<C: CurveArithmetic> CurveOps<C> {
     }
 
     /// Interpret bytes as a scalar, reducing modulo the group order.
+    ///
+    /// The nonce for AES-192 and AES-256 is 32 bytes, which is wider than the smaller
+    /// curves' fields, so the value is taken in as many pieces as it needs.
     fn to_scalar(value: &[u8]) -> Option<C::Scalar> {
-        let field_bytes = Self::to_field_bytes(value)?;
-        return Some(<C::Scalar as Reduce<FieldBytes<C>>>::reduce(&field_bytes));
+        let field_size = Self::field_size();
+        let mut scalar = <C::Scalar as Field>::ZERO;
+        let shift = <C::Scalar as Field>::pow_vartime(&C::Scalar::from(256), [field_size as u64]);
+        for piece in value.rchunks(field_size).rev() {
+            let piece = Self::to_field_bytes(piece)?;
+            scalar = scalar * shift + <C::Scalar as Reduce<FieldBytes<C>>>::reduce(&piece);
+        }
+        return Some(scalar);
     }
 
     fn encode_point(point: &C::ProjectivePoint) -> Option<Vec<u8>> {
@@ -206,6 +217,10 @@ where
 /// Get the operations for a curve, if passauf implements it.
 pub fn ops_for(curve: EcCurve) -> Option<Box<dyn EcCurveOps>> {
     return Some(match curve {
+        EcCurve::NistP224 => Box::new(CurveOps::<p224::NistP224>(PhantomData)),
+        EcCurve::BrainpoolP224r1 => Box::new(CurveOps::<brainpool::BrainpoolP224r1>(PhantomData)),
+        EcCurve::BrainpoolP320r1 => Box::new(CurveOps::<brainpool::BrainpoolP320r1>(PhantomData)),
+        EcCurve::BrainpoolP512r1 => Box::new(CurveOps::<brainpool::BrainpoolP512r1>(PhantomData)),
         EcCurve::NistP256 => Box::new(CurveOps::<p256::NistP256>(PhantomData)),
         EcCurve::NistP384 => Box::new(CurveOps::<p384::NistP384>(PhantomData)),
         EcCurve::NistP521 => Box::new(CurveOps::<p521::NistP521>(PhantomData)),
@@ -240,23 +255,20 @@ mod tests {
     #[test]
     fn ops_exist_exactly_for_supported_curves() {
         for curve in [
+            EcCurve::NistP224,
             EcCurve::NistP256,
             EcCurve::NistP384,
             EcCurve::NistP521,
+            EcCurve::BrainpoolP224r1,
             EcCurve::BrainpoolP256r1,
+            EcCurve::BrainpoolP320r1,
             EcCurve::BrainpoolP384r1,
+            EcCurve::BrainpoolP512r1,
         ] {
             assert!(ops_for(curve).is_some(), "{} should be supported", curve);
             assert!(curve.is_supported());
         }
-        for curve in [
-            EcCurve::NistP192,
-            EcCurve::NistP224,
-            EcCurve::BrainpoolP192r1,
-            EcCurve::BrainpoolP224r1,
-            EcCurve::BrainpoolP320r1,
-            EcCurve::BrainpoolP512r1,
-        ] {
+        for curve in [EcCurve::NistP192, EcCurve::BrainpoolP192r1] {
             assert!(ops_for(curve).is_none(), "{} should be unsupported", curve);
             assert!(!curve.is_supported());
         }
@@ -270,6 +282,93 @@ mod tests {
         assert_eq!(ops_for(EcCurve::BrainpoolP384r1).unwrap().field_size(), 48);
         // P-521 is 521 bits, so 66 bytes rather than 65.
         assert_eq!(ops_for(EcCurve::NistP521).unwrap().field_size(), 66);
+    }
+
+    /// Every curve against OpenSSL, which made the keys, the shared secrets and the
+    /// signatures over "sample" in `openssl_vectors.txt`.
+    #[test]
+    fn agrees_with_openssl() {
+        use crate::helpers;
+        use crate::icao9303::DocumentHashAlgorithm;
+
+        let vectors: std::collections::HashMap<(&str, &str), Vec<u8>> =
+            include_str!("openssl_vectors.txt")
+                .lines()
+                .map(|line| {
+                    let fields: Vec<&str> = line.split(' ').collect();
+                    return ((fields[0], fields[1]), hex(fields[2]));
+                })
+                .collect();
+        for (name, curve) in [
+            ("secp224r1", EcCurve::NistP224),
+            ("prime256v1", EcCurve::NistP256),
+            ("secp384r1", EcCurve::NistP384),
+            ("secp521r1", EcCurve::NistP521),
+            ("brainpoolP224r1", EcCurve::BrainpoolP224r1),
+            ("brainpoolP256r1", EcCurve::BrainpoolP256r1),
+            ("brainpoolP320r1", EcCurve::BrainpoolP320r1),
+            ("brainpoolP384r1", EcCurve::BrainpoolP384r1),
+            ("brainpoolP512r1", EcCurve::BrainpoolP512r1),
+        ] {
+            let ops = ops_for(curve).unwrap();
+            let get = |what| &vectors[&(name, what)];
+            let public = get("public");
+            assert_eq!(
+                ops.multiply(&ops.generator(), get("secret")).as_ref(),
+                Some(public),
+                "{}",
+                curve
+            );
+            assert_eq!(
+                ops.shared_secret(get("secret"), get("peer")).as_ref(),
+                Some(get("shared")),
+                "{}",
+                curve
+            );
+            for (label, hash) in [
+                ("sha1", DocumentHashAlgorithm::Sha1),
+                ("sha224", DocumentHashAlgorithm::Sha224),
+                ("sha256", DocumentHashAlgorithm::Sha256),
+                ("sha384", DocumentHashAlgorithm::Sha384),
+                ("sha512", DocumentHashAlgorithm::Sha512),
+            ] {
+                let sequence = helpers::parse_tlv(get(label)).unwrap();
+                let mut signature = vec![];
+                for integer in helpers::get_tlv_constructed_value(&sequence).iter() {
+                    let value = helpers::get_tlv_value_bytes(integer);
+                    let value = &value[value.len().saturating_sub(ops.field_size())..];
+                    signature.extend(vec![0; ops.field_size() - value.len()]);
+                    signature.extend(value);
+                }
+                let digest = hash.hash(b"sample");
+                assert!(
+                    ops.verify_ecdsa(public, &digest, &signature),
+                    "{} with {}",
+                    curve,
+                    label
+                );
+                assert!(!ops.verify_ecdsa(public, &hash.hash(b"simple"), &signature));
+            }
+        }
+    }
+
+    /// A nonce wider than the field stands for its value modulo the order: 2^224 more
+    /// than another is 2^224 times the generator further along.
+    #[test]
+    fn a_scalar_can_be_wider_than_the_field() {
+        let ops = ops_for(EcCurve::BrainpoolP224r1).unwrap();
+        let generator = ops.generator();
+        let two_to_the = |bits: usize| {
+            let mut value = vec![0u8; bits / 8 + 1];
+            value[0] = 1;
+            return value;
+        };
+        // 2^224 = 2^112 * 2^112
+        let half = ops.multiply(&generator, &two_to_the(112)).unwrap();
+        assert_eq!(
+            ops.multiply(&generator, &two_to_the(224)),
+            ops.multiply(&half, &two_to_the(112))
+        );
     }
 
     /// ICAO 9303 p11 Appendix G.1, the Map Nonce step.

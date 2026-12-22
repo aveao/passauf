@@ -327,9 +327,9 @@ mod tests {
 
     #[test]
     fn says_what_is_wrong_with_a_key_it_cannot_use() {
-        // BrainpoolP224r1, which no crate implements, and a point that is on no curve.
+        // BrainpoolP192r1, which passauf does not implement, and a point that is on no curve.
         for (parameter_id, key, reason) in [
-            (11, vec![0x04; 57], "does not implement"),
+            (9, vec![0x04; 49], "does not implement"),
             (13, vec![0x04; 65], "not a point"),
             (3, vec![0x04; 65], "does not recognise"),
         ] {

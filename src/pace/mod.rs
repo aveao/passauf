@@ -1,5 +1,6 @@
 //! Password Authenticated Connection Establishment (ICAO 9303 p11 section 4.4)
 
+mod brainpool;
 pub mod dh;
 pub mod domain;
 pub mod ecdh;
@@ -168,6 +169,17 @@ enum Agreement {
 }
 
 impl Agreement {
+    /// The operations for a parameter set, if passauf implements it.
+    fn new(parameter: &DomainParameter) -> Option<Agreement> {
+        return Some(match parameter {
+            DomainParameter::Ec(curve) => Agreement::Ec {
+                ops: ecdh::ops_for(*curve)?,
+                curve: *curve,
+            },
+            DomainParameter::Modp(group) => Agreement::Dh(dh::DhGroupOps::new(group)),
+        });
+    }
+
     fn standard_generator(&self) -> Vec<u8> {
         return match self {
             Agreement::Ec { ops, .. } => ops.generator(),
@@ -471,15 +483,9 @@ pub fn do_pace_authentication(
         parameter, pace_password
     );
 
-    let agreement = match parameter {
-        DomainParameter::Ec(curve) => Agreement::Ec {
-            ops: ecdh::ops_for(curve).ok_or_else(|| {
-                PaceError::NoSupportedAlgorithm(format!("{} is not implemented", curve))
-            })?,
-            curve,
-        },
-        DomainParameter::Modp(group) => Agreement::Dh(dh::DhGroupOps::new(group)),
-    };
+    let agreement = Agreement::new(&parameter).ok_or_else(|| {
+        PaceError::NoSupportedAlgorithm(format!("{} is not implemented", parameter))
+    })?;
 
     // Step 0: MSE:Set AT selects the protocol, the password and the parameters.
     let mut apdu = iso7816::apdu_mse_set_at(
@@ -1140,6 +1146,134 @@ mod tests {
         );
     }
 
+    /// A chip that runs PACE over the parameters it is asked for. `wrong` answers with a
+    /// token made with other keys.
+    ///
+    /// Like a real one it never sends more than Le allows, and says 6700 instead.
+    fn software_chip(
+        password: &'static str,
+        algorithm: PaceAlgorithm,
+        wrong: bool,
+    ) -> Box<dyn Smartcard> {
+        let cipher = algorithm.cipher;
+        let nonce_s = vec![0xE7; cipher.key_length().next_multiple_of(16)];
+        let mut agreement = None;
+        let mut generator = vec![];
+        let mut session = None;
+        let mut execute = move |header: &[u8], data: &[u8]| {
+            if header[1] == 0x22 {
+                let mut position = 0;
+                while position < data.len() {
+                    let tlv = ber::Tlv::parse(&data[position..]).0.unwrap();
+                    if helpers::get_tlv_tag(&tlv) == 0x84 {
+                        let id = helpers::get_tlv_value_bytes(&tlv)[0];
+                        agreement = Some(Agreement::new(
+                            &domain::from_parameter_id(id.into()).unwrap(),
+                        ));
+                    }
+                    position += tlv.to_vec().len();
+                }
+                return vec![];
+            }
+            let agreement: &Agreement = agreement.as_ref().unwrap().as_ref().unwrap();
+            let outer = ber::Tlv::parse(data).0.unwrap();
+            let Some(request) = helpers::get_tlv_constructed_value(&outer).first().cloned() else {
+                let kpi = Password::Can(password.to_string()).derive_kpi(cipher);
+                let encrypted = mapping::cbc_encrypt(cipher, &kpi, &nonce_s);
+                return encode_tlv(TAG_ENCRYPTED_NONCE, encrypted);
+            };
+            let received = helpers::get_tlv_value_bytes(&request);
+            return match helpers::get_tlv_tag(&request) {
+                TAG_MAPPING_DATA_OUT if algorithm.mapping == Mapping::Integrated => {
+                    generator = map_integrated(agreement, cipher, &nonce_s, &received).unwrap();
+                    encode_tlv(TAG_MAPPING_DATA_IN, vec![])
+                }
+                TAG_MAPPING_DATA_OUT => {
+                    let (secret, public) = agreement
+                        .generate_keypair(&agreement.standard_generator())
+                        .unwrap();
+                    generator = agreement.map_generic(&nonce_s, &secret, &received).unwrap();
+                    encode_tlv(TAG_MAPPING_DATA_IN, public)
+                }
+                TAG_EPHEMERAL_PUBLIC_KEY_OUT => {
+                    let (secret, public) = agreement.generate_keypair(&generator).unwrap();
+                    let shared = agreement.shared_secret(&secret, &received).unwrap();
+                    let sm = SecureMessaging::new(
+                        cipher,
+                        kdf(cipher, &shared, 1),
+                        kdf(cipher, &shared, if wrong { 1 } else { 2 }),
+                    );
+                    session = Some((sm, received, public.clone()));
+                    encode_tlv(TAG_EPHEMERAL_PUBLIC_KEY_IN, public)
+                }
+                TAG_AUTHENTICATION_TOKEN_OUT => {
+                    let (sm, terminal_public, chip_public) = session.as_ref().unwrap();
+                    let token = |key: &[u8]| {
+                        sm.mac_with_internal_padding(&authentication_token_input(
+                            &algorithm, agreement, key,
+                        ))
+                    };
+                    assert!(wrong || received == token(chip_public));
+                    encode_tlv(TAG_AUTHENTICATION_TOKEN_IN, token(terminal_public))
+                }
+                tag => panic!("Unexpected object {:02X}", tag),
+            };
+        };
+        return Box::new(crate::smartcard_abstractions::CallbackSmartcard::new(
+            move |apdu: &[u8]| {
+                let (header, data, le) = crate::test_document::parse_apdu(apdu);
+                let mut answer = execute(&header, &data);
+                if header[1] == 0x86 {
+                    answer = helpers::encode_ber(&[0x7C], &answer);
+                }
+                if answer.len() > le {
+                    return Some(vec![0x67, 0x00]);
+                }
+                return Some([answer, vec![0x90, 0x00]].concat());
+            },
+        ));
+    }
+
+    /// The standardized parameters, from both ends of the exchange.
+    const EVERY_PARAMETER_ID: [u64; 9] = [10, 11, 12, 13, 14, 15, 16, 17, 18];
+
+    #[test]
+    fn pace_runs_over_every_parameter_set() {
+        for parameter_id in EVERY_PARAMETER_ID {
+            let dh = parameter_id < 8;
+            for mapping_arc in if dh { [0x01, 0x03] } else { [0x02, 0x04] } {
+                // Every cipher, since the nonce's width goes with it and has to be
+                // brought down to the smaller groups' order.
+                for cipher_arc in 1..=4 {
+                    let info = pace_info(mapping_arc, cipher_arc, Some(parameter_id));
+                    if select_pace_info(&[&info]).is_err() {
+                        // The one pair the standard rules out.
+                        assert_eq!((parameter_id, mapping_arc), (10, 0x04));
+                        continue;
+                    }
+                    let password = Password::Can("123456".to_string());
+                    let run = |chip_password, wrong| {
+                        let mut chip = software_chip(chip_password, info.algorithm, wrong);
+                        return do_pace_authentication(&mut chip, &info, &password).map(|_| ());
+                    };
+                    assert!(
+                        run("123456", false).is_ok(),
+                        "{} with {}: {:?}",
+                        info.algorithm,
+                        parameter_id,
+                        run("123456", false)
+                    );
+                    if cipher_arc == 2 {
+                        assert!(matches!(
+                            run("123456", true),
+                            Err(PaceError::AuthenticationFailed)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     /// A chip that stops answering mid-PACE comes back as an exchange error, which
     /// the session tells apart from a wrong password.
     #[test]
@@ -1226,8 +1360,8 @@ mod tests {
     /// Selection skips what we cannot run and takes the first usable entry.
     #[test]
     fn selects_a_supported_variant() {
-        // BrainpoolP512r1 has no Rust implementation, so the second entry wins.
-        let unavailable_curve = pace_info(0x02, 0x02, Some(17));
+        // BrainpoolP192r1 has no Rust implementation, so the second entry wins.
+        let unavailable_curve = pace_info(0x02, 0x02, Some(9));
         let generic = pace_info(0x02, 0x02, Some(13));
         let selected = select_pace_info(&[&unavailable_curve, &generic]).unwrap();
         assert_eq!(selected.algorithm.mapping, Mapping::Generic);
@@ -1271,8 +1405,8 @@ mod tests {
     /// A CAM entry we cannot run must not shadow one we can.
     #[test]
     fn skips_an_unusable_chip_authentication_mapping_entry() {
-        // CAM on BrainpoolP512r1, which has no Rust implementation.
-        let unusable_cam = pace_info(0x06, 0x02, Some(17));
+        // CAM on BrainpoolP192r1, which has no Rust implementation.
+        let unusable_cam = pace_info(0x06, 0x02, Some(9));
         let generic = pace_info(0x02, 0x02, Some(13));
         let selected = select_pace_info(&[&unusable_cam, &generic]).unwrap();
         assert_eq!(selected.algorithm.mapping, Mapping::Generic);
@@ -1282,13 +1416,13 @@ mod tests {
     /// A document offering only variants we lack must say what it wanted.
     #[test]
     fn rejects_a_document_with_only_unsupported_variants() {
-        // BrainpoolP512r1, which has no Rust implementation.
-        let unavailable_curve = pace_info(0x02, 0x02, Some(17));
+        // BrainpoolP192r1, which passauf does not implement.
+        let unavailable_curve = pace_info(0x02, 0x02, Some(9));
         // A parameter ID the standard reserves.
         let reserved = pace_info(0x02, 0x02, Some(5));
         let error = select_pace_info(&[&unavailable_curve, &reserved]).unwrap_err();
         let message = format!("{}", error);
-        assert!(message.contains("BrainpoolP512r1"), "{}", message);
+        assert!(message.contains("BrainpoolP192r1"), "{}", message);
         assert!(message.contains("reserved for future use"), "{}", message);
     }
 
@@ -1318,8 +1452,8 @@ mod tests {
     fn rejects_nist_p224_with_integrated_mapping() {
         let barred = pace_info(0x04, 0x02, Some(10));
         assert!(select_pace_info(&[&barred]).is_err());
-        // It is only barred for that mapping, though it is unsupported anyway.
-        assert!(EcCurve::NistP224.allows_mapping(Mapping::Generic));
+        // It is only barred for that mapping.
+        assert!(select_pace_info(&[&pace_info(0x02, 0x02, Some(10))]).is_ok());
     }
 
     #[test]
