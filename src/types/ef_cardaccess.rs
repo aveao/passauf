@@ -110,6 +110,21 @@ impl DomainParameters {
             _ => None,
         };
     }
+
+    /// The curve these name, in whichever form, if it is one we know.
+    pub fn curve(&self) -> Option<EcCurve> {
+        return match self {
+            DomainParameters::Standardized(parameter_id) => {
+                match crate::pace::domain::from_parameter_id(*parameter_id) {
+                    Some(crate::pace::domain::DomainParameter::Ec(curve)) => Some(curve),
+                    _ => None,
+                }
+            }
+            DomainParameters::NamedCurve(curve) => Some(*curve),
+            DomainParameters::ExplicitEc { curve, .. } => *curve,
+            _ => None,
+        };
+    }
 }
 
 /// PACEDomainParameterInfo and ChipAuthenticationDomainParameterInfo, which

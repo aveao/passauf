@@ -174,6 +174,9 @@ What is checked:
   own after the files have been read. A pass rules out a straight copy of another chip's
   files, but not a chip that publishes a key of its own: nothing checks that key
   was issued, because EF.SOD's signature is not verified.
+- **The chip can sign with its DG15 key**, when the document supports Active
+  Authentication. This runs as well as Chip Authentication, not instead of it.
+  A pass means the same, and has the same limit.
 - **The MRZ's check digits**, recomputed from DG1.
 
 What is **not** checked:
@@ -190,9 +193,8 @@ What is **not** checked:
   p11 sections 4.4.3.5.2 and 6.2.2 require Passive Authentication alongside Chip
   Authentication, so until it exists a pass there cannot show the chip is genuine
   either.
-- **Active Authentication** (DG15) and **Terminal Authentication**. Without
-  Terminal Authentication the EAC-protected data groups, fingerprints (DG3) and
-  iris (DG4), cannot be read at all.
+- **Terminal Authentication**. Without it the EAC-protected data groups,
+  fingerprints (DG3) and iris (DG4), cannot be read at all.
 
 ## Privacy
 

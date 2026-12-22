@@ -42,6 +42,8 @@ pub enum Command {
     GetChallenge = 0x84,
     ExternalAuthentication = 0x82,
     #[cfg(feature = "pace")]
+    InternalAuthenticate = 0x88,
+    #[cfg(feature = "pace")]
     ManageSecurityEnvironment = 0x22,
     #[cfg(feature = "pace")]
     GeneralAuthenticate = 0x86,
@@ -993,6 +995,21 @@ pub fn apdu_general_authenticate(inner_data: Vec<u8>, is_last: bool) -> ApduComm
         data: helpers::encode_ber(&[0x7C], &inner_data),
         // 256, written as a single 0x00, as in the worked examples.
         max_resp_len: 256,
+    };
+}
+
+/// Ask the chip to sign a challenge (ICAO 9303 p11 section 6.1.3)
+///
+/// `extended` is for a signature too long for a short response.
+#[cfg(feature = "pace")]
+pub fn apdu_internal_authenticate(challenge: &[u8], extended: bool) -> ApduCommand {
+    return ApduCommand {
+        cla: 0,
+        ins: Command::InternalAuthenticate as u8,
+        p1: 0,
+        p2: 0,
+        data: challenge.to_vec(),
+        max_resp_len: if extended { MAX_EXTENDED_RESPONSE } else { 256 },
     };
 }
 

@@ -271,6 +271,7 @@ data class DocumentReport(
     val errorKind: String? = null,
     val authentication: AuthenticationReport? = null,
     val chipAuthentication: ChipAuthenticationReport? = null,
+    val activeAuthentication: ActiveAuthenticationReport? = null,
     val integrity: IntegrityReport? = null,
     /**
      * The cryptography the document uses, with algorithm and key size, gathered
@@ -294,6 +295,15 @@ data class AuthenticationReport(
     /** Whether the document offers PACE, whichever of the two was used in the end. */
     val paceOffered: Boolean = false,
     val algorithm: String? = null,
+)
+
+@Serializable
+data class ActiveAuthenticationReport(
+    /** notAttempted, passed, failed or incomplete. */
+    val status: String,
+    /** For a pass: the DG15 key, as in "RSA, 1024-bit". */
+    val key: String? = null,
+    val hash: String? = null,
 )
 
 @Serializable

@@ -334,6 +334,29 @@ impl ChipAuthentication {
     }
 }
 
+/// What Active Authentication established: the chip signing a challenge with the key in
+/// DG15.
+///
+/// It proves what Chip Authentication proves, with a key of its own, and has the same
+/// limit: nothing here checks that the key was issued.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActiveAuthentication {
+    /// The document has no DG15, or this build cannot run it.
+    NotAttempted,
+    /// The chip signed the challenge with the private key for its DG15 key.
+    Passed {
+        /// The key, e.g. "RSA, 1024-bit".
+        key: String,
+        /// The hash the signature used, e.g. "SHA-256".
+        hash: String,
+    },
+    /// The chip's signature is not one the DG15 key made. The chip may not be genuine.
+    Failed,
+    /// The document supports it, but it could not be carried out, which says nothing
+    /// either way. The warnings say why.
+    Incomplete,
+}
+
 /// What holding a file's contents against EF.SOD established.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HashCheck {
@@ -472,6 +495,7 @@ pub struct DocumentRead {
     /// rebuilt from files has no chip behind it and nothing to have authenticated with.
     pub authentication: Option<Authentication>,
     pub chip_authentication: ChipAuthentication,
+    pub active_authentication: ActiveAuthentication,
     /// Every file that was attempted, in the order they were read.
     pub files: Vec<FileRead>,
     pub integrity: Integrity,
@@ -914,18 +938,30 @@ where
 
     // Everything worth having has been read by now, so a chip that drops the session or
     // the connection over this costs nothing.
+    #[cfg_attr(not(feature = "pace"), allow(unused_mut))]
+    let mut active_authentication = ActiveAuthentication::NotAttempted;
     #[cfg(feature = "pace")]
-    if chip_authentication == ChipAuthentication::NotAttempted {
-        let mapping_offered = parsed_card_access.as_ref().is_some_and(|card_access| {
-            card_access.pace_infos().iter().any(|pace_info| {
-                pace_info.algorithm.mapping == crate::pace::oids::Mapping::ChipAuthentication
-            })
-        });
+    {
         // There whenever EF.COM lists it, whether or not reading it worked.
-        if files.iter().any(|file| file.name == "EF.DG14") {
+        let listed = |name: &str| files.iter().any(|file| file.name == name);
+        let mut session_up = true;
+        if chip_authentication == ChipAuthentication::NotAttempted && listed("EF.DG14") {
             progress(Progress::CheckingChip);
-            chip_authentication =
+            let mapping_offered = parsed_card_access.as_ref().is_some_and(|card_access| {
+                card_access.pace_infos().iter().any(|pace_info| {
+                    pace_info.algorithm.mapping == crate::pace::oids::Mapping::ChipAuthentication
+                })
+            });
+            (chip_authentication, session_up) =
                 run_chip_authentication(smartcard, &mut sm, &files, mapping_offered, &mut warnings);
+        }
+        // Whatever the other established: it is another key and another protocol. It goes
+        // second because a long signature is the likelier of the two to be more than the
+        // reader can carry.
+        if listed("EF.DG15") {
+            progress(Progress::CheckingChip);
+            active_authentication =
+                run_active_authentication(smartcard, &mut sm, session_up, &files, &mut warnings);
         }
     }
 
@@ -950,6 +986,7 @@ where
     return Ok(DocumentRead {
         authentication: Some(authentication),
         chip_authentication,
+        active_authentication,
         files,
         integrity,
         card_access_check,
@@ -1098,6 +1135,7 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
     return DocumentRead {
         authentication: None,
         chip_authentication: ChipAuthentication::NotAttempted,
+        active_authentication: ActiveAuthentication::NotAttempted,
         files: reads,
         integrity,
         card_access_check,
@@ -1346,7 +1384,7 @@ fn not_vouched_for(name: &str, hash: &HashCheck) -> String {
 /// Run Chip Authentication on its own, with the key in DG14.
 ///
 /// Never an error: by now the document has been read, and what goes wrong here takes
-/// nothing away from that.
+/// nothing away from that. Also returns whether the session is still up afterwards.
 #[cfg(feature = "pace")]
 fn run_chip_authentication<S>(
     smartcard: &mut Box<S>,
@@ -1354,7 +1392,7 @@ fn run_chip_authentication<S>(
     files: &[FileRead],
     mapping_offered: bool,
     warnings: &mut Vec<String>,
-) -> ChipAuthentication
+) -> (ChipAuthentication, bool)
 where
     S: Smartcard + ?Sized,
 {
@@ -1377,16 +1415,16 @@ where
              supports was not run."
                 .to_string(),
         );
-        return ChipAuthentication::Incomplete;
+        return (ChipAuthentication::Incomplete, true);
     };
     let variant = match chip_authentication::offer(&dg14.security_infos, mapping_offered) {
-        Offer::None => return ChipAuthentication::NotAttempted,
+        Offer::None => return (ChipAuthentication::NotAttempted, true),
         Offer::Unsupported(reason) => {
             warn_that(format!(
                 "The document supports Chip Authentication, but {}, so it was not run.",
                 reason
             ));
-            return ChipAuthentication::Incomplete;
+            return (ChipAuthentication::Incomplete, true);
         }
         Offer::Usable(variant) => variant,
     };
@@ -1397,7 +1435,7 @@ where
              is unverified.",
             not_vouched_for("DG14", hash)
         ));
-        return ChipAuthentication::Incomplete;
+        return (ChipAuthentication::Incomplete, true);
     }
 
     info!("<d>Starting Chip Authentication</>");
@@ -1412,18 +1450,19 @@ where
                 "<d>Note: without Passive Authentication that key itself is unverified, so this \
                  does not prove the document is genuine.</>"
             );
-            return ChipAuthentication::Passed {
+            let passed = ChipAuthentication::Passed {
                 method: ChipAuthenticationMethod::Standalone,
                 source: "DG14".to_string(),
                 curve: variant.curve.to_string(),
             };
+            return (passed, true);
         }
         Err(Failure::NotProven(reason)) => {
             warn_that(format!(
                 "Chip Authentication FAILED: {}. The chip may not be genuine.",
                 reason
             ));
-            return ChipAuthentication::Failed;
+            return (ChipAuthentication::Failed, false);
         }
         Err(Failure::Refused(status)) => {
             warn_that(format!(
@@ -1433,14 +1472,120 @@ where
                 status,
                 iso7816::status_text(status)
             ));
-            return ChipAuthentication::Incomplete;
+            return (ChipAuthentication::Incomplete, true);
         }
         Err(Failure::Interrupted(error)) => {
             warn_that(format!(
                 "Chip Authentication was cut short, so the chip's genuineness is unverified. {}",
                 error
             ));
-            return ChipAuthentication::Incomplete;
+            return (ChipAuthentication::Incomplete, false);
+        }
+    }
+}
+
+/// Run Active Authentication with the key in DG15.
+///
+/// Never an error, for the same reason as [`run_chip_authentication`].
+#[cfg(feature = "pace")]
+fn run_active_authentication<S>(
+    smartcard: &mut Box<S>,
+    sm: &mut SecureMessaging,
+    session_up: bool,
+    files: &[FileRead],
+    warnings: &mut Vec<String>,
+) -> ActiveAuthentication
+where
+    S: Smartcard + ?Sized,
+{
+    use crate::active_authentication::{self, Failure, Key};
+    use crate::dg_parsers::public_keys::describe_public_key;
+
+    let mut incomplete = |warning: String| {
+        warn!("{}", warning);
+        warnings.push(warning);
+        return ActiveAuthentication::Incomplete;
+    };
+
+    let dg15 = files.iter().find_map(|file| match &file.parsed {
+        Some(ParsedDataGroup::EFDG15(dg15)) => Some((dg15, &file.hash)),
+        _ => None,
+    });
+    let Some((dg15, hash)) = dg15 else {
+        return incomplete(
+            "The document lists DG15 but it could not be read, so Active Authentication was \
+             not run."
+                .to_string(),
+        );
+    };
+    let key = match Key::from_public_key(&dg15.public_key) {
+        Ok(key) => key,
+        Err(reason) => {
+            return incomplete(format!(
+                "The document supports Active Authentication, but {}, so it was not run.",
+                reason
+            ))
+        }
+    };
+    if *hash != HashCheck::Matches {
+        return incomplete(format!(
+            "{}, so Active Authentication was not run with its key and shows nothing about \
+             the chip.",
+            not_vouched_for("DG15", hash)
+        ));
+    }
+    if !session_up {
+        return incomplete(
+            "Active Authentication was not run, because the session with the document ended \
+             during Chip Authentication."
+                .to_string(),
+        );
+    }
+
+    info!("<d>Starting Active Authentication</>");
+    match active_authentication::run(smartcard, sm, &key) {
+        Ok(signature_hash) => {
+            let description = describe_public_key(&dg15.public_key);
+            info!(
+                "<green>Active Authentication passed</> (the chip signed a challenge with its \
+                 DG15 key, {}).",
+                helpers::for_terminal(&description)
+            );
+            info!(
+                "<d>Note: without Passive Authentication that key itself is unverified, so this \
+                 does not prove the document is genuine.</>"
+            );
+            return ActiveAuthentication::Passed {
+                key: description,
+                hash: signature_hash.to_string(),
+            };
+        }
+        Err(Failure::NotProven) => {
+            let warning = "Active Authentication FAILED: the chip's signature was not made with \
+                           the key in DG15. The chip may not be genuine."
+                .to_string();
+            warn!("{}", warning);
+            warnings.push(warning);
+            return ActiveAuthentication::Failed;
+        }
+        Err(Failure::Refused(status)) => {
+            return incomplete(format!(
+                "The document publishes an Active Authentication key, but its chip refused to \
+                 sign ({:04X}, {}). That can be a quirk of the chip, but a copy without the \
+                 private key could do the same.",
+                status,
+                iso7816::status_text(status)
+            ))
+        }
+        Err(Failure::Interrupted(error)) => {
+            let mut warning = format!("Active Authentication was cut short. {}", error);
+            if key.needs_extended_length(sm.algorithm) {
+                warning.push_str(
+                    " Its signature needs an extended length response, which not every reader \
+                     can receive.",
+                );
+            }
+            return incomplete(warning);
         }
     }
 }
@@ -2429,6 +2574,7 @@ mod card_access_tests {
 #[cfg(all(test, feature = "pace"))]
 mod chip_check_tests {
     use super::*;
+    use crate::icao9303::DocumentHashAlgorithm;
     use crate::pace::domain::EcCurve;
     use crate::test_document::{
         chip_authentication_info, chip_authentication_key, dg14, key_pair, ChipKey, Document,
@@ -2582,5 +2728,83 @@ mod chip_check_tests {
         let (read, _) = read(Document::with_data_groups(&[]));
         assert_eq!(read.chip_authentication, ChipAuthentication::NotAttempted);
         assert!(read.warnings.iter().all(|w| !w.contains("Chip Auth")));
+    }
+
+    /// The same document, with a DG15 and a chip that signs for it.
+    fn with_dg15(mut document: Document, dg15: Vec<u8>) -> Document {
+        let dg14 = document.files.remove(&0x010E).unwrap();
+        let mut both = Document::with_data_groups(&[(14, dg14), (15, dg15)]);
+        both.chip_key = document.chip_key.take();
+        return both;
+    }
+
+    /// Both checks run, and the second one over the session the first one set up.
+    #[test]
+    fn chip_and_active_authentication_both_run() {
+        use crate::active_authentication::tests::{ec_chip, rsa_chip};
+        for cipher_arc in [TDES, AES_128] {
+            for ((dg15, signer), key, hash) in [
+                (
+                    rsa_chip(1024, DocumentHashAlgorithm::Sha1),
+                    "RSA, 1024-bit",
+                    "SHA-1",
+                ),
+                (
+                    rsa_chip(2048, DocumentHashAlgorithm::Sha256),
+                    "RSA, 2048-bit",
+                    "SHA-256",
+                ),
+                (ec_chip(), "EC, NIST P-256 (named curve)", "SHA-256"),
+            ] {
+                let mut document = with_dg15(genuine(cipher_arc, None), dg15);
+                document.signer = Some(signer);
+                let (read, _) = read(document);
+                assert_eq!(read.chip_authentication, passed());
+                let ActiveAuthentication::Passed { key: k, hash: h } = &read.active_authentication
+                else {
+                    panic!("{:?}, {:?}", read.active_authentication, read.warnings);
+                };
+                assert_eq!((k.as_str(), h.as_str()), (key, hash));
+            }
+        }
+    }
+
+    #[test]
+    fn a_chip_that_signs_with_another_key_fails() {
+        use crate::active_authentication::tests::ec_chip;
+        let mut document = Document::with_data_groups(&[(15, ec_chip().0)]);
+        document.signer = Some(ec_chip().1);
+        let (read, _) = read(document);
+        assert_eq!(read.active_authentication, ActiveAuthentication::Failed);
+        assert_eq!(read.chip_authentication, ChipAuthentication::NotAttempted);
+        assert_eq!(read.integrity.checked, vec![15]);
+    }
+
+    #[test]
+    fn active_authentication_that_cannot_run_is_inconclusive() {
+        use crate::active_authentication::tests::ec_chip;
+        let refusing = Document::with_data_groups(&[(15, ec_chip().0)]);
+        let mut swapped = Document::with_data_groups(&[(15, ec_chip().0)]);
+        let (dg15, signer) = ec_chip();
+        swapped.files.insert(0x010F, dg15);
+        swapped.signer = Some(signer);
+        // Fails Chip Authentication, which takes the session with it.
+        let (dg15, signer) = ec_chip();
+        let mut ended = with_dg15(genuine(AES_128, None), dg15);
+        ended.chip_key.as_mut().unwrap().secret = key_pair(EcCurve::BrainpoolP256r1).0;
+        ended.signer = Some(signer);
+        for (document, reason) in [
+            (refusing, "refused to sign"),
+            (swapped, "does not match its hash"),
+            (ended, "session with the document ended"),
+        ] {
+            let (read, _) = read(document);
+            assert_eq!(read.active_authentication, ActiveAuthentication::Incomplete);
+            assert!(
+                read.warnings.iter().any(|w| w.contains(reason)),
+                "{:?}",
+                read.warnings
+            );
+        }
     }
 }

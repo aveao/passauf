@@ -12,16 +12,14 @@ use simplelog::{debug, trace, warn};
 
 use crate::helpers;
 use crate::iso7816::{self, ExchangeError};
-use crate::pace::domain::{self, DomainParameter, EcCurve};
+use crate::pace::domain::EcCurve;
 use crate::pace::oids::KeyAgreement;
 use crate::pace::{dh, ecdh};
 use crate::secure_messaging::{kdf, SecureMessaging, SmAlgorithm};
 use crate::smartcard_abstractions::Smartcard;
 use crate::types::{
     self,
-    ef_cardaccess::{
-        ChipAuthenticationPublicKeyInfo, DomainParameters, SecurityInfo, SecurityInfoContent,
-    },
+    ef_cardaccess::{ChipAuthenticationPublicKeyInfo, SecurityInfo, SecurityInfoContent},
 };
 
 /// id-CA, `0.4.0.127.0.7.2.2.3`. The key agreement and the cipher each add an arc.
@@ -91,16 +89,7 @@ fn usable_curve(key: &ChipAuthenticationPublicKeyInfo) -> Result<EcCurve, String
     if key.key_agreement == KeyAgreement::Dh {
         return Err("its key is for DH, and passauf only runs it with ECDH".to_string());
     }
-    let curve = match &key.domain_parameters {
-        DomainParameters::Standardized(id) => match domain::from_parameter_id(*id) {
-            Some(DomainParameter::Ec(curve)) => Some(curve),
-            _ => None,
-        },
-        DomainParameters::NamedCurve(curve) => Some(*curve),
-        DomainParameters::ExplicitEc { curve, .. } => *curve,
-        _ => None,
-    };
-    let Some(curve) = curve else {
+    let Some(curve) = key.domain_parameters.curve() else {
         return Err("its key is on a curve passauf does not recognise".to_string());
     };
     let Some(ops) = ecdh::ops_for(curve) else {

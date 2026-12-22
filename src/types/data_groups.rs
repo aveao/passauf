@@ -35,7 +35,7 @@ pub static DATA_GROUPS: [DataGroup; 22] = [
         tag: 0xff,
         dg_num: 0,
         file_id: 0x011D,
-        description: "SecurityInfos for Chip Authentication Mapping (PACE)",
+        description: "SecurityInfos for PACE and Chip Authentication",
         pace_only: true,
         eac_only: false,
         in_lds1: false,

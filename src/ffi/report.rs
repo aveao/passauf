@@ -11,8 +11,8 @@ use serde::Serialize;
 use crate::dg_parsers::helpers as dg_helpers;
 use crate::dg_parsers::helpers::DateKind;
 use crate::session::{
-    self, Authentication, CardAccessCheck, ChipAuthentication, ChipAuthenticationMethod,
-    DocumentRead, FileRead, HashCheck, Integrity,
+    self, ActiveAuthentication, Authentication, CardAccessCheck, ChipAuthentication,
+    ChipAuthenticationMethod, DocumentRead, FileRead, HashCheck, Integrity,
 };
 use crate::types::{self, ParsedDataGroup};
 
@@ -35,6 +35,8 @@ pub struct Report {
     pub authentication: Option<AuthenticationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chip_authentication: Option<ChipAuthenticationReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_authentication: Option<ActiveAuthenticationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integrity: Option<IntegrityReport>,
     /// Every cryptographic mechanism the document uses, with algorithm and key
@@ -76,6 +78,19 @@ pub struct AuthenticationReport {
     /// The PACE variant that ran, when it was PACE.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub algorithm: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveAuthenticationReport {
+    /// "notAttempted", "passed", "failed" or "incomplete".
+    pub status: String,
+    /// The DG15 key that was checked, e.g. "RSA, 1024-bit". Only for a pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The hash the chip signed with, e.g. "SHA-256". Only for a pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -267,6 +282,10 @@ pub fn build(read: &DocumentRead, log: Vec<String>) -> Report {
             .authentication
             .as_ref()
             .map(|_| chip_authentication(&read.chip_authentication, pace_offered(read, true))),
+        active_authentication: read
+            .authentication
+            .as_ref()
+            .map(|_| active_authentication(&read.active_authentication)),
         integrity: Some(integrity(&read.integrity)),
         cryptography: cryptography(read),
         card_access_check: card_access_check(&read.card_access_check),
@@ -312,6 +331,24 @@ fn authentication(authentication: &Authentication, pace_offered: bool) -> Authen
             pace_offered,
             algorithm: None,
         },
+    };
+}
+
+fn active_authentication(
+    active_authentication: &ActiveAuthentication,
+) -> ActiveAuthenticationReport {
+    let (status, key, hash) = match active_authentication {
+        ActiveAuthentication::NotAttempted => ("notAttempted", None, None),
+        ActiveAuthentication::Passed { key, hash } => {
+            ("passed", Some(key.clone()), Some(hash.clone()))
+        }
+        ActiveAuthentication::Failed => ("failed", None, None),
+        ActiveAuthentication::Incomplete => ("incomplete", None, None),
+    };
+    return ActiveAuthenticationReport {
+        status: status.to_string(),
+        key,
+        hash,
     };
 }
 
@@ -1045,6 +1082,7 @@ mod tests {
         assert!(json.contains("\"checked\":[1]"), "{}", json);
         // No session, so no Chip Authentication result either, not "not attempted".
         assert!(!json.contains("\"chipAuthentication\""), "{}", json);
+        assert!(!json.contains("\"activeAuthentication\""), "{}", json);
         assert!(!json.contains("\"authentication\""), "{}", json);
     }
 
@@ -1091,6 +1129,11 @@ mod tests {
                 offered: true,
                 source: Some("EF.CardSecurity".to_string()),
                 curve: Some("brainpoolP256r1".to_string()),
+            }),
+            active_authentication: Some(ActiveAuthenticationReport {
+                status: "passed".to_string(),
+                key: Some("RSA, 1024-bit".to_string()),
+                hash: Some("SHA-256".to_string()),
             }),
             integrity: Some(IntegrityReport {
                 security_object_read: true,
@@ -1146,6 +1189,7 @@ mod tests {
             "\"paceOffered\"",
             "\"chipAuthentication\"",
             "\"offered\"",
+            "\"activeAuthentication\":{\"status\":\"passed\",\"key\":\"RSA, 1024-bit\",\"hash\":\"SHA-256\"}",
             "\"method\":\"mapping\"",
             "\"integrity\"",
             "\"securityObjectRead\"",

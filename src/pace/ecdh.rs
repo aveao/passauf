@@ -8,7 +8,9 @@
 //! that PACE puts on the wire, and scalars as big-endian bytes, which keeps the
 //! trait free of curve-specific types.
 
-use elliptic_curve::array::Array;
+use ecdsa::hazmat::verify_prehashed;
+use ecdsa::{EcdsaCurve, Signature, SignatureSize};
+use elliptic_curve::array::{Array, ArraySize};
 use elliptic_curve::group::Group;
 use elliptic_curve::ops::Reduce;
 use elliptic_curve::point::AffineCoordinates;
@@ -54,6 +56,9 @@ pub trait EcCurveOps {
 
     /// Whether a SEC1 encoded point is a valid, non-identity curve point.
     fn validate_point(&self, point: &[u8]) -> bool;
+
+    /// Check an ECDSA signature, r and s side by side, over a digest.
+    fn verify_ecdsa(&self, point: &[u8], digest: &[u8], signature: &[u8]) -> bool;
 }
 
 /// Carries a curve type so it can be handed around as a trait object.
@@ -123,7 +128,11 @@ impl<C: CurveArithmetic> CurveOps<C> {
     }
 }
 
-impl<C: CurveArithmetic> EcCurveOps for CurveOps<C> {
+impl<C> EcCurveOps for CurveOps<C>
+where
+    C: EcdsaCurve + CurveArithmetic,
+    SignatureSize<C>: ArraySize,
+{
     fn field_size(&self) -> usize {
         return Self::field_size();
     }
@@ -181,6 +190,16 @@ impl<C: CurveArithmetic> EcCurveOps for CurveOps<C> {
 
     fn validate_point(&self, point: &[u8]) -> bool {
         return Self::decode_point(point).is_some();
+    }
+
+    fn verify_ecdsa(&self, point: &[u8], digest: &[u8], signature: &[u8]) -> bool {
+        let Some(point) = Self::decode_point(point) else {
+            return false;
+        };
+        let Ok(signature) = Signature::<C>::from_slice(signature) else {
+            return false;
+        };
+        return verify_prehashed::<C>(&point, digest, &signature).is_ok();
     }
 }
 

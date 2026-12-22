@@ -161,6 +161,12 @@ A document that does not offer PACE-CAM can still support Chip Authentication on
 - 3DES, AES-128, AES-192 and AES-256 are supported, preferring AES. Only ECDH is, on the curves listed above; a document whose key is for DH or on another curve is reported as such.
 - A chip that refuses to take part is reported as inconclusive rather than failed. It may be a quirk of the chip, but a copy could do the same.
 
+### Active Authentication
+
+Documents with a key in **DG15** are also asked to sign a random challenge with it (ICAO 9303 part 11, section 6.1). This runs as well as CAM or Chip Authentication, since it is a different key and a different protocol, and the same rules apply: the key is only used when DG15 matches its hash in `EF.SOD`, a refusal is inconclusive, and a pass does not show that the key was ever issued to a real document.
+
+RSA (ISO/IEC 9796-2 scheme 1, with SHA-1 or SHA-2) and ECDSA on the curves listed above are supported. An RSA key over about 1800 bits has a signature too long for a short APDU, so it is asked for with an extended length one, which the reader has to support too.
+
 ### Also not implemented
 
 - Explicit (non-standardized) domain parameters carried in a `PACEDomainParameterInfo`. Documents that use these are rejected with an explanation rather than guessed at.
@@ -180,7 +186,7 @@ Closing that gap means verifying `EF.SOD`'s CMS signature against the Document S
 
 ### Testing
 
-The PACE implementation is checked against the worked examples in ICAO 9303 part 11: Appendix G.1 (ECDH Generic Mapping on BrainpoolP256r1 with AES-128), G.2 (DH Generic Mapping in the 1024-bit MODP group), H.1 (Integrated Mapping) and I (Chip Authentication Mapping). Every intermediate value the appendices publish is asserted, including the mapped generators, shared secrets, session keys and authentication tokens, so `cargo test` covers the cryptography without needing a document or a reader.
+The PACE and Active Authentication implementations are checked against the worked examples in ICAO 9303 part 11: Appendix F (Active Authentication with RSA, from the decrypted signature on, as it gives no public key), G.1 (ECDH Generic Mapping on BrainpoolP256r1 with AES-128), G.2 (DH Generic Mapping in the 1024-bit MODP group), H.1 (Integrated Mapping) and I (Chip Authentication Mapping). Every intermediate value the appendices publish is asserted, including the mapped generators, shared secrets, session keys and authentication tokens, so `cargo test` covers the cryptography without needing a document or a reader. ICAO has no worked example for Chip Authentication, so that is tested by reading a document in software that plays the chip's part, both genuine and as a copy without the private key.
 
 Two things in those appendices are worth knowing if you compare against them yourself:
 

@@ -723,6 +723,7 @@ dependencies = [
  "cmac",
  "crypto-bigint",
  "des",
+ "ecdsa",
  "elliptic-curve",
  "hayro-jpeg2000",
  "iso7816-tlv",

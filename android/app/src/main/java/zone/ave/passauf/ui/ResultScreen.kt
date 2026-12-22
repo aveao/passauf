@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import zone.ave.passauf.CryptographyEntry
 import zone.ave.passauf.Detail
 import zone.ave.passauf.DocumentDetails
+import zone.ave.passauf.ActiveAuthenticationReport
 import zone.ave.passauf.DocumentReport
 import zone.ave.passauf.FileReport
 import zone.ave.passauf.KeyKind
@@ -448,6 +449,7 @@ private fun IdentityCard(
             // what it means; this is so it can be read without scrolling.
             DetailRow("Read with", accessSummary(report))
             DetailRow("Chip Authentication", chipAuthenticationSummary(report))
+            DetailRow("Active Authentication", activeAuthenticationSummary(report))
 
             // Only when the name above came out of DG11, in which case the zone's copy
             // of it is worth having too: it is truncated to fit and transliterated into
@@ -615,9 +617,9 @@ private fun ValidationCard(report: DocumentReport) {
                     CheckRow(
                         icon = Icons.AutoMirrored.Filled.Help,
                         tint = StatusColors.unknown,
-                        title = "Chip Authentication not available",
-                        detail = "It runs while the chip is being read, and a saved read " +
-                            "holds the files, not that session, so there is no result to show.",
+                        title = "Chip and Active Authentication not available",
+                        detail = "They run while the chip is being read, and a saved read " +
+                            "holds the files, not that session, so there are no results to show.",
                     )
                 } else {
                     CheckRow(
@@ -634,6 +636,12 @@ private fun ValidationCard(report: DocumentReport) {
                         },
                     )
                 }
+            }
+
+            // Without a session there was nothing to run it over, which the row above has
+            // just said for both.
+            if (report.authentication != null) {
+                ActiveAuthenticationRow(report.activeAuthentication)
             }
 
             val integrity = report.integrity
@@ -744,6 +752,40 @@ private fun ValidationCard(report: DocumentReport) {
                     "validation is still to come.",
             )
         }
+    }
+}
+
+@Composable
+private fun ActiveAuthenticationRow(active: ActiveAuthenticationReport?) {
+    when (active?.status) {
+        "passed" -> CheckRow(
+            icon = Icons.Default.CheckCircle,
+            tint = StatusColors.good,
+            title = "Active Authentication passed" + (active.key?.let { " with $it" } ?: ""),
+            detail = "The chip signed a random challenge with the private key for the key in " +
+                "DG15, so it is not a straight copy of another chip's files. As with Chip " +
+                "Authentication, nothing checks that key was issued.",
+        )
+        "failed" -> CheckRow(
+            icon = Icons.Default.Cancel,
+            tint = StatusColors.bad,
+            title = "Active Authentication failed",
+            detail = "The chip's signature was not made with the key in DG15. The chip may " +
+                "not be genuine.",
+        )
+        "incomplete" -> CheckRow(
+            icon = Icons.AutoMirrored.Filled.Help,
+            tint = StatusColors.unknown,
+            title = "Active Authentication incomplete",
+            detail = "The check could not be carried out, so it says nothing about the chip " +
+                "either way. The warnings above say why.",
+        )
+        else -> CheckRow(
+            icon = Icons.AutoMirrored.Filled.Help,
+            tint = StatusColors.unknown,
+            title = "Active Authentication not attempted",
+            detail = "This document does not list a key for it.",
+        )
     }
 }
 
@@ -1236,6 +1278,20 @@ private fun chipAuthenticationSummary(report: DocumentReport): String {
         "noKeyAvailable" -> "Ran, but there was no usable key to check"
         "incomplete" -> "Could not be completed"
         else -> if (chip.offered) "Offered, but not used" else "Not offered by this document"
+    }
+}
+
+/** Whether the chip signed a challenge, and with what, in one line. */
+private fun activeAuthenticationSummary(report: DocumentReport): String {
+    if (report.authentication == null) {
+        return "Not kept in a saved read"
+    }
+    val active = report.activeAuthentication ?: return "Not attempted"
+    return when (active.status) {
+        "passed" -> listOfNotNull("Passed", active.key, active.hash).joinToString(" · ")
+        "failed" -> "Failed — the signature is not from the key in DG15"
+        "incomplete" -> "Could not be completed"
+        else -> "Not offered by this document"
     }
 }
 

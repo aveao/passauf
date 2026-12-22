@@ -80,6 +80,10 @@ class WireFormatTest {
         assertEquals("brainpoolP256r1", report.chipAuthentication?.curve)
         assertEquals("EF.CardSecurity", report.chipAuthentication?.source)
 
+        assertEquals("passed", report.activeAuthentication?.status)
+        assertEquals("RSA, 1024-bit", report.activeAuthentication?.key)
+        assertEquals("SHA-256", report.activeAuthentication?.hash)
+
         assertEquals(true, report.integrity?.securityObjectRead)
         assertEquals("SHA-256", report.integrity?.hashAlgorithm)
         assertEquals(listOf(1L, 2L), report.integrity?.checked)
@@ -174,6 +178,7 @@ class WireFormatTest {
              "authentication":{"method":"PACE","paceOffered":true,"algorithm":"PACE-ECDH-CAM-AES-CBC-CMAC-256"},
              "chipAuthentication":{"status":"passed","method":"mapping","offered":true,"source":"EF.CardSecurity",
                                    "curve":"brainpoolP256r1"},
+             "activeAuthentication":{"status":"passed","key":"RSA, 1024-bit","hash":"SHA-256"},
              "integrity":{"securityObjectRead":true,"hashAlgorithm":"SHA-256","consistent":true,
                           "checked":[1,2],"mismatched":[],"unchecked":[],"uncovered":[],"missingFromEfCom":[]},
              "cryptography":[{"mechanism":"PACE","description":"PACE-ECDH-Generic Mapping with AES-CBC-CMAC-128 on BrainpoolP256r1 (domain parameter 13)","source":"EF.CardAccess"}],

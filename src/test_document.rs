@@ -39,6 +39,8 @@ pub struct Document {
     /// By file ID.
     pub files: HashMap<u16, Vec<u8>>,
     pub chip_key: Option<ChipKey>,
+    /// Signs a challenge, for a chip that knows INTERNAL AUTHENTICATE.
+    pub signer: Option<Box<dyn Fn(&[u8]) -> Vec<u8>>>,
     /// Stop answering, as a document taken away does, once this instruction arrives.
     pub vanishes_at: Option<u8>,
     /// Every command received, as its header and its data in the clear.
@@ -239,6 +241,10 @@ impl Document {
             }
             (0x84, _, _) => return (RND_IC.to_vec(), OK),
             (0x82, _, _) => return self.external_authenticate(data),
+            (0x88, 0x00, 0x00) => match &self.signer {
+                Some(signer) => return (signer(data), OK),
+                None => return (vec![], 0x6D00),
+            },
             // MSE:Set KAT
             (0x22, 0x41, 0xA6) => match &self.chip_key {
                 Some(key) if key.knows_set_kat => {

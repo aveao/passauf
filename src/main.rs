@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use passauf::session::{
-    self, AccessKey, Authentication, ChipAuthentication, ReadOptions, SessionError,
+    self, AccessKey, ActiveAuthentication, Authentication, ChipAuthentication, ReadOptions,
+    SessionError,
 };
 use passauf::smartcard_abstractions::ReaderInterface;
 use passauf::types::MRZ;
@@ -314,6 +315,16 @@ fn main() -> ExitCode {
         ChipAuthentication::NoKeyAvailable
         | ChipAuthentication::Incomplete
         | ChipAuthentication::NotAttempted => {}
+    }
+    match &result.active_authentication {
+        ActiveAuthentication::Passed { key, hash } => info!(
+            "<green>Active Authentication passed</> with the DG15 key ({}, {}).",
+            passauf::helpers::for_terminal(key),
+            hash
+        ),
+        ActiveAuthentication::Failed => error!("<red>Active Authentication failed.</>"),
+        // As above.
+        ActiveAuthentication::Incomplete | ActiveAuthentication::NotAttempted => {}
     }
 
     print_integrity_summary(&result.integrity);

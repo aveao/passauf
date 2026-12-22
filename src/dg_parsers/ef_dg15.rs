@@ -1,9 +1,8 @@
 //! EF.DG15, the Active Authentication public key (ICAO 9303 p10 section 4.7.15)
 //!
 //! DG15 is a SubjectPublicKeyInfo under tag 0x6F: the key the chip signs an
-//! inspection system's challenge with when Active Authentication runs. passauf
-//! does not run it, but the key's algorithm and size say how strong a clone
-//! check the document offers.
+//! inspection system's challenge with when Active Authentication runs. Its
+//! algorithm and size say how strong a clone check the document offers.
 
 use iso7816_tlv::ber;
 #[cfg(feature = "cli")]

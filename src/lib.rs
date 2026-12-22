@@ -8,13 +8,16 @@
 //! - [`iso7816`] builds and exchanges APDUs, [`secure_messaging`] wraps them
 //!   once a session exists.
 //! - [`icao9303`] and [`pace`] establish that session, with BAC and PACE.
-//! - [`chip_authentication`] checks that the chip is not a copy, once it has been read.
+//! - [`chip_authentication`] and [`active_authentication`] check that the chip is not a
+//!   copy, once it has been read.
 //! - [`dg_parsers`] turns the files that come back into the types in [`types`].
 //! - [`session`] drives all of the above and hands back a [`session::DocumentRead`].
 //!
 //! [`session::read_document`] is the whole thing in one call, and is what both
 //! the CLI and the Android app use.
 
+#[cfg(feature = "pace")]
+pub mod active_authentication;
 #[cfg(feature = "pace")]
 pub mod chip_authentication;
 pub mod dg_parsers;
