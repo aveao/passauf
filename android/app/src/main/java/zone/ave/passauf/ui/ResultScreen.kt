@@ -167,10 +167,14 @@ fun ResultScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (!report.ok) {
-            item { FailureCard(report, keyKind, tagLost, onRetry, onDone) }
-        }
-
-        if (imported) {
+            item {
+                if (imported) {
+                    ImportFailureCard(report, onDone)
+                } else {
+                    FailureCard(report, keyKind, tagLost, onRetry, onDone)
+                }
+            }
+        } else if (imported) {
             item { ImportedCard() }
         }
 
@@ -379,6 +383,27 @@ private fun FailureCard(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** A saved read that would not open, where there is no document to hold still. */
+@Composable
+private fun ImportFailureCard(report: DocumentReport, onBack: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Could not open the saved read", style = MaterialTheme.typography.titleMedium)
+            Text(
+                report.error ?: "No reason given.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                Text("Go back")
             }
         }
     }
