@@ -99,19 +99,29 @@ object Exporting {
      * Streamed rather than assembled first: a read with images in it runs to megabytes,
      * and there is no reason for a second copy of a passport to exist in memory or in
      * the cache while this happens.
+     *
+     * All of the files or none of them: the system may clear the cache under storage
+     * pressure, and an archive that came up short without a word would be found out
+     * when it is too late to save it again.
      */
     fun zipInto(context: Context, target: Uri, files: List<File>) {
+        requireAllPresent(files)
         open(context, target).use { sink ->
             ZipOutputStream(sink.buffered()).use { zip ->
                 for (file in files) {
-                    if (!file.exists()) {
-                        continue
-                    }
                     zip.putNextEntry(ZipEntry(file.name))
                     file.inputStream().use { source -> source.copyTo(zip) }
                     zip.closeEntry()
                 }
             }
+        }
+    }
+
+    /** Throws if any of these files is gone. */
+    internal fun requireAllPresent(files: List<File>) {
+        val missing = files.count { !it.exists() }
+        if (missing > 0) {
+            throw IOException("$missing of ${files.size} files are no longer on this phone.")
         }
     }
 

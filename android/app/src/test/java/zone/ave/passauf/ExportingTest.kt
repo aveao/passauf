@@ -4,6 +4,7 @@ import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 /**
@@ -81,6 +82,21 @@ class ExportingTest {
         val name = Exporting.singleFileName(file, "L898902C3", day)
         assertEquals("passauf-L898-2026-08-05-EF_DG2-pic1-NEVER-SHARE.jpeg", name)
         assertFalse(name.contains("902C"), "the whole document number is in the filename")
+    }
+
+    /** An archive with files left out must not be reported as saved. */
+    @Test
+    fun a_file_that_is_gone_fails_the_export() {
+        val present = java.io.File.createTempFile("passauf", ".bin")
+        try {
+            Exporting.requireAllPresent(listOf(present))
+            val error = assertFailsWith<java.io.IOException> {
+                Exporting.requireAllPresent(listOf(present, java.io.File("/nowhere/EF_DG2.bin")))
+            }
+            assertEquals("1 of 2 files are no longer on this phone.", error.message)
+        } finally {
+            present.delete()
+        }
     }
 
     @Test
