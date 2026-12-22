@@ -47,6 +47,9 @@ pub enum Command {
     GeneralAuthenticate = 0x86,
 }
 
+/// The longest response an extended length command can ask for, written as Le 0000.
+pub const MAX_EXTENDED_RESPONSE: u32 = 65_536;
+
 /// Marks a command as one link of a chain (ISO/IEC 7816-4 section 5.1.1).
 ///
 /// PACE requires every GENERAL AUTHENTICATE but the last to set this.
@@ -182,7 +185,7 @@ pub struct ApduCommand {
     pub p1: u8,            // parameter 1
     pub p2: u8,            // parameter 2
     pub data: Vec<u8>,     // data
-    pub max_resp_len: u16, // aka le
+    pub max_resp_len: u32, // aka le, up to MAX_EXTENDED_RESPONSE
 }
 
 impl ApduCommand {
@@ -194,8 +197,9 @@ impl ApduCommand {
     /// well. Both are big-endian.
     ///
     /// An Le of 0 means no response data is expected and the field is left out.
-    /// In the short form an Le of 256 is written as a single 0x00.
-    fn get_length_fields(data_len: usize, max_resp_len: u16) -> (Vec<u8>, Vec<u8>) {
+    /// In the short form an Le of 256 is written as a single 0x00, and in the
+    /// extended form one of 65 536 as two.
+    fn get_length_fields(data_len: usize, max_resp_len: u32) -> (Vec<u8>, Vec<u8>) {
         let extended = data_len > 255 || max_resp_len > 256;
 
         if !extended {
@@ -262,8 +266,11 @@ impl ApduCommand {
 
         // Le: length of expected response
         // DO'97' carries the original Le, in the form it would have taken in
-        // an unsecured command.
-        let (_, base_le) = Self::get_length_fields(0, self.max_resp_len);
+        // an unsecured command, less the 0x00 that only marks one as extended.
+        let base_le = match Self::get_length_fields(0, self.max_resp_len) {
+            (_, le) if le.len() == 3 => le[1..].to_vec(),
+            (_, le) => le,
+        };
         let cmd = vec![cla, self.ins, self.p1, self.p2];
         let padded_cmd = sm.pad(&cmd);
         debug!("padded_cmd: {:02x?}", padded_cmd);
@@ -336,8 +343,13 @@ impl ApduCommand {
         secure_data.extend_from_slice(&do_8e_tlv.to_vec());
         debug!("final secure_data: {:02x?}", secure_data);
 
-        // Outer Le is set to 256 (written as 0x00) to allow the full frame.
-        let (lc, le) = Self::get_length_fields(secure_data.len(), 256);
+        // Outer Le is the most its form can say, to allow the full frame.
+        let outer_le = if self.max_resp_len > 256 {
+            MAX_EXTENDED_RESPONSE
+        } else {
+            256
+        };
+        let (lc, le) = Self::get_length_fields(secure_data.len(), outer_le);
 
         let apdu = vec![cmd, lc, secure_data, le].concat();
         return apdu;
@@ -412,7 +424,7 @@ impl ApduCommand {
                 // A short Le of 0x00 means 256.
                 self.max_resp_len = match status_code_bytes[1] {
                     0 => 256,
-                    length => u16::from(length),
+                    length => u32::from(length),
                 };
             } else {
                 if status_code_bytes[0] == 0x6C {
@@ -843,7 +855,7 @@ pub fn apdu_read_binary(offset: u16, bytes_to_read: u16) -> ApduCommand {
         p1: offset_bytes[0],
         p2: offset_bytes[1],
         data: vec![],
-        max_resp_len: bytes_to_read,
+        max_resp_len: bytes_to_read.into(),
     };
 }
 
@@ -865,7 +877,7 @@ pub fn apdu_read_binary_at_offset(offset: usize, bytes_to_read: u16) -> ApduComm
         p1: 0,
         p2: 0,
         data: [&[0x54, significant.len() as u8][..], significant].concat(),
-        max_resp_len: bytes_to_read,
+        max_resp_len: bytes_to_read.into(),
     };
 }
 
@@ -999,6 +1011,36 @@ pub fn apdu_external_authentication(data: Vec<u8>) -> ApduCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ICAO 9303 p11 section 9.8.4: DO'97' holds one byte for a short command and two
+    /// for an extended one, and never the marker an unsecured command opens with.
+    #[test]
+    fn a_long_response_is_asked_for_in_extended_form() {
+        let command = |max_resp_len| ApduCommand {
+            cla: 0,
+            ins: 0x88,
+            p1: 0,
+            p2: 0,
+            data: vec![0xAA; 8],
+            max_resp_len,
+        };
+        let plain = [&[0x00, 0x88, 0, 0, 0, 0, 8][..], &[0xAA; 8], &[0, 0]].concat();
+        assert_eq!(command(MAX_EXTENDED_RESPONSE).serialize(), plain);
+
+        let secured = |max_resp_len| {
+            let mut sm = SecureMessaging::new_bac(vec![0x11; 16], vec![0x22; 16], 0);
+            return command(max_resp_len).secure_serialize(&mut sm);
+        };
+        // DO'87' takes 19 bytes and DO'8E' 10.
+        let short = secured(256);
+        assert_eq!(short[4], 19 + 3 + 10);
+        assert_eq!(short[5 + 19..5 + 22], [0x97, 0x01, 0x00]);
+        assert_eq!(short.len(), 5 + 32 + 1);
+        let long = secured(MAX_EXTENDED_RESPONSE);
+        assert_eq!(long[4..7], [0, 0, 19 + 4 + 10]);
+        assert_eq!(long[7 + 19..7 + 23], [0x97, 0x02, 0x00, 0x00]);
+        assert_eq!(long[7 + 33..], [0x00, 0x00]);
+    }
 
     #[test]
     fn status_text_names_listed_status_words() {

@@ -381,7 +381,9 @@ where
 impl Smartcard for PCSCSmartcard {
     fn exchange_apdu(&mut self, data: &Vec<u8>) -> Option<Vec<u8>> {
         trace!("Sending APDU: {:0x?}", data);
-        let mut rapdu_buf = [0; pcsc::MAX_BUFFER_SIZE];
+        // Long enough for an extended response. A shorter buffer makes a longer
+        // answer an error rather than cutting it off.
+        let mut rapdu_buf = vec![0; pcsc::MAX_BUFFER_SIZE_EXTENDED];
         let rapdu = match self.card.transmit(data, &mut rapdu_buf) {
             Ok(rapdu) => rapdu,
             Err(err) => {
