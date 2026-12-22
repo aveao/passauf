@@ -792,16 +792,11 @@ where
     // loop below trusts.
     if let Some(ref security_object) = security_object {
         integrity.missing_from_ef_com = data_groups_missing_from_ef_com(&ef_com, security_object);
-        for data_group_number in integrity.missing_from_ef_com.iter() {
-            let warning = format!(
-                "EF.SOD covers DG{} but EF.COM does not list it, so it will not be read. \
-                 EF.COM is not covered by EF.SOD, so an entry removed from it cannot be \
-                 detected by EF.SOD's signature.",
-                data_group_number
-            );
-            warn!("{}", warning);
-            warnings.push(warning);
-        }
+        warn_missing_from_ef_com(
+            &integrity.missing_from_ef_com,
+            ", so it will not be read",
+            &mut warnings,
+        );
     }
 
     // Read everything under the LDS1 applet that EF.COM says is there.
@@ -1030,6 +1025,18 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
             }
             file.hash = check_data_group_hash(security_object, dg_info, file_data);
             integrity.record(dg_info, &file.hash, &mut warnings);
+        }
+
+        let ef_com = reads.iter().find_map(|file| match file.parsed {
+            Some(ParsedDataGroup::EFCom(ref ef_com)) => Some(ef_com),
+            _ => None,
+        });
+        if let Some(ef_com) = ef_com {
+            integrity.missing_from_ef_com =
+                data_groups_missing_from_ef_com(ef_com, security_object);
+            // Whether the data group is in the archive all the same is beside the point,
+            // so unlike a live read this says nothing about it being read.
+            warn_missing_from_ef_com(&integrity.missing_from_ef_com, "", &mut warnings);
         }
 
         integrity.unchecked = security_object
@@ -1417,6 +1424,21 @@ fn data_groups_missing_from_ef_com(
         }
     }
     return missing;
+}
+
+/// Warn about each data group EF.SOD covers and EF.COM leaves out.
+///
+/// `consequence` follows the finding itself, for what it meant to this read.
+fn warn_missing_from_ef_com(missing: &[u64], consequence: &str, warnings: &mut Vec<String>) {
+    for data_group_number in missing.iter() {
+        let warning = format!(
+            "EF.SOD covers DG{} but EF.COM does not list it{}. EF.COM is not covered by \
+             EF.SOD, so an entry removed from it cannot be detected by EF.SOD's signature.",
+            data_group_number, consequence
+        );
+        warn!("{}", warning);
+        warnings.push(warning);
+    }
 }
 
 /// Render bytes as lowercase hex, for the places a digest has to be shown.
@@ -1968,6 +1990,27 @@ pub(crate) mod import_tests {
         ));
         // Nothing about a session, because there was none.
         assert!(read.authentication.is_none());
+    }
+
+    /// EF.COM leaving out a data group EF.SOD covers is worth the same warning whether
+    /// the two came off a chip or out of an archive.
+    #[test]
+    fn an_import_flags_data_groups_ef_com_leaves_out() {
+        // EF.COM listing DG1 only, beside an EF.SOD that covers DG1 and DG14.
+        let ef_com = ber(0x60, &encode_ber(&[0x5C], &vec![0x61]));
+        let hashes = [(1, vec![0; 32]), (14, vec![0; 32])];
+        let files = vec![
+            ("X-EF_COM.bin".to_string(), ef_com),
+            ("X-EF_SOD.bin".to_string(), sod_over(&hashes)),
+        ];
+
+        let read = read_from_files(&files, None);
+
+        assert_eq!(read.integrity.missing_from_ef_com, vec![14]);
+        assert!(read
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("covers DG14 but EF.COM does not list it.")));
     }
 
     /// The app hands over absolute paths out of its own cache, and the directories on
