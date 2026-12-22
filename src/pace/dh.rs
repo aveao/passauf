@@ -411,7 +411,10 @@ mod tests {
         let generator = group.encode(&group.g.clone());
         let (secret, public) = group.generate_keypair(&generator).unwrap();
         assert_eq!(secret.len(), 128);
-        assert_eq!(public.len(), 128);
+        // The public key goes out with its leading zeros removed, so about one in 256
+        // is shorter than the prime.
+        assert!(public.len() <= 128);
+        assert_eq!(public, minimal(public.clone()));
     }
 
     /// Two key pairs must differ, i.e. the RNG is actually being drawn from.
