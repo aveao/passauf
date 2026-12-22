@@ -79,9 +79,7 @@ fn other_names(tlvs: &Vec<ber::Tlv>) -> Option<Vec<String>> {
 fn read_names(tlvs: &[&ber::Tlv]) -> Vec<String> {
     return tlvs
         .iter()
-        // A name that is not valid UTF-8 is one we cannot render. That is worth
-        // losing the name over, not the whole read.
-        .filter_map(|tlv| String::from_utf8(helpers::get_tlv_value_bytes(tlv)).ok())
+        .map(|tlv| dg_helpers::decode_text(helpers::get_tlv_value_bytes(tlv)))
         .map(|name| name.replace('<', " ").trim().to_string())
         .filter(|name| !name.is_empty())
         .collect();
@@ -193,6 +191,16 @@ mod tests {
             Some(types::ParsedDataGroup::EFDG11(dg11)) => dg11,
             other => panic!("EF.DG11 did not parse: {:02x?}", other),
         }
+    }
+
+    /// Other names are read the way every other field is, Latin-1 included.
+    #[test]
+    fn reads_latin_1_other_names() {
+        let names = tlv(&[0x5F, 0x0F], b"M\xDCLLER<<ERIKA");
+        assert_eq!(
+            parse(names).other_names,
+            Some(vec!["MÜLLER  ERIKA".to_string()])
+        );
     }
 
     /// Text that is not UTF-8 comes out as Latin-1 rather than taking the read down.
