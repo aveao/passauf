@@ -51,12 +51,7 @@ impl types::TD1Mrz {
             );
         }
         let checksum_result = self.validate_check_digits(true);
-        let checksum_text = match checksum_result.iter().all(|&val| val == true) {
-            true => "</><green>All valid!</>",
-            false => "</><red>Mismatches found!</>",
-        }
-        .to_string();
-        dg_helpers::print_string_element("MRZ Checksums", &checksum_text);
+        dg_helpers::print_checksum_result(checksum_result.iter().all(|&val| val == true));
     }
 }
 
@@ -98,12 +93,7 @@ impl types::TD3Mrz {
             &self.personal_number_or_optional_data_elements,
         );
         let checksum_result = self.validate_check_digits(true);
-        let checksum_text = match checksum_result.iter().all(|&val| val == true) {
-            true => "</><green>All valid!</>",
-            false => "</><red>Mismatches found!</>",
-        }
-        .to_string();
-        dg_helpers::print_string_element("MRZ Checksums", &checksum_text);
+        dg_helpers::print_checksum_result(checksum_result.iter().all(|&val| val == true));
     }
 }
 

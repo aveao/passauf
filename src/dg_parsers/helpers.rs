@@ -702,6 +702,20 @@ pub(crate) fn print_string_element(title: &str, value: &String) {
     );
 }
 
+/// Print whether the MRZ's check digits hold, in the color that goes with it.
+///
+/// Its own function because everything else printed comes from the document, and has
+/// its markup escaped.
+#[cfg(feature = "cli")]
+pub(crate) fn print_checksum_result(all_valid: bool) {
+    let title = pad_with_ellipses("MRZ Checksums");
+    if all_valid {
+        info!("{} <green>All valid!</>", title);
+    } else {
+        info!("{} <red>Mismatches found!</>", title);
+    }
+}
+
 #[cfg(feature = "cli")]
 pub(crate) fn print_option_string_element(title: &str, value: &Option<String>) {
     if value.is_none() {
