@@ -303,7 +303,7 @@ fun ScanMrzScreen(
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     // The camera runs either way, so without saying so a scanner that cannot read
     // looks exactly like one that has not managed to yet.
-    var unavailable by remember { mutableStateOf(false) }
+    var unavailable by remember { mutableStateOf<String?>(null) }
     var diagnostics by remember { mutableStateOf<ScanDiagnostics?>(null) }
 
     // A document under glass or laminate is often easiest to read with the light on, and
@@ -344,7 +344,7 @@ fun ScanMrzScreen(
                 onFound = { scanned -> if (found == null) found = scanned },
                 onDiagnostics = { latest -> diagnostics = latest },
                 onCamera = { bound -> camera = bound },
-                onRecognizerUnavailable = { unavailable = true },
+                onUnavailable = { unavailable = it },
                 modifier = Modifier.fillMaxSize(),
             )
             GuideOverlay(shape = shape, modifier = Modifier.fillMaxSize())
@@ -412,13 +412,9 @@ fun ScanMrzScreen(
                 }
             }
             Text(
-                if (unavailable) {
-                    "The text recogniser would not start on this phone, so nothing here " +
-                        "can be read. Type the details in instead."
-                } else {
-                    "Fill the box with the rows of letters and chevrons at the bottom of " +
-                        "the document. Only what is inside it is read."
-                },
+                unavailable
+                    ?: "Fill the box with the rows of letters and chevrons at the bottom of " +
+                        "the document. Only what is inside it is read.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White,
                 textAlign = TextAlign.Center,
@@ -547,6 +543,15 @@ private fun Mono(text: String, color: Color) {
     )
 }
 
+private const val TAG = "passauf"
+
+private const val NO_RECOGNIZER =
+    "The text recogniser would not start on this phone, so nothing here can be read. " +
+        "Type the details in instead."
+
+private const val NO_CAMERA =
+    "The rear camera would not start, so nothing can be scanned. Type the details in instead."
+
 /** The camera preview, with recognition running over the frames behind it. */
 @Composable
 private fun Viewfinder(
@@ -554,7 +559,8 @@ private fun Viewfinder(
     onFound: (PassaufNative.ScannedMrz) -> Unit,
     onDiagnostics: (ScanDiagnostics) -> Unit,
     onCamera: (Camera?) -> Unit,
-    onRecognizerUnavailable: () -> Unit,
+    /** Told what to show when scanning cannot work at all. */
+    onUnavailable: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -574,7 +580,7 @@ private fun Viewfinder(
     val currentOnFound by rememberUpdatedState(onFound)
     val currentOnDiagnostics by rememberUpdatedState(onDiagnostics)
     val currentOnCamera by rememberUpdatedState(onCamera)
-    val currentOnUnavailable by rememberUpdatedState(onRecognizerUnavailable)
+    val currentOnUnavailable by rememberUpdatedState(onUnavailable)
 
     DisposableEffect(lifecycleOwner) {
         // The provider arrives whenever it arrives, which can be after this screen has
@@ -585,7 +591,18 @@ private fun Viewfinder(
             if (gone) {
                 return@addListener
             }
-            val cameraProvider = pending.get()
+            // Not every phone or tablet has a rear camera, and one that does can still
+            // fail to start it.
+            val cameraProvider = try {
+                pending.get().takeIf { it.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }
+            } catch (error: Exception) {
+                Log.w(TAG, "The camera is not available", error)
+                null
+            }
+            if (cameraProvider == null) {
+                currentOnUnavailable(NO_CAMERA)
+                return@addListener
+            }
             provider.value = cameraProvider
 
             val preview = Preview.Builder().build()
@@ -613,7 +630,9 @@ private fun Viewfinder(
                 val opened = MrzRecognizer.open(context)
                 recognizer.value = opened
                 if (opened == null) {
-                    ContextCompat.getMainExecutor(context).execute { currentOnUnavailable() }
+                    ContextCompat.getMainExecutor(context).execute {
+                        currentOnUnavailable(NO_RECOGNIZER)
+                    }
                 }
             }
             analysis.setAnalyzer(
@@ -627,14 +646,19 @@ private fun Viewfinder(
             )
 
             cameraProvider.unbindAll()
-            currentOnCamera(
-                cameraProvider.bindToLifecycle(
-                    lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    analysis,
+            try {
+                currentOnCamera(
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner,
+                        CameraSelector.DEFAULT_BACK_CAMERA,
+                        preview,
+                        analysis,
+                    )
                 )
-            )
+            } catch (error: Exception) {
+                Log.w(TAG, "The camera would not start", error)
+                currentOnUnavailable(NO_CAMERA)
+            }
         }, ContextCompat.getMainExecutor(context))
 
         onDispose {
