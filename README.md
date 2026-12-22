@@ -152,10 +152,20 @@ EF.CardSecurity needs PACE and lives at the master file, so PACE runs **before**
 
 **A CAM pass is not proof the document is genuine.** It only proves the chip holds the private key for the key *it gave us*. Nothing yet establishes that key belongs to a real issuing authority — that is Passive Authentication's job, and ICAO 9303 part 11 section 4.4.3.5.2 requires PA alongside CAM for exactly this reason. `EF.SOD`'s hashes are checked (see below) but its signature is not, so treat a pass as "this chip is not a naive clone" rather than "this document is real".
 
+### Chip Authentication
+
+A document that does not offer PACE-CAM can still support Chip Authentication on its own (ICAO 9303 part 11, section 6.2), and older ones that only do BAC often do. passauf runs it whenever CAM did not, with the key in **DG14**: it sends the chip a fresh public key, both sides derive new session keys, and the chip passes if it can answer under them. A pass means exactly what a CAM pass means, no more.
+
+- It runs after every file has been read. A chip that does not follow to the new keys ends the session, and by then that costs nothing.
+- The key is only used when DG14 matches its hash in `EF.SOD`. Otherwise a forged chip could publish a key of its own.
+- 3DES, AES-128, AES-192 and AES-256 are supported, preferring AES. Only ECDH is, on the curves listed above; a document whose key is for DH or on another curve is reported as such.
+- A chip that refuses to take part is reported as inconclusive rather than failed. It may be a quirk of the chip, but a copy could do the same.
+
 ### Also not implemented
 
 - Explicit (non-standardized) domain parameters carried in a `PACEDomainParameterInfo`. Documents that use these are rejected with an explanation rather than guessed at.
 - The trust half of Passive Authentication: verifying `EF.SOD`'s signature and building a certificate path to a Country Signing CA. See below for what *is* done.
+- Chip Authentication with DH.
 - Terminal Authentication, and with it the `0x7F4C` Certificate Holder Authorization Template in MSE:Set AT. This is what would be needed to read EAC-protected data groups such as DG3 (fingerprints).
 
 ### Data group hashes (half of Passive Authentication)

@@ -926,6 +926,45 @@ pub fn apdu_mse_set_at(
     };
 }
 
+/// MSE:Set AT for Chip Authentication (ICAO 9303 p11 section 6.2.4.2)
+///
+/// `key_reference` says which of the chip's keys to use, when it numbers them.
+#[cfg(feature = "pace")]
+pub fn apdu_mse_set_at_internal(protocol_oid: &[u8], key_reference: Option<&[u8]>) -> ApduCommand {
+    let mut data = helpers::encode_ber(&[0x80], protocol_oid);
+    if let Some(key_reference) = key_reference {
+        data.extend(helpers::encode_ber(&[0x84], key_reference));
+    }
+    return ApduCommand {
+        cla: 0,
+        ins: Command::ManageSecurityEnvironment as u8,
+        // Set Authentication Template for internal authentication.
+        p1: 0x41,
+        p2: 0xA4,
+        data,
+        max_resp_len: 0,
+    };
+}
+
+/// MSE:Set KAT, all of Chip Authentication with 3DES in one command (ICAO 9303 p11
+/// section 6.2.4.1)
+#[cfg(feature = "pace")]
+pub fn apdu_mse_set_kat(ephemeral_public_key: &[u8], key_reference: Option<&[u8]>) -> ApduCommand {
+    let mut data = helpers::encode_ber(&[0x91], ephemeral_public_key);
+    if let Some(key_reference) = key_reference {
+        data.extend(helpers::encode_ber(&[0x84], key_reference));
+    }
+    return ApduCommand {
+        cla: 0,
+        ins: Command::ManageSecurityEnvironment as u8,
+        // Set Key Agreement Template for computation.
+        p1: 0x41,
+        p2: 0xA6,
+        data,
+        max_resp_len: 0,
+    };
+}
+
 /// One GENERAL AUTHENTICATE of the PACE chain (ICAO 9303 p11 section 4.4.4.2)
 ///
 /// The protocol data objects are wrapped in a Dynamic Authentication Data

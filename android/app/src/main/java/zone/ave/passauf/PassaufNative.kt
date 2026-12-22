@@ -298,8 +298,10 @@ data class AuthenticationReport(
 
 @Serializable
 data class ChipAuthenticationReport(
-    /** notAttempted, passed, failed or noKeyAvailable. */
+    /** notAttempted, passed, failed, noKeyAvailable or incomplete. */
     val status: String,
+    /** For a pass: mapping when it was part of PACE, standalone when it ran on its own. */
+    val method: String? = null,
     /** Whether the document offers PACE with Chip Authentication Mapping. */
     val offered: Boolean = false,
     val source: String? = null,

@@ -1,0 +1,312 @@
+//! A document in software, for testing whole reads.
+//!
+//! It opens with BAC, serves its files over secure messaging, and holds the private side
+//! of Chip Authentication, so a test can put a genuine chip or a copy in front of the
+//! real reading code.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use iso7816_tlv::ber;
+
+use crate::helpers::{self, encode_ber};
+use crate::icao9303::{self, DocumentHashAlgorithm};
+use crate::pace::domain::EcCurve;
+use crate::pace::ecdh;
+use crate::secure_messaging::{kdf, padding_method_2_unpad, SecureMessaging, SmAlgorithm};
+use crate::smartcard_abstractions::{CallbackSmartcard, Smartcard};
+use crate::types;
+
+pub const DOCUMENT_NUMBER: &str = "L898902C3";
+pub const DATE_OF_BIRTH: &str = "740812";
+pub const DATE_OF_EXPIRY: &str = "120415";
+
+const RND_IC: [u8; 8] = [0x46, 0x08, 0xF9, 0x19, 0x88, 0x70, 0x22, 0x12];
+const K_IC: [u8; 16] = [0x0B; 16];
+
+/// The chip's side of Chip Authentication.
+#[derive(Clone)]
+pub struct ChipKey {
+    pub curve: EcCurve,
+    pub secret: Vec<u8>,
+    /// Whether the chip knows MSE:Set KAT.
+    pub knows_set_kat: bool,
+}
+
+#[derive(Default)]
+pub struct Document {
+    /// By file ID.
+    pub files: HashMap<u16, Vec<u8>>,
+    pub chip_key: Option<ChipKey>,
+    /// Stop answering, as a document taken away does, once this instruction arrives.
+    pub vanishes_at: Option<u8>,
+    /// Every command received, as its header and its data in the clear.
+    pub received: Vec<(Vec<u8>, Vec<u8>)>,
+    selected: Option<u16>,
+    sm: Option<SecureMessaging>,
+    chosen_cipher: Option<SmAlgorithm>,
+    gone: bool,
+}
+
+/// A key pair on a curve's own generator.
+pub fn key_pair(curve: EcCurve) -> (Vec<u8>, Vec<u8>) {
+    let ops = ecdh::ops_for(curve).unwrap();
+    return ops.generate_keypair(&ops.generator()).unwrap();
+}
+
+/// A SecurityInfo of the id-CA kind: ECDH with the cipher the arc names.
+pub fn chip_authentication_info(cipher_arc: u8, key_id: Option<u8>) -> Vec<u8> {
+    let oid = [
+        0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x03, 0x02, cipher_arc,
+    ];
+    let mut body = [encode_ber(&[0x06], &oid), vec![0x02, 0x01, 0x01]].concat();
+    if let Some(key_id) = key_id {
+        body.extend([0x02, 0x01, key_id]);
+    }
+    return encode_ber(&[0x30], &body);
+}
+
+/// A SecurityInfo of the id-PK-ECDH kind, on a standardized curve.
+pub fn chip_authentication_key(parameter_id: u8, public_key: &[u8], key_id: Option<u8>) -> Vec<u8> {
+    let algorithm = encode_ber(
+        &[0x30],
+        &[
+            // standardizedDomainParameters
+            encode_ber(&[0x06], &[0x04, 0x00, 0x7F, 0x00, 0x07, 0x01, 0x02]),
+            vec![0x02, 0x01, parameter_id],
+        ]
+        .concat(),
+    );
+    let bits = encode_ber(&[0x03], &[&[0x00], public_key].concat());
+    let mut body = [
+        encode_ber(
+            &[0x06],
+            &[0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x01, 0x02],
+        ),
+        encode_ber(&[0x30], &[algorithm, bits].concat()),
+    ]
+    .concat();
+    if let Some(key_id) = key_id {
+        body.extend([0x02, 0x01, key_id]);
+    }
+    return encode_ber(&[0x30], &body);
+}
+
+/// DG14 with these SecurityInfos.
+pub fn dg14(security_infos: &[Vec<u8>]) -> Vec<u8> {
+    return encode_ber(&[0x6E], &encode_ber(&[0x31], &security_infos.concat()));
+}
+
+impl Document {
+    /// A document with these data groups, listed in its EF.COM and covered by its EF.SOD.
+    pub fn with_data_groups(data_groups: &[(u8, Vec<u8>)]) -> Document {
+        let mut document = Document::default();
+        let mut tags = vec![];
+        let mut hashes = vec![];
+        for (number, contents) in data_groups {
+            let info = types::DATA_GROUPS
+                .iter()
+                .find(|info| {
+                    info.in_lds1 && info.dg_num == *number && info.name.starts_with("EF.DG")
+                })
+                .unwrap();
+            tags.push(info.tag);
+            hashes.push((*number, DocumentHashAlgorithm::Sha256.hash(contents)));
+            document.files.insert(info.file_id, contents.clone());
+        }
+        let ef_com = encode_ber(&[0x60], &encode_ber(&[0x5C], &tags));
+        document.files.insert(0x011E, ef_com);
+        document
+            .files
+            .insert(0x011D, crate::session::import_tests::sod_over(&hashes));
+        return document;
+    }
+
+    /// Put the document on a reader, keeping hold of it to look at afterwards.
+    pub fn present(self) -> (Box<dyn Smartcard>, Rc<RefCell<Document>>) {
+        let document = Rc::new(RefCell::new(self));
+        let chip = document.clone();
+        let card = CallbackSmartcard::new(move |apdu: &[u8]| chip.borrow_mut().receive(apdu));
+        return (Box::new(card), document);
+    }
+
+    /// The instructions received, in order.
+    pub fn instructions(&self) -> Vec<u8> {
+        return self.received.iter().map(|(header, _)| header[1]).collect();
+    }
+
+    fn receive(&mut self, apdu: &[u8]) -> Option<Vec<u8>> {
+        if self.vanishes_at == Some(apdu[1]) {
+            self.gone = true;
+        }
+        if self.gone {
+            return None;
+        }
+        let header = apdu[..4].to_vec();
+        let rest = &apdu[4..];
+        // Three bytes of Lc when it is extended. A lone Le leaves no data at all.
+        let data = match rest {
+            [] | [_] => vec![],
+            [0x00, high, low, data @ ..] => {
+                data[..usize::from(u16::from_be_bytes([*high, *low]))].to_vec()
+            }
+            [length, data @ ..] => data[..usize::from(*length)].to_vec(),
+        };
+
+        if header[0] & 0x0C != 0x0C {
+            let le = rest.last().copied().filter(|_| header[1] == 0xB0);
+            let (answer, status) = self.execute(&header, &data, le.map(usize::from));
+            return Some([answer, status.to_be_bytes().to_vec()].concat());
+        }
+
+        // Taken out for the exchange, so a switch of keys part way through it is seen.
+        let mut sm = self.sm.take()?;
+        sm.bump_ssc();
+        let mut position = 0;
+        let mut cryptogram = None;
+        let mut le = None;
+        let mut mac = vec![];
+        let mut maced = 0;
+        while position < data.len() {
+            let tlv = ber::Tlv::parse(&data[position..]).0.unwrap();
+            let value = helpers::get_tlv_value_bytes(&tlv);
+            match helpers::get_tlv_tag(&tlv) {
+                0x87 => cryptogram = Some(value[1..].to_vec()),
+                0x97 => le = Some(value),
+                0x8E => {
+                    mac = value;
+                    maced = position;
+                }
+                tag => panic!("Unexpected object {:02X}", tag),
+            }
+            position += tlv.to_vec().len();
+        }
+        let covered = [sm.ssc(), &sm.pad(&header), &data[..maced]].concat();
+        if sm.mac(&sm.pad(&covered)) != mac {
+            // Section 9.8.5: an SM error is answered in the clear, and ends the session.
+            return Some(vec![0x69, 0x88]);
+        }
+        let command = cryptogram
+            .map(|cryptogram| padding_method_2_unpad(&sm.decrypt(&cryptogram).unwrap()))
+            .unwrap_or_default();
+        let le = le.map(|le| usize::from(*le.last().unwrap()));
+        let (answer, status) = self.execute(&header, &command, le);
+
+        // The answer goes out under the keys the command came in with.
+        sm.bump_ssc();
+        let mut body = vec![];
+        if !answer.is_empty() {
+            let encrypted = sm.encrypt(&sm.pad(&answer));
+            body.extend(encode_ber(&[0x87], &[&[0x01], &encrypted[..]].concat()));
+        }
+        body.extend(encode_ber(&[0x99], &status.to_be_bytes()));
+        let mac = sm.mac(&sm.pad(&[sm.ssc(), &body].concat()));
+        body.extend(encode_ber(&[0x8E], &mac));
+        if self.sm.is_none() {
+            self.sm = Some(sm);
+        }
+        return Some([body, status.to_be_bytes().to_vec()].concat());
+    }
+
+    /// Carry out one command, whichever way it arrived.
+    fn execute(&mut self, header: &[u8], data: &[u8], le: Option<usize>) -> (Vec<u8>, u16) {
+        self.received.push((header.to_vec(), data.to_vec()));
+        const OK: u16 = 0x9000;
+        match (header[1], header[2], header[3]) {
+            (0xA4, 0x04, _) => return (vec![], OK),
+            (0xA4, _, _) => {
+                let file_id = u16::from_be_bytes([data[0], data[1]]);
+                // The data groups are only there once BAC has been through.
+                if self.received.iter().all(|(header, _)| header[1] != 0x82)
+                    || !self.files.contains_key(&file_id)
+                {
+                    return (vec![], 0x6A82);
+                }
+                self.selected = Some(file_id);
+                return (vec![], OK);
+            }
+            (0xB0, high, low) => {
+                let Some(file) = self.selected.and_then(|id| self.files.get(&id)) else {
+                    return (vec![], 0x6986);
+                };
+                let start = usize::from(u16::from_be_bytes([high, low])).min(file.len());
+                let wanted = match le {
+                    Some(0) | None => 256,
+                    Some(le) => le,
+                };
+                return (file[start..(start + wanted).min(file.len())].to_vec(), OK);
+            }
+            (0x84, _, _) => return (RND_IC.to_vec(), OK),
+            (0x82, _, _) => return self.external_authenticate(data),
+            // MSE:Set KAT
+            (0x22, 0x41, 0xA6) => match &self.chip_key {
+                Some(key) if key.knows_set_kat => {
+                    let ephemeral = helpers::get_tlv_value_bytes(&ber::Tlv::parse(data).0.unwrap());
+                    self.agree(&ephemeral, SmAlgorithm::Tdes);
+                    return (vec![], OK);
+                }
+                _ => return (vec![], 0x6A80),
+            },
+            // MSE:Set AT for internal authentication
+            (0x22, 0x41, 0xA4) if self.chip_key.is_some() => {
+                let oid = helpers::get_tlv_value_bytes(&ber::Tlv::parse(data).0.unwrap());
+                self.chosen_cipher = Some(match oid.last() {
+                    Some(1) => SmAlgorithm::Tdes,
+                    Some(2) => SmAlgorithm::Aes128,
+                    Some(3) => SmAlgorithm::Aes192,
+                    _ => SmAlgorithm::Aes256,
+                });
+                return (vec![], OK);
+            }
+            (0x86, 0x00, 0x00) if self.chosen_cipher.is_some() => {
+                // 7C { 80 { key } }
+                let outer = ber::Tlv::parse(data).0.unwrap();
+                let inner = helpers::get_tlv_constructed_value(&outer);
+                let ephemeral = helpers::get_tlv_value_bytes(&inner[0]);
+                self.agree(&ephemeral, self.chosen_cipher.unwrap());
+                return (vec![0x7C, 0x00], OK);
+            }
+            _ => return (vec![], 0x6D00),
+        }
+    }
+
+    fn external_authenticate(&mut self, data: &[u8]) -> (Vec<u8>, u16) {
+        // Only the keys are wanted here, and those depend on nothing but the MRZ.
+        let (k_enc, k_mac, _, _) = icao9303::calculate_bac_eifd_and_mifd(
+            &RND_IC,
+            &[0; 8],
+            &[0; 16],
+            &DOCUMENT_NUMBER.to_string(),
+            &DATE_OF_BIRTH.to_string(),
+            &DATE_OF_EXPIRY.to_string(),
+        );
+        let sent = icao9303::tdes_dec(&k_enc, &data[..32]);
+        if sent[8..16] != RND_IC {
+            return (vec![], 0x6300);
+        }
+        let (rnd_ifd, k_ifd) = (&sent[..8], &sent[16..32]);
+        let encrypted = icao9303::tdes_enc(&k_enc, &[&RND_IC, rnd_ifd, &K_IC].concat());
+        let checker = SecureMessaging::new_bac(k_enc, k_mac, 0);
+        let mac = checker.mac(&checker.pad(&encrypted));
+
+        let seed: Vec<u8> = k_ifd.iter().zip(K_IC).map(|(a, b)| a ^ b).collect();
+        self.sm = Some(SecureMessaging::new_bac(
+            kdf(SmAlgorithm::Tdes, &seed, 1),
+            kdf(SmAlgorithm::Tdes, &seed, 2),
+            icao9303::calculate_initial_ssc_bac(&RND_IC, rnd_ifd),
+        ));
+        return ([encrypted, mac].concat(), 0x9000);
+    }
+
+    fn agree(&mut self, ephemeral: &[u8], cipher: SmAlgorithm) {
+        let key = self.chip_key.as_ref().unwrap();
+        let ops = ecdh::ops_for(key.curve).unwrap();
+        let shared = ops.shared_secret(&key.secret, ephemeral).unwrap();
+        self.sm = Some(SecureMessaging::new(
+            cipher,
+            kdf(cipher, &shared, 1),
+            kdf(cipher, &shared, 2),
+        ));
+    }
+}

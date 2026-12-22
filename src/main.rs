@@ -305,13 +305,15 @@ fn main() -> ExitCode {
         None => {}
     }
     match &result.chip_authentication {
-        ChipAuthentication::Passed { source, curve } => info!(
+        ChipAuthentication::Passed { source, curve, .. } => info!(
             "<green>Chip Authentication passed</> against the {} key on {}.",
             source, curve
         ),
         ChipAuthentication::Failed => error!("<red>Chip Authentication failed.</>"),
-        // Both of these already said their piece as warnings while reading.
-        ChipAuthentication::NoKeyAvailable | ChipAuthentication::NotAttempted => {}
+        // These already said their piece as warnings while reading.
+        ChipAuthentication::NoKeyAvailable
+        | ChipAuthentication::Incomplete
+        | ChipAuthentication::NotAttempted => {}
     }
 
     print_integrity_summary(&result.integrity);

@@ -580,8 +580,11 @@ private fun ValidationCard(report: DocumentReport) {
                     tint = StatusColors.good,
                     title = "Chip Authentication passed" +
                         (chip.curve?.let { " on $it" } ?: ""),
-                    detail = "Run as part of ${report.authentication?.algorithm ?: "PACE"}. " +
-                        "The chip holds the private key for the key it published in " +
+                    detail = if (chip.method == "standalone") {
+                        "Run on its own, after the files were read. "
+                    } else {
+                        "Run as part of ${report.authentication?.algorithm ?: "PACE"}. "
+                    } + "The chip holds the private key for the key it published in " +
                         "${chip.source ?: "the document"}, so it is not a straight copy of " +
                         "another chip's files. A chip that published a key of its own would " +
                         "pass as well: nothing checks that key was issued, because EF.SOD's " +
@@ -601,6 +604,13 @@ private fun ValidationCard(report: DocumentReport) {
                     detail = "There was no usable key to check the chip against. The " +
                         "warnings above say why.",
                 )
+                "incomplete" -> CheckRow(
+                    icon = Icons.AutoMirrored.Filled.Help,
+                    tint = StatusColors.unknown,
+                    title = "Chip Authentication incomplete",
+                    detail = "The check could not be carried out, so it says nothing about " +
+                        "the chip either way. The warnings above say why.",
+                )
                 else -> if (report.authentication == null) {
                     CheckRow(
                         icon = Icons.AutoMirrored.Filled.Help,
@@ -616,10 +626,11 @@ private fun ValidationCard(report: DocumentReport) {
                         title = "Chip Authentication not attempted",
                         detail = if (chip?.offered == true) {
                             "The document offers PACE with Chip Authentication Mapping, but " +
-                                "this session was set up another way."
+                                "this session was set up another way, and it has no key for " +
+                                "Chip Authentication on its own."
                         } else {
-                            "This document does not offer PACE with Chip Authentication " +
-                                "Mapping."
+                            "This document does not offer Chip Authentication, on its own " +
+                                "or as part of PACE."
                         },
                     )
                 }
@@ -1223,6 +1234,7 @@ private fun chipAuthenticationSummary(report: DocumentReport): String {
         ).joinToString(" · ")
         "failed" -> "Failed — the chip did not prove it holds a published key"
         "noKeyAvailable" -> "Ran, but there was no usable key to check"
+        "incomplete" -> "Could not be completed"
         else -> if (chip.offered) "Offered, but not used" else "Not offered by this document"
     }
 }

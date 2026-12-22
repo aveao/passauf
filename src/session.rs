@@ -102,6 +102,8 @@ pub enum Progress {
     Authenticated(String),
     /// Reading one file, named as the document names it.
     ReadingFile(&'static str),
+    /// Checking that the chip holds the private key for a key it published.
+    CheckingChip,
     /// Holding the data groups against EF.SOD.
     Checking,
     Done,
@@ -114,6 +116,7 @@ impl fmt::Display for Progress {
             Progress::Authenticating => write!(f, "Authenticating"),
             Progress::Authenticated(method) => write!(f, "Authenticated with {}", method),
             Progress::ReadingFile(name) => write!(f, "Reading {}", name),
+            Progress::CheckingChip => write!(f, "Checking the chip"),
             Progress::Checking => write!(f, "Checking data group hashes"),
             Progress::Done => write!(f, "Done"),
         };
@@ -265,22 +268,41 @@ impl fmt::Display for Authentication {
     }
 }
 
-/// What Chip Authentication Mapping established, when PACE ran it.
+/// The two protocols that prove a chip holds its Chip Authentication key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipAuthenticationMethod {
+    /// Chip Authentication Mapping, as part of PACE.
+    Mapping,
+    /// Chip Authentication on its own, after the files have been read.
+    Standalone,
+}
+
+/// What Chip Authentication established, as part of PACE (CAM) or on its own.
+///
+/// It runs on its own only when CAM did not, since both prove the same thing.
 ///
 /// A pass proves the chip holds the private key for the Chip Authentication key
 /// it published. It does not prove that key belongs to a genuine document:
-/// ICAO 9303 p11 section 4.4.3.5.2 requires Passive Authentication alongside
-/// CAM for that, and EF.SOD's signature is not verified here.
+/// ICAO 9303 p11 sections 4.4.3.5.2 and 6.2.2 require Passive Authentication
+/// alongside for that, and EF.SOD's signature is not verified here.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChipAuthentication {
-    /// The document did not offer CAM, or PACE was not used at all.
+    /// CAM did not run, and DG14 has no key to do it on its own.
     NotAttempted,
     /// The chip proved it holds the private key for the key published in
     /// `source`, over `curve`.
-    Passed { source: String, curve: String },
+    Passed {
+        method: ChipAuthenticationMethod,
+        source: String,
+        curve: String,
+    },
     /// CAM ran, but no key the document published matches the chip's mapping
-    /// key, or the chip sent no usable proof to check. The chip may not be genuine.
+    /// key, or the chip sent no usable proof to check. Or it ran on its own, and the
+    /// chip did not follow to the new keys. The chip may not be genuine.
     Failed,
+    /// The document supports Chip Authentication on its own, but it could not be
+    /// carried out, which says nothing either way. The warnings say why.
+    Incomplete,
     /// CAM ran, but neither EF.CardSecurity nor DG14 gave a key that could be
     /// used, so there was nothing to check against.
     NoKeyAvailable,
@@ -298,6 +320,7 @@ impl ChipAuthentication {
         fn rank(outcome: &ChipAuthentication) -> u8 {
             return match outcome {
                 ChipAuthentication::NotAttempted => 0,
+                ChipAuthentication::Incomplete => 1,
                 ChipAuthentication::NoKeyAvailable => 1,
                 ChipAuthentication::Failed => 2,
                 ChipAuthentication::Passed { .. } => 3,
@@ -831,15 +854,10 @@ where
                 // DG14 that does not match, one EF.SOD has no hash for, and any DG14
                 // at all when EF.SOD could not be read.
                 Some(ParsedDataGroup::EFDG14(_)) if file.hash != HashCheck::Matches => {
-                    let reason = match file.hash {
-                        HashCheck::Mismatch { .. } => "DG14 does not match its hash in EF.SOD",
-                        HashCheck::NotCovered => "EF.SOD has no hash for DG14",
-                        _ => "EF.SOD could not be read to check DG14 against",
-                    };
                     let warning = format!(
                         "{}, so its Chip Authentication key was not used and the chip's \
                          genuineness is unverified.",
-                        reason
+                        not_vouched_for("DG14", &file.hash)
                     );
                     warn!("{}", warning);
                     warnings.push(warning);
@@ -892,6 +910,23 @@ where
             .to_string();
         warn!("{}", warning);
         warnings.push(warning);
+    }
+
+    // Everything worth having has been read by now, so a chip that drops the session or
+    // the connection over this costs nothing.
+    #[cfg(feature = "pace")]
+    if chip_authentication == ChipAuthentication::NotAttempted {
+        let mapping_offered = parsed_card_access.as_ref().is_some_and(|card_access| {
+            card_access.pace_infos().iter().any(|pace_info| {
+                pace_info.algorithm.mapping == crate::pace::oids::Mapping::ChipAuthentication
+            })
+        });
+        // There whenever EF.COM lists it, whether or not reading it worked.
+        if files.iter().any(|file| file.name == "EF.DG14") {
+            progress(Progress::CheckingChip);
+            chip_authentication =
+                run_chip_authentication(smartcard, &mut sm, &files, mapping_offered, &mut warnings);
+        }
     }
 
     // Anything EF.SOD covers that we never read stays unchecked.
@@ -1298,6 +1333,118 @@ fn compare_card_access(
     };
 }
 
+/// Why a data group whose hash did not match cannot be relied on.
+#[cfg(feature = "pace")]
+fn not_vouched_for(name: &str, hash: &HashCheck) -> String {
+    return match hash {
+        HashCheck::Mismatch { .. } => format!("{} does not match its hash in EF.SOD", name),
+        HashCheck::NotCovered => format!("EF.SOD has no hash for {}", name),
+        _ => format!("EF.SOD could not be read to check {} against", name),
+    };
+}
+
+/// Run Chip Authentication on its own, with the key in DG14.
+///
+/// Never an error: by now the document has been read, and what goes wrong here takes
+/// nothing away from that.
+#[cfg(feature = "pace")]
+fn run_chip_authentication<S>(
+    smartcard: &mut Box<S>,
+    sm: &mut SecureMessaging,
+    files: &[FileRead],
+    mapping_offered: bool,
+    warnings: &mut Vec<String>,
+) -> ChipAuthentication
+where
+    S: Smartcard + ?Sized,
+{
+    use crate::chip_authentication::{self, Failure, Offer};
+
+    let mut warn_that = |warning: String| {
+        warn!("{}", warning);
+        warnings.push(warning);
+    };
+
+    let dg14 = files
+        .iter()
+        .find_map(|file| match (&file.parsed, file.name) {
+            (Some(ParsedDataGroup::EFDG14(dg14)), _) => Some((dg14, &file.hash)),
+            _ => None,
+        });
+    let Some((dg14, hash)) = dg14 else {
+        warn_that(
+            "The document lists DG14 but it could not be read, so any Chip Authentication it \
+             supports was not run."
+                .to_string(),
+        );
+        return ChipAuthentication::Incomplete;
+    };
+    let variant = match chip_authentication::offer(&dg14.security_infos, mapping_offered) {
+        Offer::None => return ChipAuthentication::NotAttempted,
+        Offer::Unsupported(reason) => {
+            warn_that(format!(
+                "The document supports Chip Authentication, but {}, so it was not run.",
+                reason
+            ));
+            return ChipAuthentication::Incomplete;
+        }
+        Offer::Usable(variant) => variant,
+    };
+    // As with CAM: a key nobody vouches for is one a forged chip could have put there.
+    if *hash != HashCheck::Matches {
+        warn_that(format!(
+            "{}, so Chip Authentication was not run with its key and the chip's genuineness \
+             is unverified.",
+            not_vouched_for("DG14", hash)
+        ));
+        return ChipAuthentication::Incomplete;
+    }
+
+    info!("<d>Starting Chip Authentication</>");
+    match chip_authentication::run(smartcard, sm, &variant) {
+        Ok(()) => {
+            info!(
+                "<green>Chip Authentication passed</> (the chip holds the private key for its \
+                 DG14 key on {}).",
+                variant.curve
+            );
+            info!(
+                "<d>Note: without Passive Authentication that key itself is unverified, so this \
+                 does not prove the document is genuine.</>"
+            );
+            return ChipAuthentication::Passed {
+                method: ChipAuthenticationMethod::Standalone,
+                source: "DG14".to_string(),
+                curve: variant.curve.to_string(),
+            };
+        }
+        Err(Failure::NotProven(reason)) => {
+            warn_that(format!(
+                "Chip Authentication FAILED: {}. The chip may not be genuine.",
+                reason
+            ));
+            return ChipAuthentication::Failed;
+        }
+        Err(Failure::Refused(status)) => {
+            warn_that(format!(
+                "The document publishes a Chip Authentication key, but its chip refused to run \
+                 Chip Authentication ({:04X}, {}). That can be a quirk of the chip, but a copy \
+                 without the private key could do the same.",
+                status,
+                iso7816::status_text(status)
+            ));
+            return ChipAuthentication::Incomplete;
+        }
+        Err(Failure::Interrupted(error)) => {
+            warn_that(format!(
+                "Chip Authentication was cut short, so the chip's genuineness is unverified. {}",
+                error
+            ));
+            return ChipAuthentication::Incomplete;
+        }
+    }
+}
+
 /// Complete a PACE-CAM check against the keys a file offers.
 ///
 /// A pass proves the chip holds the private key for the Chip Authentication key
@@ -1334,6 +1481,7 @@ fn verify_chip_authentication(
                  does not prove the document is genuine.</>"
             );
             return ChipAuthentication::Passed {
+                method: ChipAuthenticationMethod::Mapping,
                 source: source.to_string(),
                 curve: pending.curve().to_string(),
             };
@@ -1839,6 +1987,7 @@ mod tests {
     #[test]
     fn keeps_the_more_informative_chip_authentication_outcome() {
         let passed = ChipAuthentication::Passed {
+            method: ChipAuthenticationMethod::Mapping,
             source: "DG14".to_string(),
             curve: "brainpoolP256r1".to_string(),
         };
@@ -2273,5 +2422,165 @@ mod card_access_tests {
                 hash
             );
         }
+    }
+}
+
+/// Whole reads of a document in software, opened with BAC.
+#[cfg(all(test, feature = "pace"))]
+mod chip_check_tests {
+    use super::*;
+    use crate::pace::domain::EcCurve;
+    use crate::test_document::{
+        chip_authentication_info, chip_authentication_key, dg14, key_pair, ChipKey, Document,
+        DATE_OF_BIRTH, DATE_OF_EXPIRY, DOCUMENT_NUMBER,
+    };
+
+    const AES_128: u8 = 2;
+    const TDES: u8 = 1;
+    /// The standardized ID of BrainpoolP256r1.
+    const BRAINPOOL_P256: u8 = 13;
+
+    fn read(document: Document) -> (DocumentRead, std::rc::Rc<std::cell::RefCell<Document>>) {
+        let (mut card, document) = document.present();
+        let options = ReadOptions {
+            access_key: AccessKey::Mrz {
+                document_number: DOCUMENT_NUMBER.to_string(),
+                date_of_birth: DATE_OF_BIRTH.to_string(),
+                date_of_expiry: DATE_OF_EXPIRY.to_string(),
+            },
+            ..Default::default()
+        };
+        let read = read_document(&mut card, &options, &mut |_| {}).unwrap();
+        return (read, document);
+    }
+
+    /// A document with a key on BrainpoolP256r1 and one ChipAuthenticationInfo.
+    fn genuine(cipher_arc: u8, key_id: Option<u8>) -> Document {
+        let (secret, public) = key_pair(EcCurve::BrainpoolP256r1);
+        let mut document = Document::with_data_groups(&[(
+            14,
+            dg14(&[
+                chip_authentication_info(cipher_arc, key_id),
+                chip_authentication_key(BRAINPOOL_P256, &public, key_id),
+            ]),
+        )]);
+        document.chip_key = Some(ChipKey {
+            curve: EcCurve::BrainpoolP256r1,
+            secret,
+            knows_set_kat: true,
+        });
+        return document;
+    }
+
+    fn passed() -> ChipAuthentication {
+        return ChipAuthentication::Passed {
+            method: ChipAuthenticationMethod::Standalone,
+            source: "DG14".to_string(),
+            curve: EcCurve::BrainpoolP256r1.to_string(),
+        };
+    }
+
+    #[test]
+    fn a_genuine_chip_passes_with_every_cipher() {
+        for cipher_arc in 1..=4 {
+            let (read, _) = read(genuine(cipher_arc, None));
+            assert_eq!(read.chip_authentication, passed(), "cipher {}", cipher_arc);
+            assert!(read.warnings.iter().all(|w| !w.contains("Chip Auth")));
+        }
+    }
+
+    /// The commands of ICAO 9303 p11 sections 6.2.4.1 and 6.2.4.2, objects in order.
+    #[test]
+    fn the_commands_are_the_ones_the_standard_lays_out() {
+        let (_, document) = read(genuine(AES_128, Some(5)));
+        let document = document.borrow();
+        let sent: Vec<_> = document
+            .received
+            .iter()
+            .filter(|(header, _)| [0x22, 0x86].contains(&header[1]))
+            .collect();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].0, [0x0C, 0x22, 0x41, 0xA4]);
+        let set_at = [
+            0x80, 0x0A, 0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x03, 0x02, 0x02, 0x84, 0x01,
+            0x05,
+        ];
+        assert_eq!(sent[0].1, set_at);
+        assert_eq!(sent[1].0, [0x0C, 0x86, 0x00, 0x00]);
+        assert_eq!(sent[1].1[..5], [0x7C, 0x43, 0x80, 0x41, 0x04]);
+
+        let (_, document) = read(genuine(TDES, Some(5)));
+        let document = document.borrow();
+        let set_kat = document
+            .received
+            .iter()
+            .find(|(header, _)| header[1] == 0x22)
+            .unwrap();
+        assert_eq!(set_kat.0, [0x0C, 0x22, 0x41, 0xA6]);
+        assert_eq!(set_kat.1[..3], [0x91, 0x41, 0x04]);
+        assert_eq!(set_kat.1[67..], [0x84, 0x01, 0x05]);
+    }
+
+    /// ICAO 9303 p11 section 8.5, note 1.
+    #[test]
+    fn a_chip_without_set_kat_gets_the_other_sequence() {
+        let mut document = genuine(TDES, None);
+        document.chip_key.as_mut().unwrap().knows_set_kat = false;
+        let (read, document) = read(document);
+        assert_eq!(read.chip_authentication, passed());
+        assert!(document.borrow().instructions().contains(&0x86));
+    }
+
+    /// The case all of this is for: the files are right, and the private key is not.
+    #[test]
+    fn a_copy_without_the_private_key_fails() {
+        for cipher_arc in [TDES, AES_128] {
+            let mut document = genuine(cipher_arc, None);
+            document.chip_key.as_mut().unwrap().secret = key_pair(EcCurve::BrainpoolP256r1).0;
+            let (read, _) = read(document);
+            assert_eq!(read.chip_authentication, ChipAuthentication::Failed);
+            assert!(read.warnings.iter().any(|w| w.contains("FAILED")));
+            // What was read stays read.
+            assert_eq!(read.integrity.checked, vec![14]);
+        }
+    }
+
+    #[test]
+    fn a_chip_that_refuses_or_leaves_is_inconclusive() {
+        let mut refusing = genuine(AES_128, None);
+        refusing.chip_key = None;
+        let mut leaving = genuine(AES_128, None);
+        leaving.vanishes_at = Some(0x86);
+        for (document, reason) in [(refusing, "refused"), (leaving, "cut short")] {
+            let (read, _) = read(document);
+            assert_eq!(read.chip_authentication, ChipAuthentication::Incomplete);
+            assert!(read.warnings.iter().any(|w| w.contains(reason)));
+            assert_eq!(read.integrity.checked, vec![14]);
+        }
+    }
+
+    /// A key EF.SOD does not vouch for is one a forged chip could have put there.
+    #[test]
+    fn a_dg14_that_does_not_match_is_not_used() {
+        let mut document = genuine(AES_128, None);
+        let (secret, public) = key_pair(EcCurve::BrainpoolP256r1);
+        document.files.insert(
+            0x010E,
+            dg14(&[
+                chip_authentication_info(AES_128, None),
+                chip_authentication_key(BRAINPOOL_P256, &public, None),
+            ]),
+        );
+        document.chip_key.as_mut().unwrap().secret = secret;
+        let (read, document) = read(document);
+        assert_eq!(read.chip_authentication, ChipAuthentication::Incomplete);
+        assert!(!document.borrow().instructions().contains(&0x22));
+    }
+
+    #[test]
+    fn a_document_without_a_key_is_not_asked() {
+        let (read, _) = read(Document::with_data_groups(&[]));
+        assert_eq!(read.chip_authentication, ChipAuthentication::NotAttempted);
+        assert!(read.warnings.iter().all(|w| !w.contains("Chip Auth")));
     }
 }

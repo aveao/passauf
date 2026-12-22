@@ -613,6 +613,7 @@ fn report(env: &mut Env<'_>, progress: &JObject<'_>, stage: &session::Progress) 
         session::Progress::Authenticating => "authenticating",
         session::Progress::Authenticated(_) => "authenticated",
         session::Progress::ReadingFile(_) => "readingFile",
+        session::Progress::CheckingChip => "checkingChip",
         session::Progress::Checking => "checking",
         session::Progress::Done => "done",
     };

@@ -11,8 +11,8 @@ use serde::Serialize;
 use crate::dg_parsers::helpers as dg_helpers;
 use crate::dg_parsers::helpers::DateKind;
 use crate::session::{
-    self, Authentication, CardAccessCheck, ChipAuthentication, DocumentRead, FileRead, HashCheck,
-    Integrity,
+    self, Authentication, CardAccessCheck, ChipAuthentication, ChipAuthenticationMethod,
+    DocumentRead, FileRead, HashCheck, Integrity,
 };
 use crate::types::{self, ParsedDataGroup};
 
@@ -81,8 +81,12 @@ pub struct AuthenticationReport {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChipAuthenticationReport {
-    /// "notAttempted", "passed", "failed" or "noKeyAvailable".
+    /// "notAttempted", "passed", "failed", "noKeyAvailable" or "incomplete".
     pub status: String,
+    /// "mapping" when it ran as part of PACE, "standalone" when it ran on its own. Only
+    /// for a pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
     /// Whether the document offers PACE with Chip Authentication Mapping, which "not
     /// attempted" alone does not say.
     pub offered: bool,
@@ -318,24 +322,45 @@ fn chip_authentication(
     return match chip_authentication {
         ChipAuthentication::NotAttempted => ChipAuthenticationReport {
             status: "notAttempted".to_string(),
+            method: None,
             offered,
             source: None,
             curve: None,
         },
-        ChipAuthentication::Passed { source, curve } => ChipAuthenticationReport {
+        ChipAuthentication::Passed {
+            method,
+            source,
+            curve,
+        } => ChipAuthenticationReport {
             status: "passed".to_string(),
+            method: Some(
+                match method {
+                    ChipAuthenticationMethod::Mapping => "mapping",
+                    ChipAuthenticationMethod::Standalone => "standalone",
+                }
+                .to_string(),
+            ),
             offered,
             source: Some(source.clone()),
             curve: Some(curve.clone()),
         },
         ChipAuthentication::Failed => ChipAuthenticationReport {
             status: "failed".to_string(),
+            method: None,
             offered,
             source: None,
             curve: None,
         },
         ChipAuthentication::NoKeyAvailable => ChipAuthenticationReport {
             status: "noKeyAvailable".to_string(),
+            method: None,
+            offered,
+            source: None,
+            curve: None,
+        },
+        ChipAuthentication::Incomplete => ChipAuthenticationReport {
+            status: "incomplete".to_string(),
+            method: None,
             offered,
             source: None,
             curve: None,
@@ -1062,6 +1087,7 @@ mod tests {
             }),
             chip_authentication: Some(ChipAuthenticationReport {
                 status: "passed".to_string(),
+                method: Some("mapping".to_string()),
                 offered: true,
                 source: Some("EF.CardSecurity".to_string()),
                 curve: Some("brainpoolP256r1".to_string()),
@@ -1120,6 +1146,7 @@ mod tests {
             "\"paceOffered\"",
             "\"chipAuthentication\"",
             "\"offered\"",
+            "\"method\":\"mapping\"",
             "\"integrity\"",
             "\"securityObjectRead\"",
             "\"hashAlgorithm\"",

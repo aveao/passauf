@@ -169,8 +169,9 @@ What is checked:
 - **EF.CardAccess agrees with DG14 or EF.CardSecurity.** EF.CardAccess lists the
   PACE options and is not signed; the other two are meant to repeat it. DG14
   only counts when its hash matches EF.SOD.
-- **The chip holds the key it published**, when the document supports PACE with
-  Chip Authentication Mapping. A pass rules out a straight copy of another chip's
+- **The chip holds the key it published**, when the document supports Chip
+  Authentication, either as part of PACE (Chip Authentication Mapping) or on its
+  own after the files have been read. A pass rules out a straight copy of another chip's
   files, but not a chip that publishes a key of its own: nothing checks that key
   was issued, because EF.SOD's signature is not verified.
 - **The MRZ's check digits**, recomputed from DG1.
@@ -186,9 +187,9 @@ What is **not** checked:
   signature against the Document Signer certificate it carries, verifying that
   against a Country Signing CA certificate from an ICAO masterlist, and checking
   the chain for revocation and validity dates. None of that exists yet. ICAO 9303
-  p11 section 4.4.3.5.2 requires Passive Authentication alongside Chip
-  Authentication Mapping, so until it exists a CAM pass cannot show the chip is
-  genuine either.
+  p11 sections 4.4.3.5.2 and 6.2.2 require Passive Authentication alongside Chip
+  Authentication, so until it exists a pass there cannot show the chip is genuine
+  either.
 - **Active Authentication** (DG15) and **Terminal Authentication**. Without
   Terminal Authentication the EAC-protected data groups, fingerprints (DG3) and
   iris (DG4), cannot be read at all.
