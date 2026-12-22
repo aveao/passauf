@@ -1128,8 +1128,9 @@ mod tests {
         assert_eq!(serialized[..4], hex("10860000")[..]);
         // Extended Lc, big-endian: 264 is 0x0108.
         assert_eq!(serialized[4..7], hex("000108")[..]);
-        // The trailing Le is two bytes once Lc has marked the command extended.
-        assert_eq!(serialized[serialized.len() - 2..], hex("0100")[..]);
+        // The trailing Le is two bytes once Lc has marked the command extended. It asks
+        // for the most there can be, as the chip's own key does not fit in 256.
+        assert_eq!(serialized[serialized.len() - 2..], hex("0000")[..]);
         assert_eq!(serialized.len(), 4 + 3 + 264 + 2);
     }
 
@@ -1151,7 +1152,7 @@ mod tests {
     ///
     /// Like a real one it never sends more than Le allows, and says 6700 instead.
     fn software_chip(
-        password: &'static str,
+        can: &'static str,
         algorithm: PaceAlgorithm,
         wrong: bool,
     ) -> Box<dyn Smartcard> {
@@ -1178,7 +1179,7 @@ mod tests {
             let agreement: &Agreement = agreement.as_ref().unwrap().as_ref().unwrap();
             let outer = ber::Tlv::parse(data).0.unwrap();
             let Some(request) = helpers::get_tlv_constructed_value(&outer).first().cloned() else {
-                let kpi = Password::Can(password.to_string()).derive_kpi(cipher);
+                let kpi = Password::Can(can.to_string()).derive_kpi(cipher);
                 let encrypted = mapping::cbc_encrypt(cipher, &kpi, &nonce_s);
                 return encode_tlv(TAG_ENCRYPTED_NONCE, encrypted);
             };
@@ -1235,41 +1236,46 @@ mod tests {
     }
 
     /// The standardized parameters, from both ends of the exchange.
-    const EVERY_PARAMETER_ID: [u64; 9] = [10, 11, 12, 13, 14, 15, 16, 17, 18];
+    const EVERY_PARAMETER_ID: [u64; 12] = [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 
     #[test]
     fn pace_runs_over_every_parameter_set() {
-        for parameter_id in EVERY_PARAMETER_ID {
-            let dh = parameter_id < 8;
-            for mapping_arc in if dh { [0x01, 0x03] } else { [0x02, 0x04] } {
-                // Every cipher, since the nonce's width goes with it and has to be
-                // brought down to the smaller groups' order.
-                for cipher_arc in 1..=4 {
-                    let info = pace_info(mapping_arc, cipher_arc, Some(parameter_id));
-                    if select_pace_info(&[&info]).is_err() {
-                        // The one pair the standard rules out.
-                        assert_eq!((parameter_id, mapping_arc), (10, 0x04));
-                        continue;
-                    }
-                    let password = Password::Can("123456".to_string());
-                    let run = |chip_password, wrong| {
-                        let mut chip = software_chip(chip_password, info.algorithm, wrong);
-                        return do_pace_authentication(&mut chip, &info, &password).map(|_| ());
-                    };
-                    assert!(
-                        run("123456", false).is_ok(),
-                        "{} with {}: {:?}",
-                        info.algorithm,
-                        parameter_id,
-                        run("123456", false)
-                    );
-                    if cipher_arc == 2 {
-                        assert!(matches!(
-                            run("123456", true),
-                            Err(PaceError::AuthenticationFailed)
-                        ));
-                    }
+        // A thread for each, as the 2048-bit groups are slow without optimization.
+        std::thread::scope(|scope| {
+            for parameter_id in EVERY_PARAMETER_ID {
+                let dh = parameter_id < 8;
+                for mapping_arc in if dh { [0x01, 0x03] } else { [0x02, 0x04] } {
+                    scope.spawn(move || pace_runs_with_every_cipher(parameter_id, mapping_arc));
                 }
+            }
+        });
+    }
+
+    /// Every cipher, since the nonce's width goes with it and has to be brought down to
+    /// the smaller groups' order.
+    fn pace_runs_with_every_cipher(parameter_id: u64, mapping_arc: u8) {
+        for cipher_arc in 1..=4 {
+            let info = pace_info(mapping_arc, cipher_arc, Some(parameter_id));
+            if select_pace_info(&[&info]).is_err() {
+                // The one pair the standard rules out.
+                assert_eq!((parameter_id, mapping_arc), (10, 0x04));
+                continue;
+            }
+            let run = |wrong| {
+                let mut chip = software_chip("123456", info.algorithm, wrong);
+                let password = Password::Can("123456".to_string());
+                return do_pace_authentication(&mut chip, &info, &password).map(|_| ());
+            };
+            let result = run(false);
+            assert!(
+                result.is_ok(),
+                "{} with {}: {:?}",
+                info.algorithm,
+                parameter_id,
+                result
+            );
+            if cipher_arc == 2 {
+                assert!(matches!(run(true), Err(PaceError::AuthenticationFailed)));
             }
         }
     }

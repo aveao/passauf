@@ -345,8 +345,9 @@ impl ApduCommand {
         secure_data.extend_from_slice(&do_8e_tlv.to_vec());
         debug!("final secure_data: {:02x?}", secure_data);
 
-        // Outer Le is the most its form can say, to allow the full frame.
-        let outer_le = if self.max_resp_len > 256 {
+        // Outer Le is the most its form can say, to allow the full frame. A long command
+        // makes the form extended as well, and there 256 would be a limit.
+        let outer_le = if self.max_resp_len > 256 || secure_data.len() > 255 {
             MAX_EXTENDED_RESPONSE
         } else {
             256
@@ -984,17 +985,25 @@ pub fn apdu_mse_set_kat(ephemeral_public_key: &[u8], key_reference: Option<&[u8]
 /// The protocol data objects are wrapped in a Dynamic Authentication Data
 /// object (tag 0x7C). Every command but the last one in the chain sets the
 /// command chaining bit.
+///
+/// The chip answers a public key with one of its own, so a key long enough to make the
+/// command extended (2048-bit DH) needs an answer longer than 256 bytes.
 #[cfg(feature = "pace")]
 pub fn apdu_general_authenticate(inner_data: Vec<u8>, is_last: bool) -> ApduCommand {
+    let data = helpers::encode_ber(&[0x7C], &inner_data);
     return ApduCommand {
         cla: if is_last { 0 } else { CLA_COMMAND_CHAINING },
         ins: Command::GeneralAuthenticate as u8,
         // Keys and protocol implicitly known.
         p1: 0,
         p2: 0,
-        data: helpers::encode_ber(&[0x7C], &inner_data),
-        // 256, written as a single 0x00, as in the worked examples.
-        max_resp_len: 256,
+        // 256 is written as a single 0x00, as in the worked examples.
+        max_resp_len: if data.len() > 255 {
+            MAX_EXTENDED_RESPONSE
+        } else {
+            256
+        },
+        data,
     };
 }
 
@@ -1048,6 +1057,18 @@ mod tests {
             let mut sm = SecureMessaging::new_bac(vec![0x11; 16], vec![0x22; 16], 0);
             return command(max_resp_len).secure_serialize(&mut sm);
         };
+        // A command only secure messaging makes long. DO'97' stays as it was.
+        let mut sm = SecureMessaging::new_bac(vec![0x11; 16], vec![0x22; 16], 0);
+        let mut grown = command(256);
+        grown.data = vec![0xAA; 250];
+        let grown = grown.secure_serialize(&mut sm);
+        assert_eq!(grown[4], 0);
+        assert_eq!(
+            grown[grown.len() - 15..grown.len() - 12],
+            [0x97, 0x01, 0x00]
+        );
+        assert_eq!(grown[grown.len() - 2..], [0x00, 0x00]);
+
         // DO'87' takes 19 bytes and DO'8E' 10.
         let short = secured(256);
         assert_eq!(short[4], 19 + 3 + 10);
