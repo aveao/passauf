@@ -303,30 +303,47 @@ pub fn calculate_initial_ssc_bac(rnd_ic: &[u8], rnd_ifd: &[u8]) -> u64 {
     return u64::from_be_bytes(ssc_bytes.try_into().unwrap());
 }
 
-/// Authenticate with Basic Access Control
-/// Establish a BAC session.
-///
-/// Returns Ok(None) when the document refuses, which in practice means the three MRZ
-/// fields did not derive the key it expected. The chip does not say which of the three
-/// was wrong, and cannot: it only knows the MAC did not verify. An error means the
-/// exchange itself failed, and says nothing about the fields.
+/// Why Basic Access Control did not set up a session.
+#[derive(Debug)]
+pub enum BacError {
+    /// The document refused the key, which in practice means the three MRZ fields did
+    /// not derive the one it expected. The chip does not say which of the three was
+    /// wrong, and cannot: it only knows the MAC did not verify.
+    AuthenticationFailed,
+    /// BAC went wrong in a way that says nothing about the fields.
+    Protocol(String),
+    /// An exchange with the chip failed outright, e.g. because it left the field.
+    Exchange(iso7816::ExchangeError),
+}
+
+impl From<iso7816::ExchangeError> for BacError {
+    fn from(error: iso7816::ExchangeError) -> Self {
+        return BacError::Exchange(error);
+    }
+}
+
+/// Establish a session with Basic Access Control.
 pub fn do_bac_authentication(
     port: &mut Box<impl Smartcard + ?Sized>,
     document_number: &String,
     date_of_birth: &String,
     date_of_expiry: &String,
-) -> Result<Option<SecureMessaging>, iso7816::ExchangeError> {
+) -> Result<SecureMessaging, BacError> {
     info!("<d>Starting Basic Access Control</>");
 
     // Get RND.IC by calling GET_CHALLENGE.
     let mut apdu = iso7816::apdu_get_challenge();
     let (rapdu, status_code) = apdu.exchange(port, false)?;
-    if status_code != iso7816::StatusCode::Ok as u16 || rapdu.len() < 8 {
-        warn!(
-            "The document would not issue a challenge (0x{:04X}).",
+    if status_code != iso7816::StatusCode::Ok as u16 {
+        return Err(BacError::Protocol(format!(
+            "the document would not issue a challenge (0x{:04X})",
             status_code
-        );
-        return Ok(None);
+        )));
+    }
+    if rapdu.len() < 8 {
+        return Err(BacError::Protocol(
+            "the document's challenge was too short to use".to_string(),
+        ));
     }
     // get the first 8 bytes of the response, which is the actual response
     // (rest is SW and checksum)
@@ -362,11 +379,12 @@ pub fn do_bac_authentication(
             "The document rejected the authentication (0x{:04X}).",
             status_code
         );
-        return Ok(None);
+        return Err(BacError::AuthenticationFailed);
     }
     if rapdu.len() < 40 {
-        warn!("The document's authentication response was too short to use.");
-        return Ok(None);
+        return Err(BacError::Protocol(
+            "the document's authentication response was too short to use".to_string(),
+        ));
     }
     info!("Successfully authenticated!");
 
@@ -380,14 +398,19 @@ pub fn do_bac_authentication(
         k_ifd.as_slice(),
     ) {
         Some(session_keys) => session_keys,
-        None => return Ok(None),
+        // It accepted our key and then did not show that it holds the same one.
+        None => {
+            return Err(BacError::Protocol(
+                "the document's authentication response did not verify".to_string(),
+            ))
+        }
     };
 
     // Calculate session counter
     let ssc = calculate_initial_ssc_bac(rnd_ic, &rnd_ifd);
 
     // Unlike PACE, BAC's counter doesn't start at zero.
-    return Ok(Some(SecureMessaging::new_bac(ks_enc, ks_mac, ssc)));
+    return Ok(SecureMessaging::new_bac(ks_enc, ks_mac, ssc));
 }
 
 #[cfg(test)]

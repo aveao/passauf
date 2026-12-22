@@ -145,6 +145,9 @@ pub enum SessionError {
     /// The document offers PACE, PACE failed, and [`ReadOptions::require_pace`] was set,
     /// so BAC was not tried.
     PaceFailed(String),
+    /// BAC failed for a reason other than the details given, such as a document that
+    /// will not start it.
+    BacFailed(String),
     /// A response under secure messaging failed authentication. Either the radio link
     /// garbled it or something between reader and document altered it; either way the
     /// session is over.
@@ -179,6 +182,7 @@ impl SessionError {
             SessionError::CardLost => "cardLost",
             SessionError::UnexpectedStatus(_) => "unexpectedStatus",
             SessionError::PaceFailed(_) => "paceFailed",
+            SessionError::BacFailed(_) => "bacFailed",
             SessionError::SecureMessaging(_) => "secureMessaging",
         };
     }
@@ -204,6 +208,9 @@ impl fmt::Display for SessionError {
                 "A CAN is the digits 0 to 9 and nothing else, so that one was not tried on \
                  the document."
             ),
+            SessionError::BacFailed(detail) => {
+                write!(f, "Basic Access Control failed: {}.", detail)
+            }
             SessionError::NoFileList => write!(
                 f,
                 "Could not read EF.COM, so there is no list of the document's data groups."
@@ -714,12 +721,16 @@ where
                 document_number,
                 date_of_birth,
                 date_of_expiry,
-            )? {
-                Some(sm) => sm,
+            ) {
+                Ok(sm) => sm,
+                Err(icao9303::BacError::Exchange(error)) => return Err(error.into()),
+                Err(icao9303::BacError::Protocol(detail)) => {
+                    return Err(SessionError::BacFailed(detail))
+                }
                 // The document derived a different key from the one we did. It cannot
                 // say which of the three fields was wrong, only that the result did
                 // not match.
-                None => {
+                Err(icao9303::BacError::AuthenticationFailed) => {
                     return Err(SessionError::AuthenticationFailed(
                         "the document refused the key derived from the details given".to_string(),
                     ))
@@ -1562,8 +1573,13 @@ mod tests {
     fn a_refused_pace_falls_back_to_bac_by_default() {
         let (mut card, bac_tried) = card_refusing_pace();
         let result = read_document(&mut card, &mrz_options(false), &mut |_| {});
-        assert!(result.is_err());
-        assert!(!matches!(result, Err(SessionError::PaceFailed(_))));
+        // The card refuses GET CHALLENGE, before any key is involved, so the details
+        // given must not get the blame.
+        assert!(
+            matches!(result, Err(SessionError::BacFailed(_))),
+            "expected BacFailed, got {:?}",
+            result.err()
+        );
         assert!(bac_tried.get(), "BAC was not tried after PACE failed");
     }
 

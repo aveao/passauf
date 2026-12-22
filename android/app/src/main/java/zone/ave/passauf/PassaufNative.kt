@@ -262,8 +262,7 @@ data class DocumentReport(
     /**
      * A short, stable name for why a read failed: authentication, canNeedsPace,
      * paceUnavailable, invalidCan, noFileList, cardLost, unexpectedStatus, paceFailed,
-     * secureMessaging. Absent when it failed
-     * some other way.
+     * bacFailed, secureMessaging. Absent when it failed some other way.
      *
      * The sentence in [error] is for reading. This is for deciding what to offer, and
      * the two answers differ: wrong details and a document that slipped both read as
