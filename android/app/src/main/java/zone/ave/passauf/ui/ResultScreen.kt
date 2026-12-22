@@ -596,7 +596,7 @@ private fun ValidationCard(report: DocumentReport) {
                     tint = StatusColors.unknown,
                     title = "Chip Authentication incomplete",
                     detail = "There was no usable key to check the chip against. The " +
-                        "warnings below say why.",
+                        "warnings above say why.",
                 )
                 else -> if (report.authentication == null) {
                     CheckRow(
@@ -1219,7 +1219,7 @@ private fun chipAuthenticationSummary(report: DocumentReport): String {
             chip.source?.let { "key from $it" },
         ).joinToString(" · ")
         "failed" -> "Failed — the chip did not prove it holds a published key"
-        "noKeyAvailable" -> "Ran, but the document published no key to check"
+        "noKeyAvailable" -> "Ran, but there was no usable key to check"
         else -> if (chip.offered) "Offered, but not used" else "Not offered by this document"
     }
 }

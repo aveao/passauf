@@ -273,8 +273,8 @@ pub enum ChipAuthentication {
     /// CAM ran, but no key the document published matches the chip's mapping
     /// key, or the chip sent no usable proof to check. The chip may not be genuine.
     Failed,
-    /// CAM ran, but neither EF.CardSecurity nor DG14 could be read, so there
-    /// was nothing to check against.
+    /// CAM ran, but neither EF.CardSecurity nor DG14 gave a key that could be
+    /// used, so there was nothing to check against.
     NoKeyAvailable,
 }
 
@@ -846,6 +846,15 @@ where
                             &dg14.chip_authentication_public_keys(),
                             "DG14",
                         ));
+                    // Both files have had their turn, and neither had a key to try.
+                    if chip_authentication == ChipAuthentication::NoKeyAvailable {
+                        let warning = "Chip Authentication Mapping was used, but neither \
+                                       EF.CardSecurity nor DG14 gave a usable key to check it \
+                                       against, so the chip's genuineness is unverified."
+                            .to_string();
+                        warn!("{}", warning);
+                        warnings.push(warning);
+                    }
                 }
                 // Not DG14, so keep waiting.
                 _ => pending_chip_authentication = Some(pending),
