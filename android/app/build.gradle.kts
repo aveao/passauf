@@ -26,8 +26,8 @@ android {
         // device refuses to load.
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "0.4.1"
+        versionCode = 26
+        versionName = "0.4.2"
 
         ndk {
             abiFilters.addAll(rustAbis)
