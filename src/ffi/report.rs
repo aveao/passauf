@@ -863,7 +863,7 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
             for (index, portrait) in dg5.displayed_portraits.iter().enumerate() {
                 details.push(Detail::new(
                     &format!("Portrait {}", index + 1),
-                    format!("jpeg, {} bytes", portrait.len()),
+                    image_summary(portrait),
                 ));
             }
         }
@@ -871,7 +871,7 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
             for (index, signature) in dg7.displayed_signatures.iter().enumerate() {
                 details.push(Detail::new(
                     &format!("Signature {}", index + 1),
-                    format!("jpeg, {} bytes", signature.len()),
+                    image_summary(signature),
                 ));
             }
         }
@@ -898,6 +898,15 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
         )),
     }
     return details;
+}
+
+/// An image as one line: its format and size.
+fn image_summary(image: &[u8]) -> String {
+    return format!(
+        "{}, {} bytes",
+        crate::images::file_extension(image),
+        image.len()
+    );
 }
 
 /// The Document Signer's certificate and signature, as EF.SOD carries them.

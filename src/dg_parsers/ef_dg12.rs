@@ -111,8 +111,7 @@ pub fn dumper(
             None => continue,
         };
         let mut file_path = base_path.join(format!("{}-{}", base_filename, name));
-        // ICAO 9303 p10 has these as JPEG.
-        file_path.set_extension("jpeg");
+        file_path.set_extension(crate::images::file_extension(image));
 
         crate::dg_parsers::generic::write_file(&file_path, image)?;
 

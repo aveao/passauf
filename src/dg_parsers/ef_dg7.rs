@@ -84,7 +84,7 @@ pub fn dumper(
     for (i, picture_data) in ef_dg7_file.displayed_signatures.iter().enumerate() {
         let image_filename = format!("{}-pic{}", base_filename, i + 1);
         let mut file_path = base_path.join(image_filename);
-        file_path.set_extension("jpeg");
+        file_path.set_extension(crate::images::file_extension(picture_data));
 
         crate::dg_parsers::generic::write_file(&file_path, picture_data)?;
 

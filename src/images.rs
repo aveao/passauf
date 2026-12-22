@@ -38,6 +38,19 @@ pub fn looks_like_jpeg2000(data: &[u8]) -> bool {
     return data.starts_with(&JP2_SIGNATURE_BOX) || data.starts_with(&CODESTREAM_START);
 }
 
+/// The extension to save an image from a data group under.
+///
+/// ICAO 9303 p10 allows JPEG and JPEG 2000 and gives most of these images no field that
+/// says which one they are, so the bytes decide. Anything that is neither is called a
+/// JPEG, the usual one of the two.
+pub(crate) fn file_extension(data: &[u8]) -> &'static str {
+    return if looks_like_jpeg2000(data) {
+        "jp2"
+    } else {
+        "jpeg"
+    };
+}
+
 /// Whether this looks like a JPEG, by its leading bytes.
 ///
 /// The Start of Image marker, then the first byte of whichever marker follows
@@ -170,6 +183,14 @@ mod tests {
         assert!(!looks_like_jpeg2000(&[0xFF, 0xD8, 0xFF, 0xE0]));
         assert!(!looks_like_jpeg2000(b""));
         assert!(!looks_like_jpeg2000(b"not an image at all"));
+    }
+
+    #[test]
+    fn names_a_file_after_what_the_image_is() {
+        assert_eq!(file_extension(JP2), "jp2");
+        assert_eq!(file_extension(CODESTREAM), "jp2");
+        assert_eq!(file_extension(&[0xFF, 0xD8, 0xFF, 0xE0]), "jpeg");
+        assert_eq!(file_extension(b"not an image at all"), "jpeg");
     }
 
     /// The container and the bare codestream have to give the same picture,
