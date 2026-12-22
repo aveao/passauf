@@ -260,13 +260,16 @@ fun ResultScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Save the log") }
                     if (detailedLog) {
-                        // The ordinary log says what happened. This one says what was
-                        // read, file by file, and someone exports a log precisely when
-                        // they are about to send it to a stranger for help.
+                        // The ordinary log says what happened. This one has the messages
+                        // exchanged with the chip and its public keys, and under BAC the
+                        // MRZ details can be guessed offline from those messages. Someone
+                        // exports a log precisely when they are about to send it to a
+                        // stranger for help.
                         Text(
-                            "This log was recorded in detail, so it contains the " +
-                                "contents of the document itself. Do not send it to " +
-                                "anyone.",
+                            "This log was recorded in detail. It leaves out what the " +
+                                "files contain, but it can identify the document, and " +
+                                "its details may be worked out from it. Do not send it " +
+                                "to anyone.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )

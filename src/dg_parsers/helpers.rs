@@ -1,7 +1,7 @@
 use iso7816_tlv::ber;
 #[cfg(feature = "cli")]
 use simplelog::info;
-use simplelog::{debug, warn};
+use simplelog::{debug, trace, warn};
 #[cfg(feature = "cli")]
 use std::cmp::max;
 use std::collections::HashMap;
@@ -68,7 +68,7 @@ pub(crate) fn parse_biometric_info_template_group_template(
         helpers::get_tlv_constructed_value(&biometric_info_template_group_template_tlv);
     let biometric_info_template_tlvs =
         helpers::get_tlvs_by_tag(&biometric_info_template_group_template_tlv_value, 0x7F60);
-    debug!(
+    trace!(
         "biometric_info_template_tlvs: {:02x?}",
         biometric_info_template_tlvs
     );

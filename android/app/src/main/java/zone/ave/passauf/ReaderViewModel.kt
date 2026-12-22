@@ -44,7 +44,8 @@ data class AccessForm(
     val cardAccessNumber: String = "",
     val readImages: Boolean = true,
     /**
-     * Records far more about the read, including the contents of every file.
+     * Records far more about the read: the messages exchanged with the chip, though not
+     * the contents of the files.
      *
      * Deliberately not persisted anywhere: it lives in this form, so it is back off
      * again next time the app starts. Someone who turned it on to chase one problem

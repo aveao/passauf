@@ -70,8 +70,9 @@ fun SettingsScreen(
 
         SettingCard(
             title = "Detailed log",
-            explanation = "Records what the document contained, file by file, so a read " +
-                "that goes wrong can be worked out afterwards.\n\n" +
+            explanation = "Records every step of the exchange with the document, so a read " +
+                "that goes wrong can be worked out afterwards. What the files contain is " +
+                "left out, but the log can still identify the document.\n\n" +
                 "Turn it on only for that, and do not send the result to anyone. Off " +
                 "again next time the app starts, so it cannot be left on and forgotten.",
             checked = detailedLog,

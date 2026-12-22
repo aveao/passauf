@@ -11,7 +11,7 @@
 use iso7816_tlv::ber;
 #[cfg(feature = "cli")]
 use simplelog::info;
-use simplelog::{debug, warn};
+use simplelog::{trace, warn};
 
 #[cfg(feature = "cli")]
 use crate::dg_parsers::helpers as dg_helpers;
@@ -88,7 +88,7 @@ pub fn parser(
     print_data: bool,
 ) -> Option<types::ParsedDataGroup> {
     let base_tlv = helpers::parse_tlv(data)?;
-    debug!("base_tlv: {:02x?}", &base_tlv);
+    trace!("base_tlv: {:02x?}", &base_tlv);
 
     let security_infos = match find_security_infos(&base_tlv) {
         Some(security_infos) => security_infos,
@@ -104,7 +104,7 @@ pub fn parser(
     let result = types::EFCardSecurity {
         security_infos: security_infos::parse_security_infos(&security_infos),
     };
-    debug!("EF.CardSecurity: {:02x?}", result);
+    trace!("EF.CardSecurity: {:02x?}", result);
 
     if print_data {
         #[cfg(feature = "cli")]

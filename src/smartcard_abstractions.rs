@@ -380,7 +380,7 @@ where
 #[cfg(feature = "pcsc")]
 impl Smartcard for PCSCSmartcard {
     fn exchange_apdu(&mut self, data: &Vec<u8>) -> Option<Vec<u8>> {
-        debug!("Sending APDU: {:0x?}", data);
+        trace!("Sending APDU: {:0x?}", data);
         let mut rapdu_buf = [0; pcsc::MAX_BUFFER_SIZE];
         let rapdu = match self.card.transmit(data, &mut rapdu_buf) {
             Ok(rapdu) => rapdu,
@@ -389,7 +389,7 @@ impl Smartcard for PCSCSmartcard {
                 return None;
             }
         };
-        debug!("Got RAPDU: {:0x?}", rapdu);
+        trace!("Got RAPDU: {:0x?}", rapdu);
 
         return Some(rapdu.to_vec());
     }

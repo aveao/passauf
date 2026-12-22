@@ -3,7 +3,7 @@ use crate::dg_parsers::generic::dumper as generic_dumper;
 use crate::dg_parsers::helpers as dg_helpers;
 use crate::helpers;
 use crate::types;
-use simplelog::{debug, info, warn};
+use simplelog::{info, trace, warn};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -30,7 +30,7 @@ pub fn parser(
 ) -> Option<types::ParsedDataGroup> {
     // Parse the base TLV
     let base_tlv = helpers::parse_tlv(data)?;
-    debug!("base_tlv: {:02x?}", &base_tlv);
+    trace!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);
     if base_tlv_tag != u32::from(data_group.tag) {
@@ -43,7 +43,7 @@ pub fn parser(
 
     // Get the TLVs stored inside the base tag
     let tlvs = helpers::get_tlv_constructed_value(&base_tlv);
-    debug!("tlvs: {:02x?}", tlvs);
+    trace!("tlvs: {:02x?}", tlvs);
 
     // Deserialize the file from the given TLV data and parse the pictures out
     let mut displayed_portraits: Vec<Vec<u8>> = vec![];

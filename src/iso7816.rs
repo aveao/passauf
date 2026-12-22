@@ -753,7 +753,7 @@ pub fn unwrap_secure_response(
     }
     let decrypted = sm.decrypt(cryptogram).ok_or(SmError::BadCryptogram)?;
     let unpadded = padding_method_2_unpad_checked(&decrypted).ok_or(SmError::BadCryptogram)?;
-    debug!("decrypted response: {:02x?}", unpadded);
+    trace!("decrypted response: {:02x?}", unpadded);
     return Ok(unpadded);
 }
 

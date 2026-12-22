@@ -235,8 +235,10 @@ screen:
 
 - **Block screenshots.** Sets `FLAG_SECURE`. Off by default, and kept once set.
   The app switcher's preview is hidden either way on Android 13 and later.
-- **Detailed log.** Records the contents of every file, for working out why a
-  read went wrong. It turns itself off the next time the app starts.
+- **Detailed log.** Records the messages exchanged with the document, for working
+  out why a read went wrong. The files' contents are left out, but the log can
+  still identify the document, so do not send it to anyone. It turns itself off
+  the next time the app starts.
 
 ## Layout
 

@@ -1,5 +1,5 @@
 use iso7816_tlv::ber;
-use simplelog::{debug, warn};
+use simplelog::{trace, warn};
 
 #[cfg(feature = "cli")]
 use crate::dg_parsers::helpers as dg_helpers;
@@ -22,7 +22,7 @@ pub fn parser(
     print_data: bool,
 ) -> Option<types::ParsedDataGroup> {
     let base_tlv = helpers::parse_tlv(data)?;
-    debug!("base_tlv: {:02x?}", &base_tlv);
+    trace!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);
     if base_tlv_tag != u32::from(data_group.tag) {
@@ -51,7 +51,7 @@ pub fn parser(
     };
 
     let result = types::EFDG14 { security_infos };
-    debug!("EF.DG14: {:02x?}", result);
+    trace!("EF.DG14: {:02x?}", result);
 
     if print_data {
         #[cfg(feature = "cli")]

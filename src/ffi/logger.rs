@@ -19,9 +19,10 @@ const TAG: &str = "passauf";
 
 /// The most detail logcat is given, whatever level a read asked for.
 ///
-/// Debug and trace lines carry what the chip sent, decrypted: the MRZ, the
-/// holder's details, the face image. Info and above say what happened without
-/// saying what was in it.
+/// Trace lines carry what the chip sent, decrypted: the MRZ, the holder's
+/// details, the face image. Debug lines leave that out, but have the messages
+/// exchanged and the chip's keys, which can identify the document. Info and
+/// above say what happened without saying what was in it.
 const LOGCAT_LEVEL: Level = Level::Info;
 
 thread_local! {
@@ -163,7 +164,7 @@ fn write_to_logcat(level: Level, message: &str) {
 mod tests {
     use super::*;
 
-    /// A detailed log holds the document's contents, and those stay in the app.
+    /// A detailed log can identify the document, so it stays in the app.
     #[test]
     fn keeps_detail_out_of_logcat() {
         assert!(goes_to_logcat(Level::Error));

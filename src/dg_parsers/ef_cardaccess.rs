@@ -1,4 +1,4 @@
-use simplelog::{debug, warn};
+use simplelog::{trace, warn};
 
 #[cfg(feature = "cli")]
 use crate::dg_parsers::helpers as dg_helpers;
@@ -25,7 +25,7 @@ pub fn parser(
 ) -> Option<types::ParsedDataGroup> {
     // EF.CardAccess is a bare SET, with no enclosing application tag of its own.
     let base_tlv = helpers::parse_tlv(data)?;
-    debug!("base_tlv: {:02x?}", &base_tlv);
+    trace!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);
     if base_tlv_tag != TAG_SET {
@@ -39,7 +39,7 @@ pub fn parser(
     let security_infos = security_infos::parse_security_infos_set(std::slice::from_ref(&base_tlv))?;
 
     let result = EFCardAccess { security_infos };
-    debug!("EF.CardAccess: {:02x?}", result);
+    trace!("EF.CardAccess: {:02x?}", result);
 
     if print_data {
         #[cfg(feature = "cli")]

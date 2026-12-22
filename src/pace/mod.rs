@@ -105,7 +105,7 @@ impl PendingChipAuthentication {
     pub fn verify(&self, public_key: &[u8]) -> bool {
         // Everything needed to redo this check by hand, since a mismatch is
         // otherwise impossible to tell apart from a wrong key.
-        debug!(
+        trace!(
             "CA.IC (decrypted chip authentication data): {:02x?}",
             self.chip_authentication_data
         );

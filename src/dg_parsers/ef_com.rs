@@ -3,7 +3,7 @@ use crate::helpers;
 use crate::types;
 #[cfg(feature = "cli")]
 use simplelog::info;
-use simplelog::{debug, warn};
+use simplelog::{trace, warn};
 
 impl types::EFCom {
     #[cfg(feature = "cli")]
@@ -39,7 +39,7 @@ pub fn parser(
 ) -> Option<types::ParsedDataGroup> {
     // Parse the base TLV
     let base_tlv = helpers::parse_tlv(data)?;
-    debug!("base_tlv: {:02x?}", &base_tlv);
+    trace!("base_tlv: {:02x?}", &base_tlv);
 
     let base_tlv_tag = helpers::get_tlv_tag(&base_tlv);
     if base_tlv_tag != u32::from(data_group.tag) {
@@ -53,7 +53,7 @@ pub fn parser(
     // Get the TLVs stored inside the base tag and sort them by tag number
     let base_tlv_value = helpers::get_tlv_constructed_value(&base_tlv);
     let tlvs = helpers::sort_tlvs_by_tag(&base_tlv_value);
-    debug!("tlvs: {:02x?}", tlvs);
+    trace!("tlvs: {:02x?}", tlvs);
 
     // Deserialize the file from the given TLV data.
     let result = types::EFCom {
