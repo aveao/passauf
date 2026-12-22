@@ -282,6 +282,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     error = error.message ?: error.javaClass.simpleName,
                 )
             }
+            if (!report.ok || !isActive) {
+                deleteFilesOf(directory)
+            }
             if (isActive) {
                 _state.value = ReadState.Finished(
                     report = report,
@@ -358,6 +361,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             var directory: File? = null
+            // Whether this read's files are ones the user has been shown.
+            var shown = false
             // Set the moment the tag stops answering. Every later exchange is then
             // refused outright rather than waiting out its own timeout, which is what
             // made losing a document take so long to report.
@@ -394,7 +399,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                                 isoDep.transceive(apdu)
                             } catch (error: IOException) {
                                 // The document moved. Returning null lets passauf
-                                // unwind cleanly and report what it already has.
+                                // unwind cleanly and say so.
                                 Log.w(TAG, "Lost the tag mid-exchange", error)
                                 lost.set(true)
                                 null
@@ -414,6 +419,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 if (isActive) {
                     _state.value =
                         ReadState.Finished(report, directory, form.kind, lost.get())
+                    shown = report.ok
                 }
             } catch (abandoned: CancellationException) {
                 Log.i(TAG, "Read abandoned.")
@@ -439,6 +445,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } finally {
                 runCatching { isoDep.close() }
+                // A read that failed, or that the user walked away from, has already
+                // written whatever it got to. Its report lists none of that, so nothing
+                // on screen would say the files are there or offer to delete them.
+                if (!shown) {
+                    directory?.let(::deleteFilesOf)
+                }
                 Log.i(TAG, "Read finished, tag released.")
             }
         }
@@ -495,13 +507,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val root = File(getApplication<Application>().cacheDir, "documents")
         val previous = root.listFiles() ?: return
         for (directory in previous) {
-            if (directory == keep) {
-                continue
+            if (directory != keep) {
+                deleteFilesOf(directory)
             }
-            if (!directory.deleteRecursively()) {
-                // Not by name: a read's directory is named after its document number.
-                Log.w(TAG, "Could not delete an earlier read's files.")
-            }
+        }
+    }
+
+    /** Delete one read's directory. */
+    private fun deleteFilesOf(directory: File) {
+        if (!directory.deleteRecursively()) {
+            // Not by name: a read's directory is named after its document number.
+            Log.w(TAG, "Could not delete a read's files.")
         }
     }
 }
