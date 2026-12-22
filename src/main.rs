@@ -1,6 +1,7 @@
 use clap::Parser;
 use simplelog::{error, info, warn, CombinedLogger, TermLogger};
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use passauf::session::{
     self, AccessKey, Authentication, ChipAuthentication, ReadOptions, SessionError,
@@ -210,7 +211,7 @@ fn print_cryptography(read: &session::DocumentRead) {
     info!("<d>Read, not verified: a forged document can describe itself however it likes.</>");
 }
 
-fn main() {
+fn main() -> ExitCode {
     let args = CliArgs::parse();
 
     CombinedLogger::init(vec![TermLogger::new(
@@ -226,13 +227,13 @@ fn main() {
     if args.card_access_number.is_some() && !cfg!(feature = "pace") {
         error!("<red>--can needs PACE, but this build of passauf has no PACE support</> (the `pace` feature was disabled at compile time).");
         error!("Rebuild with the `pace` feature, which is enabled by default, or authenticate with --num, --dob and --doe instead.");
-        std::process::exit(1);
+        return ExitCode::FAILURE;
     }
 
     let access_key = match args.access_key() {
         Some(access_key) => access_key,
         // access_key has already said what was wrong with it.
-        None => std::process::exit(1),
+        None => return ExitCode::FAILURE,
     };
     let options = ReadOptions {
         file_prefix: session::file_prefix_for(&access_key),
@@ -246,30 +247,29 @@ fn main() {
     };
 
     // Connect to given reader
-    let mut interface = args
-        .backend
-        .connect(&args.reader)
-        .expect("Couldn't find given interface.");
+    //
+    // Every way out from here on is a return rather than an exit, which would run no
+    // destructors: a Proxmark is told its session is over when its interface is
+    // dropped, and stays in it otherwise.
+    let Some(mut interface) = args.backend.connect(&args.reader) else {
+        error!("<red>Could not open the {} reader.</>", args.backend);
+        return ExitCode::FAILURE;
+    };
 
     // Select a nearby eMRTD
-    let mut smartcard = interface
-        .select()
-        .expect("Couldn't select an eMRTD in range.");
+    let Some(mut smartcard) = interface.select() else {
+        error!("<red>Could not select an eMRTD in range of the reader.</>");
+        return ExitCode::FAILURE;
+    };
 
     let result = match session::read_document(&mut smartcard, &options, &mut |_| {}) {
         Ok(result) => result,
         Err(error) => {
             error!("<red>{}</>", error);
-            // exit runs no destructors, and the reader still needs releasing: a
-            // Proxmark is told its session is over when its interface is dropped,
-            // and stays in it otherwise. So both go by hand, card first, since it
-            // borrows the interface.
-            drop(smartcard);
-            drop(interface);
-            std::process::exit(match error {
-                SessionError::NoFileList => 2,
-                _ => 1,
-            });
+            return match error {
+                SessionError::NoFileList => ExitCode::from(2),
+                _ => ExitCode::FAILURE,
+            };
         }
     };
 
@@ -295,5 +295,5 @@ fn main() {
     #[cfg(feature = "pace")]
     print_cryptography(&result);
 
-    drop(smartcard);
+    return ExitCode::SUCCESS;
 }
