@@ -121,26 +121,26 @@ Both passwords are supported: the MRZ (document number, date of birth and date o
 
 These are the parameter IDs of ICAO 9303 part 11, section 9.5.1.
 
-| ID | Parameters | Supported | Reason |
+| ID | Parameters | Supported | Notes |
 | --- | --- | --- | --- |
-| 0 | 1024-bit MODP group, 160-bit subgroup | Yes | |
-| 1 | 2048-bit MODP group, 224-bit subgroup | Yes | |
-| 2 | 2048-bit MODP group, 256-bit subgroup | Yes | |
+| 0 | 1024-bit MODP group, 160-bit subgroup | Yes | Deprecated by BSI TR-03110. |
+| 1 | 2048-bit MODP group, 224-bit subgroup | Yes | Needs a reader that supports extended length. |
+| 2 | 2048-bit MODP group, 256-bit subgroup | Yes | Needs a reader that supports extended length. |
 | 3–7 | — | — | Reserved for future use by the standard. |
-| 8 | NIST P-192 | No | No Rust implementation available. |
-| 9 | BrainpoolP192r1 | No | No Rust implementation available. |
-| 10 | NIST P-224 | No | No Rust implementation available. Also barred from the Integrated Mapping by the standard, as its point encoding needs `p ≡ 3 mod 4`. |
-| 11 | BrainpoolP224r1 | No | No Rust implementation available. |
+| 8 | NIST P-192 | Yes | Deprecated by BSI TR-03110. |
+| 9 | BrainpoolP192r1 | Yes | Deprecated by BSI TR-03110. |
+| 10 | NIST P-224 | Yes | Not with the Integrated Mapping, which the standard bars it from, as its point encoding needs `p ≡ 3 mod 4`. |
+| 11 | BrainpoolP224r1 | Yes | |
 | 12 | NIST P-256 | Yes | |
 | 13 | BrainpoolP256r1 | Yes | The one German IDs use. |
-| 14 | BrainpoolP320r1 | No | No Rust implementation available. |
+| 14 | BrainpoolP320r1 | Yes | |
 | 15 | NIST P-384 | Yes | |
 | 16 | BrainpoolP384r1 | Yes | |
-| 17 | BrainpoolP512r1 | No | No Rust implementation available. |
+| 17 | BrainpoolP512r1 | Yes | |
 | 18 | NIST P-521 | Yes | |
 | 19–31 | — | — | Reserved for future use by the standard. |
 
-The unsupported curves are the ones with no usable Rust crate behind them. Implementing them would mean hand-rolling curve arithmetic, which is a correctness and side-channel risk out of proportion to how rarely they appear in real documents. If crates appear for them, adding them is a matter of a line each in `src/pace/ecdh.rs` and `src/pace/domain.rs`.
+Most curves come from the RustCrypto crates. `p192` and `p224` are release candidates, and there are no crates for Brainpool's 192, 224, 320 and 512-bit curves, so `src/pace/brainpool.rs` defines those from the constants in RFC 5639. Their arithmetic is that of `primefield` and `primeorder`, which the `bp256` and `bp384` crates are built on too.
 
 ### Chip Authentication Mapping
 
@@ -158,7 +158,8 @@ A document that does not offer PACE-CAM can still support Chip Authentication on
 
 - It runs after every file has been read. A chip that does not follow to the new keys ends the session, and by then that costs nothing.
 - The key is only used when DG14 matches its hash in `EF.SOD`. Otherwise a forged chip could publish a key of its own.
-- 3DES, AES-128, AES-192 and AES-256 are supported, preferring AES. Only ECDH is, on the curves listed above; a document whose key is for DH or on another curve is reported as such.
+- 3DES, AES-128, AES-192 and AES-256 are supported, preferring AES. So are ECDH, on the curves listed above, and DH.
+- A DH key can be in one of the MODP groups listed above or in one of the document's own, from 1024 to 4096 bits, written as PKCS #3 or X9.42. PKCS #3 leaves out the order of the subgroup, so a key from it is only checked for being in range. One over about 1800 bits needs a reader that supports extended length.
 - A chip that refuses to take part is reported as inconclusive rather than failed. It may be a quirk of the chip, but a copy could do the same.
 
 ### Active Authentication
@@ -171,7 +172,6 @@ RSA (ISO/IEC 9796-2 scheme 1, with SHA-1 or SHA-2) and ECDSA on the curves liste
 
 - Explicit (non-standardized) domain parameters carried in a `PACEDomainParameterInfo`. Documents that use these are rejected with an explanation rather than guessed at.
 - The trust half of Passive Authentication: verifying `EF.SOD`'s signature and building a certificate path to a Country Signing CA. See below for what *is* done.
-- Chip Authentication with DH.
 - Terminal Authentication, and with it the `0x7F4C` Certificate Holder Authorization Template in MSE:Set AT. This is what would be needed to read EAC-protected data groups such as DG3 (fingerprints).
 
 ### Data group hashes (half of Passive Authentication)
@@ -186,7 +186,7 @@ Closing that gap means verifying `EF.SOD`'s CMS signature against the Document S
 
 ### Testing
 
-The PACE and Active Authentication implementations are checked against the worked examples in ICAO 9303 part 11: Appendix F (Active Authentication with RSA, from the decrypted signature on, as it gives no public key), G.1 (ECDH Generic Mapping on BrainpoolP256r1 with AES-128), G.2 (DH Generic Mapping in the 1024-bit MODP group), H.1 (Integrated Mapping) and I (Chip Authentication Mapping). Every intermediate value the appendices publish is asserted, including the mapped generators, shared secrets, session keys and authentication tokens, so `cargo test` covers the cryptography without needing a document or a reader. ICAO has no worked example for Chip Authentication, so that is tested by reading a document in software that plays the chip's part, both genuine and as a copy without the private key.
+The PACE and Active Authentication implementations are checked against the worked examples in ICAO 9303 part 11: Appendix F (Active Authentication with RSA, from the decrypted signature on, as it gives no public key), G.1 (ECDH Generic Mapping on BrainpoolP256r1 with AES-128), G.2 (DH Generic Mapping in the 1024-bit MODP group), H.1 (Integrated Mapping) and I (Chip Authentication Mapping). Every intermediate value the appendices publish is asserted, including the mapped generators, shared secrets, session keys and authentication tokens, so `cargo test` covers the cryptography without needing a document or a reader. ICAO has no worked example for Chip Authentication, so that is tested by reading a document in software that plays the chip's part, both genuine and as a copy without the private key. PACE runs the same way, over every parameter set in the table above with every cipher, and each curve is checked against keys, shared secrets and signatures made with OpenSSL. **None of this shows how a real chip behaves**: the parameter sets and keys that real documents rarely use have only been tried in software.
 
 Two things in those appendices are worth knowing if you compare against them yourself:
 
