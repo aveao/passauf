@@ -36,7 +36,7 @@ impl fmt::Display for ReaderInterface {
 impl FromStr for ReaderInterface {
     type Err = types::ParseError;
     fn from_str(name: &str) -> Result<ReaderInterface, Self::Err> {
-        match name {
+        match name.to_lowercase().as_str() {
             "proxmark" => Ok(ReaderInterface::Proxmark),
             "pcsc" => Ok(ReaderInterface::PCSC),
             _ => Err(types::ParseError {}),
