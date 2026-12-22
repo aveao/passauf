@@ -20,8 +20,8 @@ use crate::pace::domain::{self, EcCurve};
 use crate::pace::oids::{KeyAgreement, PaceAlgorithm, PACE_OID_PREFIX};
 use crate::types::ef_cardaccess::{
     describe_protocol_oid, format_oid, ActiveAuthenticationInfo, ChipAuthenticationInfo,
-    ChipAuthenticationPublicKeyInfo, DomainParameterInfo, DomainParameters, PaceInfo, SecurityInfo,
-    SecurityInfoContent, TerminalAuthenticationInfo,
+    ChipAuthenticationPublicKeyInfo, DhParameters, DomainParameterInfo, DomainParameters, PaceInfo,
+    SecurityInfo, SecurityInfoContent, TerminalAuthenticationInfo,
 };
 
 /// DER tags used inside SecurityInfos.
@@ -180,16 +180,27 @@ pub fn parse_domain_parameters(algorithm_identifier: &ber::Tlv) -> DomainParamet
     }
 
     if algorithm == OID_DH_PUBLIC_NUMBER || algorithm == OID_DH_KEY_AGREEMENT {
-        // X9.42's DomainParameters and PKCS #3's DHParameter both open with the
-        // prime, which is what a DH group's size is quoted by.
-        let prime = parameters
+        // Both open with the prime and the generator. After those X9.42's
+        // DomainParameters has the subgroup's order, where PKCS #3's DHParameter may
+        // have the length of a private key. ICAO 9303 p11 asks for the latter, and
+        // section 8.5 warns of chips that use the former.
+        //
+        // The OID says which it is, except that ICAO 9303 p11 section 9.5.2 has X9.42's
+        // stand for either. A length is a few bytes, and no order is that short.
+        let integers: Vec<Vec<u8>> = parameters
             .map(children)
-            .and_then(|fields| first_with_tag(&fields, TAG_INTEGER).cloned());
-        return match prime.as_ref().and_then(primitive_bytes) {
-            Some(prime) => DomainParameters::ExplicitDh {
-                modulus_bits: bit_length(prime),
-            },
-            None => DomainParameters::Unrecognized,
+            .unwrap_or_default()
+            .iter()
+            .take_while(|tlv| helpers::get_tlv_tag(tlv) == TAG_INTEGER)
+            .filter_map(|tlv| primitive_bytes(tlv).map(|bytes| strip_leading_zeros(bytes).to_vec()))
+            .collect();
+        return match integers.as_slice() {
+            [prime, generator, rest @ ..] => DomainParameters::ExplicitDh(DhParameters {
+                prime: prime.clone(),
+                generator: generator.clone(),
+                order: rest.first().filter(|order| order.len() > 8).cloned(),
+            }),
+            _ => DomainParameters::Unrecognized,
         };
     }
 
@@ -563,9 +574,9 @@ pub fn describe_domain_parameters(
                 field_bits
             ),
         },
-        DomainParameters::ExplicitDh { modulus_bits } => format!(
+        DomainParameters::ExplicitDh(parameters) => format!(
             "{}-bit MODP group by explicit domain parameters",
-            modulus_bits
+            parameters.modulus_bits()
         ),
         DomainParameters::Unrecognized => match from_key() {
             Some(curve) => format!("{}, identified from the key", curve),
@@ -887,26 +898,45 @@ mod tests {
     }
 
     #[test]
-    fn measures_explicit_dh_parameters() {
+    fn reads_explicit_dh_parameters() {
         // A 2048-bit prime: high bit set, so DER pads it with a zero.
         let mut prime = vec![0x00, 0x80];
         prime.extend(vec![0x01; 255]);
-        let algorithm_identifier = encode_ber(
-            &[0x30],
-            &vec![
-                encode_ber(&[0x06], &OID_DH_PUBLIC_NUMBER),
-                encode_ber(
-                    &[0x30],
-                    &vec![encode_ber(&[0x02], &prime), encode_ber(&[0x02], &[0x02])].concat(),
-                ),
-            ]
-            .concat(),
-        );
-        let tlv = ber::Tlv::parse(&algorithm_identifier).0.unwrap();
-        assert_eq!(
-            parse_domain_parameters(&tlv),
-            DomainParameters::ExplicitDh { modulus_bits: 2048 }
-        );
+        let integer = |bytes: &[u8]| encode_ber(&[0x02], bytes);
+        let order = [0x55; 28];
+        for (oid, third, expected_order) in [
+            // X9.42, with an order. Then PKCS #3, without and with a private key length.
+            (
+                OID_DH_PUBLIC_NUMBER.as_slice(),
+                integer(&order),
+                Some(order.to_vec()),
+            ),
+            (OID_DH_KEY_AGREEMENT.as_slice(), vec![], None),
+            (
+                OID_DH_KEY_AGREEMENT.as_slice(),
+                integer(&[0x00, 0xE0]),
+                None,
+            ),
+            (
+                OID_DH_PUBLIC_NUMBER.as_slice(),
+                integer(&[0x00, 0xE0]),
+                None,
+            ),
+        ] {
+            let fields = [integer(&prime), integer(&[0x02]), third].concat();
+            let algorithm_identifier = encode_ber(
+                &[0x30],
+                &[encode_ber(&[0x06], oid), encode_ber(&[0x30], &fields)].concat(),
+            );
+            let tlv = ber::Tlv::parse(&algorithm_identifier).0.unwrap();
+            let DomainParameters::ExplicitDh(parameters) = parse_domain_parameters(&tlv) else {
+                panic!("not read as DH parameters");
+            };
+            assert_eq!(parameters.modulus_bits(), 2048);
+            assert_eq!(parameters.prime, prime[1..]);
+            assert_eq!(parameters.generator, [0x02]);
+            assert_eq!(parameters.order, expected_order);
+        }
     }
 
     #[test]

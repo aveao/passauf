@@ -307,7 +307,7 @@ fn main() -> ExitCode {
     }
     match &result.chip_authentication {
         ChipAuthentication::Passed { source, curve, .. } => info!(
-            "<green>Chip Authentication passed</> against the {} key on {}.",
+            "<green>Chip Authentication passed</> against the {} key ({}).",
             source, curve
         ),
         ChipAuthentication::Failed => error!("<red>Chip Authentication failed.</>"),

@@ -160,7 +160,7 @@ pub enum ChipAuthenticationProof {
 }
 
 /// The key agreement in use, with its domain parameters resolved.
-enum Agreement {
+pub enum Agreement {
     Ec {
         ops: Box<dyn ecdh::EcCurveOps>,
         curve: EcCurve,
@@ -170,7 +170,7 @@ enum Agreement {
 
 impl Agreement {
     /// The operations for a parameter set, if passauf implements it.
-    fn new(parameter: &DomainParameter) -> Option<Agreement> {
+    pub fn new(parameter: &DomainParameter) -> Option<Agreement> {
         return Some(match parameter {
             DomainParameter::Ec(curve) => Agreement::Ec {
                 ops: ecdh::ops_for(*curve)?,
@@ -180,14 +180,14 @@ impl Agreement {
         });
     }
 
-    fn standard_generator(&self) -> Vec<u8> {
+    pub fn standard_generator(&self) -> Vec<u8> {
         return match self {
             Agreement::Ec { ops, .. } => ops.generator(),
             Agreement::Dh(group) => group.generator(),
         };
     }
 
-    fn generate_keypair(&self, generator: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    pub fn generate_keypair(&self, generator: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         return match self {
             Agreement::Ec { ops, .. } => ops.generate_keypair(generator),
             Agreement::Dh(group) => group.generate_keypair(generator),
@@ -201,7 +201,7 @@ impl Agreement {
         };
     }
 
-    fn shared_secret(&self, secret: &[u8], peer: &[u8]) -> Option<Vec<u8>> {
+    pub fn shared_secret(&self, secret: &[u8], peer: &[u8]) -> Option<Vec<u8>> {
         return match self {
             Agreement::Ec { ops, .. } => ops.shared_secret(secret, peer),
             Agreement::Dh(group) => group.shared_secret(secret, peer),
@@ -209,7 +209,7 @@ impl Agreement {
     }
 
     /// Validate a public key received from the chip.
-    fn validate_peer_key(&self, public_key: &[u8]) -> bool {
+    pub fn validate_peer_key(&self, public_key: &[u8]) -> bool {
         return match self {
             Agreement::Ec { ops, .. } => ops.validate_point(public_key),
             Agreement::Dh(group) => group.validate_public_key(public_key),

@@ -108,6 +108,7 @@ pub struct ChipAuthenticationReport {
     /// Which file published the key that was checked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The curve the key is on, or for DH the size of its group.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curve: Option<String>,
 }

@@ -10,13 +10,17 @@ use std::rc::Rc;
 
 use iso7816_tlv::ber;
 
+use crate::chip_authentication::Group;
 use crate::helpers::{self, encode_ber};
 use crate::icao9303::{self, DocumentHashAlgorithm};
 use crate::pace::domain::EcCurve;
 use crate::pace::ecdh;
 use crate::secure_messaging::{kdf, padding_method_2_unpad, SecureMessaging, SmAlgorithm};
 use crate::smartcard_abstractions::{CallbackSmartcard, Smartcard};
-use crate::types;
+use crate::types::{
+    self,
+    ef_cardaccess::{DhParameters, DomainParameters},
+};
 
 pub const DOCUMENT_NUMBER: &str = "L898902C3";
 pub const DATE_OF_BIRTH: &str = "740812";
@@ -28,7 +32,7 @@ const K_IC: [u8; 16] = [0x0B; 16];
 /// The chip's side of Chip Authentication.
 #[derive(Clone)]
 pub struct ChipKey {
-    pub curve: EcCurve,
+    pub group: Group,
     pub secret: Vec<u8>,
     /// Whether the chip knows MSE:Set KAT.
     pub knows_set_kat: bool,
@@ -93,6 +97,89 @@ pub fn chip_authentication_key(parameter_id: u8, public_key: &[u8], key_id: Opti
         body.extend([0x02, 0x01, key_id]);
     }
     return encode_ber(&[0x30], &body);
+}
+
+/// The 2048-bit group of RFC 3526, with 2 as its generator. PKCS #3 cannot say what
+/// order that has, and it is not one of the standardized groups that is known for.
+pub const RFC3526_2048_PRIME: &str =
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22\
+    514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6\
+    F44C42E9A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D\
+    C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB\
+    9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E8603\
+    9B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6955817183995497CEA956AE515D2261898FA0510\
+    15728E5A8AACAA68FFFFFFFFFFFFFFFF";
+
+/// A key pair in the standardized MODP group with this parameter ID.
+pub fn dh_key_pair(parameter_id: u64) -> (Group, Vec<u8>, Vec<u8>) {
+    let group = DomainParameters::Standardized(parameter_id)
+        .dh_group()
+        .unwrap();
+    return dh_key_pair_in(group);
+}
+
+pub fn dh_key_pair_in(parameters: DhParameters) -> (Group, Vec<u8>, Vec<u8>) {
+    let group = Group::Dh(parameters);
+    let agreement = group.agreement().unwrap();
+    let (secret, public) = agreement
+        .generate_keypair(&agreement.standard_generator())
+        .unwrap();
+    return (group, secret, public);
+}
+
+/// An INTEGER, from a positive number.
+fn der_integer(value: &[u8]) -> Vec<u8> {
+    return encode_ber(&[0x02], &[&[0x00], value].concat());
+}
+
+/// An AlgorithmIdentifier naming a standardized group.
+pub fn dh_standardized(parameter_id: u8) -> Vec<u8> {
+    let oid = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x01, 0x02];
+    return encode_ber(
+        &[0x30],
+        &[encode_ber(&[0x06], &oid), vec![0x02, 0x01, parameter_id]].concat(),
+    );
+}
+
+/// An AlgorithmIdentifier spelling a group out: X9.42 when it has an order, and PKCS #3
+/// when it does not.
+pub fn dh_explicit(parameters: &DhParameters) -> Vec<u8> {
+    let mut fields = [
+        der_integer(&parameters.prime),
+        der_integer(&parameters.generator),
+    ]
+    .concat();
+    // dhpublicnumber and dhKeyAgreement
+    let oid = match &parameters.order {
+        Some(order) => {
+            fields.extend(der_integer(order));
+            vec![0x2A, 0x86, 0x48, 0xCE, 0x3E, 0x02, 0x01]
+        }
+        None => vec![0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x03, 0x01],
+    };
+    return encode_ber(
+        &[0x30],
+        &[encode_ber(&[0x06], &oid), encode_ber(&[0x30], &fields)].concat(),
+    );
+}
+
+/// A SecurityInfo of the id-CA kind: DH with the cipher the arc names.
+pub fn dh_chip_authentication_info(cipher_arc: u8) -> Vec<u8> {
+    let oid = [
+        0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x03, 0x01, cipher_arc,
+    ];
+    return encode_ber(
+        &[0x30],
+        &[encode_ber(&[0x06], &oid), vec![0x02, 0x01, 0x01]].concat(),
+    );
+}
+
+/// A SecurityInfo of the id-PK-DH kind.
+pub fn dh_chip_authentication_key(algorithm_identifier: &[u8], public_key: &[u8]) -> Vec<u8> {
+    let oid = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x01, 0x01];
+    let bits = encode_ber(&[0x03], &[vec![0x00], der_integer(public_key)].concat());
+    let spki = encode_ber(&[0x30], &[algorithm_identifier, &bits].concat());
+    return encode_ber(&[0x30], &[encode_ber(&[0x06], &oid), spki].concat());
 }
 
 /// DG14 with these SecurityInfos.
@@ -328,8 +415,10 @@ impl Document {
 
     fn agree(&mut self, ephemeral: &[u8], cipher: SmAlgorithm) {
         let key = self.chip_key.as_ref().unwrap();
-        let ops = ecdh::ops_for(key.curve).unwrap();
-        let shared = ops.shared_secret(&key.secret, ephemeral).unwrap();
+        let agreement = key.group.agreement().unwrap();
+        // Section 9.4.1: no leading zeros on a DH key.
+        assert!(matches!(key.group, Group::Ec(_)) || ephemeral[0] != 0);
+        let shared = agreement.shared_secret(&key.secret, ephemeral).unwrap();
         self.sm = Some(SecureMessaging::new(
             cipher,
             kdf(cipher, &shared, 1),

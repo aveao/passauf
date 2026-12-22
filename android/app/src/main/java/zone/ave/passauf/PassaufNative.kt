@@ -315,6 +315,7 @@ data class ChipAuthenticationReport(
     /** Whether the document offers PACE with Chip Authentication Mapping. */
     val offered: Boolean = false,
     val source: String? = null,
+    /** The curve the key is on, or for DH the size of its group. */
     val curve: String? = null,
 )
 

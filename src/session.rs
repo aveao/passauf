@@ -290,7 +290,7 @@ pub enum ChipAuthentication {
     /// CAM did not run, and DG14 has no key to do it on its own.
     NotAttempted,
     /// The chip proved it holds the private key for the key published in
-    /// `source`, over `curve`.
+    /// `source`, over `curve`, which for DH describes the group instead.
     Passed {
         method: ChipAuthenticationMethod,
         source: String,
@@ -1443,8 +1443,8 @@ where
         Ok(()) => {
             info!(
                 "<green>Chip Authentication passed</> (the chip holds the private key for its \
-                 DG14 key on {}).",
-                variant.curve
+                 DG14 key, {}).",
+                variant.group
             );
             info!(
                 "<d>Note: without Passive Authentication that key itself is unverified, so this \
@@ -1453,7 +1453,7 @@ where
             let passed = ChipAuthentication::Passed {
                 method: ChipAuthenticationMethod::Standalone,
                 source: "DG14".to_string(),
-                curve: variant.curve.to_string(),
+                curve: variant.group.to_string(),
             };
             return (passed, true);
         }
@@ -1475,10 +1475,16 @@ where
             return (ChipAuthentication::Incomplete, true);
         }
         Err(Failure::Interrupted(error)) => {
-            warn_that(format!(
+            let mut warning = format!(
                 "Chip Authentication was cut short, so the chip's genuineness is unverified. {}",
                 error
-            ));
+            );
+            if variant.needs_extended_length() {
+                warning.push_str(
+                    " Its key needs an extended length command, which not every reader can send.",
+                );
+            }
+            warn_that(warning);
             return (ChipAuthentication::Incomplete, false);
         }
     }
@@ -2574,12 +2580,15 @@ mod card_access_tests {
 #[cfg(all(test, feature = "pace"))]
 mod chip_check_tests {
     use super::*;
+    use crate::chip_authentication::Group;
     use crate::icao9303::DocumentHashAlgorithm;
     use crate::pace::domain::EcCurve;
     use crate::test_document::{
-        chip_authentication_info, chip_authentication_key, dg14, key_pair, ChipKey, Document,
-        DATE_OF_BIRTH, DATE_OF_EXPIRY, DOCUMENT_NUMBER,
+        chip_authentication_info, chip_authentication_key, dg14, dh_chip_authentication_info,
+        dh_chip_authentication_key, dh_explicit, dh_key_pair_in, dh_standardized, key_pair,
+        ChipKey, Document, DATE_OF_BIRTH, DATE_OF_EXPIRY, DOCUMENT_NUMBER, RFC3526_2048_PRIME,
     };
+    use crate::types::ef_cardaccess::DhParameters;
 
     const AES_128: u8 = 2;
     const TDES: u8 = 1;
@@ -2611,7 +2620,7 @@ mod chip_check_tests {
             ]),
         )]);
         document.chip_key = Some(ChipKey {
-            curve: EcCurve::BrainpoolP256r1,
+            group: Group::Ec(EcCurve::BrainpoolP256r1),
             secret,
             knows_set_kat: true,
         });
@@ -2633,6 +2642,65 @@ mod chip_check_tests {
             assert_eq!(read.chip_authentication, passed(), "cipher {}", cipher_arc);
             assert!(read.warnings.iter().all(|w| !w.contains("Chip Auth")));
         }
+    }
+
+    /// DH, however the group is given, with either sequence of commands. The 2048-bit keys
+    /// make for extended length commands.
+    #[test]
+    fn a_genuine_chip_passes_with_dh() {
+        let standardized =
+            |id| crate::types::ef_cardaccess::DomainParameters::Standardized(id).dh_group();
+        let prime: Vec<u8> = (0..RFC3526_2048_PRIME.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&RFC3526_2048_PRIME[i..i + 2], 16).unwrap())
+            .collect();
+        let x942 = standardized(0).unwrap();
+        let mut known = standardized(2).unwrap();
+        known.order = None;
+        let pkcs3 = DhParameters {
+            prime,
+            generator: vec![0x02],
+            order: None,
+        };
+        std::thread::scope(|scope| {
+            for (parameters, algorithm) in [
+                (standardized(1).unwrap(), dh_standardized(1)),
+                (x942.clone(), dh_explicit(&x942)),
+                (known.clone(), dh_explicit(&known)),
+                (pkcs3.clone(), dh_explicit(&pkcs3)),
+            ] {
+                scope.spawn(move || {
+                    let (group, secret, public) = dh_key_pair_in(parameters);
+                    let key = dh_chip_authentication_key(&algorithm, &public);
+                    for (cipher_arc, knows_set_kat, copied) in [
+                        (TDES, true, false),
+                        (TDES, false, false),
+                        (AES_128, true, false),
+                        (4, true, false),
+                        (TDES, true, true),
+                        (AES_128, true, true),
+                    ] {
+                        let dg14 = dg14(&[dh_chip_authentication_info(cipher_arc), key.clone()]);
+                        let mut document = Document::with_data_groups(&[(14, dg14)]);
+                        document.chip_key = Some(ChipKey {
+                            group: group.clone(),
+                            secret: if copied { vec![0x03] } else { secret.clone() },
+                            knows_set_kat,
+                        });
+                        let (read, _) = read(document);
+                        let expected = match copied {
+                            true => ChipAuthentication::Failed,
+                            false => ChipAuthentication::Passed {
+                                method: ChipAuthenticationMethod::Standalone,
+                                source: "DG14".to_string(),
+                                curve: group.to_string(),
+                            },
+                        };
+                        assert_eq!(read.chip_authentication, expected, "{:?}", read.warnings);
+                    }
+                });
+            }
+        });
     }
 
     /// The commands of ICAO 9303 p11 sections 6.2.4.1 and 6.2.4.2, objects in order.

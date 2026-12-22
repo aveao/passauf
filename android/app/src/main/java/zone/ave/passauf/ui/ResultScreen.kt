@@ -581,7 +581,7 @@ private fun ValidationCard(report: DocumentReport) {
                     icon = Icons.Default.CheckCircle,
                     tint = StatusColors.good,
                     title = "Chip Authentication passed" +
-                        (chip.curve?.let { " on $it" } ?: ""),
+                        (chip.curve?.let { " ($it)" } ?: ""),
                     detail = if (chip.method == "standalone") {
                         "Run on its own, after the files were read. "
                     } else {

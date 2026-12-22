@@ -1,4 +1,6 @@
-//! DH key agreement over the standardized MODP groups for PACE
+//! DH key agreement for PACE and Chip Authentication
+//!
+//! PACE uses the standardized MODP groups. Chip Authentication may bring its own.
 //!
 //! Values cross this module's boundary as fixed-width big-endian bytes, padded
 //! to the width of the group's prime, which is how PACE encodes them on the
@@ -7,38 +9,95 @@
 use crypto_bigint::modular::{BoxedMontyForm, BoxedMontyParams};
 use crypto_bigint::{BoxedUint, NonZero, Odd, RandomBits, Resize};
 
-use crate::pace::domain::ModpGroup;
+use crate::pace::domain::{self, ModpGroup};
+use crate::types::ef_cardaccess::DhParameters;
+
+/// The primes a document's own group may have. A smaller one is no obstacle to working
+/// the private key out from the public one, and a larger one is only work.
+const MODULUS_BITS: std::ops::RangeInclusive<usize> = 1024..=4096;
+
+/// The shortest subgroup order any of the standards allow, in bytes.
+const MIN_ORDER_LENGTH: usize = 20;
 
 /// A MODP group with its values decoded and Montgomery parameters prepared.
 pub struct DhGroupOps {
     p: BoxedUint,
     g: BoxedUint,
-    q: BoxedUint,
+    /// Prime order of g. A document's own group may not give one.
+    q: Option<BoxedUint>,
     params: BoxedMontyParams,
     /// Width of the prime in bits, which every value is held at.
     bits: u32,
     /// Width of the prime in bytes, which every encoded value is padded to.
     length: usize,
     /// The prime as given, kept for callers that need it as bytes.
-    prime_bytes: &'static [u8],
+    prime_bytes: Vec<u8>,
 }
 
 impl DhGroupOps {
     pub fn new(group: &ModpGroup) -> DhGroupOps {
-        let bits = (group.p.len() * 8) as u32;
-        let p = BoxedUint::from_be_slice(group.p, bits).expect("Group prime is malformed.");
-        let odd_p = Odd::new(p.clone())
-            .into_option()
-            .expect("Group prime must be odd.");
-        return DhGroupOps {
-            g: BoxedUint::from_be_slice(group.g, bits).expect("Group generator is malformed."),
-            q: BoxedUint::from_be_slice(group.q, bits).expect("Group order is malformed."),
-            params: BoxedMontyParams::new(odd_p),
+        return Self::with_values(group.p, group.g, Some(group.q))
+            .expect("The standardized groups are well formed.");
+    }
+
+    /// Take a group a document spells out, or say why it cannot be used.
+    ///
+    /// Nothing tests the prime for being one. The group comes with the public key it is
+    /// for, so whoever could pick a bad group could as well have picked the key.
+    pub fn from_parameters(parameters: &DhParameters) -> Result<DhGroupOps, String> {
+        let modulus_bits = parameters.modulus_bits();
+        if !MODULUS_BITS.contains(&modulus_bits) {
+            return Err(format!(
+                "its DH group has {} bits, which passauf does not support",
+                modulus_bits
+            ));
+        }
+        // PKCS #3 has no field for the order. For a group that has been standardized it
+        // is known all the same.
+        let known_order = [
+            &domain::MODP_1024_160,
+            &domain::MODP_2048_224,
+            &domain::MODP_2048_256,
+        ]
+        .into_iter()
+        .find(|known| known.p == parameters.prime && known.g == parameters.generator)
+        .map(|known| known.q);
+        let order = known_order.or(parameters.order.as_deref());
+
+        return Self::with_values(&parameters.prime, &parameters.generator, order)
+            .filter(|group| {
+                let one = BoxedUint::one_with_precision(group.bits);
+                let order_fits = match (&group.q, order) {
+                    (Some(q), Some(order)) => {
+                        order.len() >= MIN_ORDER_LENGTH
+                            && NonZero::new(q.clone())
+                                .into_option()
+                                .is_some_and(|q| (group.p.wrapping_sub(&one) % q).is_zero().into())
+                    }
+                    _ => true,
+                };
+                // The generator has to pass for a public key, being g^1.
+                return order_fits && group.validate_public_key(&group.generator());
+            })
+            .ok_or_else(|| "its DH group is malformed".to_string());
+    }
+
+    fn with_values(prime: &[u8], generator: &[u8], order: Option<&[u8]>) -> Option<DhGroupOps> {
+        let bits = (prime.len() * 8).next_multiple_of(64) as u32;
+        let value = |bytes: &[u8]| BoxedUint::from_be_slice(bytes, bits).ok();
+        let p = value(prime)?;
+        return Some(DhGroupOps {
+            g: value(generator)?,
+            q: match order {
+                Some(order) => Some(value(order)?),
+                None => None,
+            },
+            params: BoxedMontyParams::new(Odd::new(p.clone()).into_option()?),
             p,
             bits,
-            length: group.p.len(),
-            prime_bytes: group.p,
-        };
+            length: prime.len(),
+            prime_bytes: prime.to_vec(),
+        });
     }
 
     /// Encoded width of a group element in bytes.
@@ -53,8 +112,8 @@ impl DhGroupOps {
     }
 
     /// The group's prime p, encoded. The Integrated Mapping reduces into it.
-    pub fn prime(&self) -> &'static [u8] {
-        return self.prime_bytes;
+    pub fn prime(&self) -> &[u8] {
+        return &self.prime_bytes;
     }
 
     fn decode(&self, bytes: &[u8]) -> Option<BoxedUint> {
@@ -92,7 +151,9 @@ impl DhGroupOps {
     /// Validate a public key per RFC 2631, as ICAO 9303 p11 section 4.4.3.3.1
     /// requires to prevent small subgroup attacks.
     ///
-    /// A valid key sits in `2..=p-2` and generates the prime order subgroup.
+    /// A valid key sits in `2..=p-2` and generates the prime order subgroup. The latter
+    /// cannot be told without the subgroup's order, as ICAO 9303 p11 section 9.4.5 notes
+    /// of PKCS #3. What it protects is a secret used more than once, and ours are not.
     pub fn validate_public_key(&self, public_key: &[u8]) -> bool {
         let value = match self.decode(public_key) {
             Some(value) => value,
@@ -104,7 +165,10 @@ impl DhGroupOps {
             return false;
         }
         // y^q mod p must be 1 for y to be in the q-order subgroup.
-        return self.pow(&value, &self.q) == BoxedUint::one_with_precision(self.bits);
+        return match &self.q {
+            Some(q) => self.pow(&value, q) == BoxedUint::one_with_precision(self.bits),
+            None => true,
+        };
     }
 
     /// Generate an ephemeral key pair over the given generator.
@@ -116,11 +180,19 @@ impl DhGroupOps {
     /// would not match if this sent the longer one.
     pub fn generate_keypair(&self, generator: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         let generator = self.decode(generator)?;
-        let modulus = NonZero::new(self.q.clone()).into_option()?;
+        let order = match &self.q {
+            Some(q) => Some(NonZero::new(q.clone()).into_option()?),
+            None => None,
+        };
         let secret = loop {
-            // Draw well above the order's width and reduce, so the bias towards
-            // small exponents is negligible.
-            let candidate = BoxedUint::random_bits(&mut rand::rng(), self.bits) % &modulus;
+            let candidate = match &order {
+                // Draw well above the order's width and reduce, so the bias towards
+                // small exponents is negligible.
+                Some(order) => BoxedUint::random_bits(&mut rand::rng(), self.bits) % order,
+                // PKCS #3 has 0 < x < p-1. One bit less than p stays below that.
+                None => BoxedUint::random_bits(&mut rand::rng(), self.p.bit_width() - 1)
+                    .resize(self.bits),
+            };
             if !bool::from(candidate.is_zero()) {
                 break candidate;
             }
@@ -159,7 +231,7 @@ impl DhGroupOps {
     /// Computes `f_g(x) = x^a mod p`, where `a = (p-1)/q` is the cofactor.
     pub fn map_integrated(&self, pseudo_random: &[u8]) -> Option<Vec<u8>> {
         let x = self.decode(pseudo_random)?;
-        let order = NonZero::new(self.q.clone()).into_option()?;
+        let order = NonZero::new(self.q.clone()?).into_option()?;
         let cofactor = self
             .p
             .wrapping_sub(&BoxedUint::one_with_precision(self.bits))

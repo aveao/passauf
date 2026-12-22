@@ -5,33 +5,66 @@
 //! messaging starts over with them. A chip that answers under the new keys holds the
 //! private key, which one that only copied another's files does not.
 //!
-//! Only ECDH is implemented, over the curves PACE supports. PACE with Chip
-//! Authentication Mapping proves the same thing, so this is for documents without it.
+//! PACE with Chip Authentication Mapping proves the same thing, so this is for documents
+//! without it.
 
 use simplelog::{debug, trace, warn};
 
 use crate::helpers;
 use crate::iso7816::{self, ExchangeError};
-use crate::pace::domain::EcCurve;
+use crate::pace::domain::{DomainParameter, EcCurve};
 use crate::pace::oids::KeyAgreement;
-use crate::pace::{dh, ecdh};
+use crate::pace::{dh, Agreement};
 use crate::secure_messaging::{kdf, SecureMessaging, SmAlgorithm};
 use crate::smartcard_abstractions::Smartcard;
 use crate::types::{
     self,
-    ef_cardaccess::{ChipAuthenticationPublicKeyInfo, SecurityInfo, SecurityInfoContent},
+    ef_cardaccess::{
+        ChipAuthenticationPublicKeyInfo, DhParameters, SecurityInfo, SecurityInfoContent,
+    },
 };
 
 /// id-CA, `0.4.0.127.0.7.2.2.3`. The key agreement and the cipher each add an arc.
 const OID_PREFIX: [u8; 8] = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x03];
+const ARC_DH: u8 = 0x01;
 const ARC_ECDH: u8 = 0x02;
+
+/// What a key is on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Group {
+    Ec(EcCurve),
+    Dh(DhParameters),
+}
+
+impl Group {
+    /// The operations over the group, or why there are none.
+    pub fn agreement(&self) -> Result<Agreement, String> {
+        return match self {
+            Group::Ec(curve) => Agreement::new(&DomainParameter::Ec(*curve)).ok_or_else(|| {
+                format!("its key is on {}, which passauf does not implement", curve)
+            }),
+            Group::Dh(parameters) => dh::DhGroupOps::from_parameters(parameters).map(Agreement::Dh),
+        };
+    }
+}
+
+impl std::fmt::Display for Group {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        return match self {
+            Group::Ec(curve) => write!(f, "{}", curve),
+            Group::Dh(parameters) => {
+                write!(f, "{}-bit MODP group", parameters.modulus_bits())
+            }
+        };
+    }
+}
 
 /// One key and cipher to run Chip Authentication with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variant {
-    pub curve: EcCurve,
+    pub group: Group,
     pub cipher: SmAlgorithm,
-    /// The chip's static public key, SEC1 encoded.
+    /// The chip's static public key: a SEC1 encoded point, or a DH public value.
     public_key: Vec<u8>,
     /// Which of the chip's keys this is, when the document numbers them.
     key_id: Option<u64>,
@@ -69,39 +102,71 @@ impl Variant {
             SmAlgorithm::Aes192 => 0x03,
             SmAlgorithm::Aes256 => 0x04,
         };
-        return [OID_PREFIX.as_slice(), &[ARC_ECDH, cipher_arc]].concat();
+        let agreement_arc = match self.group {
+            Group::Dh(_) => ARC_DH,
+            Group::Ec(_) => ARC_ECDH,
+        };
+        return [OID_PREFIX.as_slice(), &[agreement_arc, cipher_arc]].concat();
+    }
+
+    /// Whether our key is too long for a short APDU, which not every reader can send
+    /// more than.
+    pub fn needs_extended_length(&self) -> bool {
+        return matches!(&self.group, Group::Dh(parameters) if parameters.modulus_bits() > 1792);
     }
 }
 
-/// The cipher an ECDH ChipAuthenticationInfo names, or None for anything else.
-fn ecdh_cipher(protocol: &[u8]) -> Option<SmAlgorithm> {
-    return match protocol.strip_prefix(OID_PREFIX.as_slice())? {
-        [ARC_ECDH, 0x01] => Some(SmAlgorithm::Tdes),
-        [ARC_ECDH, 0x02] => Some(SmAlgorithm::Aes128),
-        [ARC_ECDH, 0x03] => Some(SmAlgorithm::Aes192),
-        [ARC_ECDH, 0x04] => Some(SmAlgorithm::Aes256),
-        _ => None,
+/// The key agreement and cipher a ChipAuthenticationInfo names, or None for anything else.
+fn parse_protocol(protocol: &[u8]) -> Option<(KeyAgreement, SmAlgorithm)> {
+    let [agreement_arc, cipher_arc] = protocol.strip_prefix(OID_PREFIX.as_slice())? else {
+        return None;
     };
+    let key_agreement = match *agreement_arc {
+        ARC_DH => KeyAgreement::Dh,
+        ARC_ECDH => KeyAgreement::Ecdh,
+        _ => return None,
+    };
+    let cipher = match cipher_arc {
+        0x01 => SmAlgorithm::Tdes,
+        0x02 => SmAlgorithm::Aes128,
+        0x03 => SmAlgorithm::Aes192,
+        0x04 => SmAlgorithm::Aes256,
+        _ => return None,
+    };
+    return Some((key_agreement, cipher));
 }
 
-/// The curve a key is on, or why it cannot be used.
-fn usable_curve(key: &ChipAuthenticationPublicKeyInfo) -> Result<EcCurve, String> {
-    if key.key_agreement == KeyAgreement::Dh {
-        return Err("its key is for DH, and passauf only runs it with ECDH".to_string());
-    }
-    let Some(curve) = key.domain_parameters.curve() else {
-        return Err("its key is on a curve passauf does not recognise".to_string());
+/// The group a key is on and the key itself, or why it cannot be used.
+fn usable_key(key: &ChipAuthenticationPublicKeyInfo) -> Result<(Group, Vec<u8>), String> {
+    let (group, public_key) = match key.key_agreement {
+        KeyAgreement::Dh => {
+            let Some(parameters) = key.domain_parameters.dh_group() else {
+                return Err("its key is in a DH group passauf does not recognise".to_string());
+            };
+            // RFC 3279 section 2.3.3: the BIT STRING holds the public value as a DER
+            // INTEGER.
+            let public_key = helpers::parse_tlv(&key.public_key)
+                .filter(|tlv| helpers::get_tlv_tag(tlv) == 0x02)
+                .map(|tlv| dh::minimal(helpers::get_tlv_value_bytes(&tlv)));
+            let Some(public_key) = public_key else {
+                return Err("its DH key is malformed".to_string());
+            };
+            (Group::Dh(parameters), public_key)
+        }
+        KeyAgreement::Ecdh => {
+            let Some(curve) = key.domain_parameters.curve() else {
+                return Err("its key is on a curve passauf does not recognise".to_string());
+            };
+            (Group::Ec(curve), key.public_key.clone())
+        }
     };
-    let Some(ops) = ecdh::ops_for(curve) else {
-        return Err(format!(
-            "its key is on {}, which passauf does not implement",
-            curve
-        ));
-    };
-    if !ops.validate_point(&key.public_key) {
-        return Err(format!("its key is not a point on {}", curve));
+    if !group.agreement()?.validate_peer_key(&public_key) {
+        return Err(match group {
+            Group::Ec(curve) => format!("its key is not a point on {}", curve),
+            Group::Dh(_) => "its key is not in the DH group it names".to_string(),
+        });
     }
-    return Ok(curve);
+    return Ok((group, public_key));
 }
 
 /// Work out how to run Chip Authentication from DG14's entries.
@@ -128,8 +193,8 @@ pub fn offer(security_infos: &[SecurityInfo], mapping_offered: bool) -> Offer {
         if infos.is_empty() && mapping_offered {
             continue;
         }
-        let curve = match usable_curve(key) {
-            Ok(curve) => curve,
+        let (group, public_key) = match usable_key(key) {
+            Ok(usable) => usable,
             Err(reason) => {
                 unsupported.get_or_insert(reason);
                 continue;
@@ -145,24 +210,28 @@ pub fn offer(security_infos: &[SecurityInfo], mapping_offered: bool) -> Offer {
                 .filter(|(_, key_id)| {
                     key_id.is_none() || key.key_id.is_none() || *key_id == key.key_id
                 })
-                .filter_map(|(entry, _)| ecdh_cipher(&entry.protocol))
+                .filter_map(|(entry, _)| parse_protocol(&entry.protocol))
+                .filter(|(key_agreement, _)| *key_agreement == key.key_agreement)
+                .map(|(_, cipher)| cipher)
                 .collect()
         };
         for cipher in ciphers {
             usable.push(Variant {
-                curve,
+                group: group.clone(),
                 cipher,
-                public_key: key.public_key.clone(),
+                public_key: public_key.clone(),
                 key_id: key.key_id,
             });
         }
     }
 
-    // Section 8.5 has a reader prefer AES. Among those, the longer key.
+    // Section 8.5 has a reader prefer AES. Among those, the longer key, and then ECDH,
+    // whose keys fit in a short APDU.
     let best = usable.into_iter().max_by_key(|variant| {
         (
             variant.cipher != SmAlgorithm::Tdes,
             variant.cipher.key_length(),
+            matches!(variant.group, Group::Ec(_)),
         )
     });
     return match (best, unsupported) {
@@ -196,13 +265,20 @@ pub fn run(
     sm: &mut SecureMessaging,
     variant: &Variant,
 ) -> Result<(), Failure> {
-    let ops = ecdh::ops_for(variant.curve).expect("offer() only gives curves with operations.");
-    let (secret, ephemeral_public_key) = ops
-        .generate_keypair(&ops.generator())
-        .expect("The curve's own generator is always usable.");
-    let shared_secret = ops
-        .shared_secret(&secret, &variant.public_key)
-        .expect("offer() only gives keys that are on their curve.");
+    let agreement = variant
+        .group
+        .agreement()
+        .expect("offer() only gives groups with operations.");
+    // A DH key that is not in the subgroup it should be in can come out at 1 with one
+    // secret of ours and not with the next.
+    let (ephemeral_public_key, shared_secret) = loop {
+        let (secret, public_key) = agreement
+            .generate_keypair(&agreement.standard_generator())
+            .expect("A group's own generator is always usable.");
+        if let Some(shared_secret) = agreement.shared_secret(&secret, &variant.public_key) {
+            break (public_key, shared_secret);
+        }
+    };
     trace!("K (shared secret): {:02x?}", shared_secret);
     debug!("PK.DH,IFD (our key): {:02x?}", ephemeral_public_key);
 
@@ -279,7 +355,10 @@ pub fn run(
 mod tests {
     use super::*;
     use crate::dg_parsers::security_infos::parse_security_infos;
-    use crate::test_document::{chip_authentication_info, chip_authentication_key, key_pair};
+    use crate::test_document::{
+        chip_authentication_info, chip_authentication_key, dh_chip_authentication_info,
+        dh_chip_authentication_key, dh_explicit, dh_key_pair, dh_standardized, key_pair,
+    };
     use iso7816_tlv::ber;
 
     fn entries(encoded: &[Vec<u8>]) -> Vec<SecurityInfo> {
@@ -309,7 +388,7 @@ mod tests {
             chip_authentication_key(15, &on_p384, Some(2)),
         ]);
         let chosen = variant(offer(&infos, false));
-        assert_eq!(chosen.curve, EcCurve::NistP384);
+        assert_eq!(chosen.group, Group::Ec(EcCurve::NistP384));
         assert_eq!(chosen.cipher, SmAlgorithm::Aes128);
         assert_eq!(chosen.key_id, Some(2));
         assert_eq!(chosen.public_key, on_p384);
@@ -323,6 +402,80 @@ mod tests {
         assert_eq!(offer(&infos, true), Offer::None);
         assert_eq!(variant(offer(&infos, false)).cipher, SmAlgorithm::Tdes);
         assert_eq!(offer(&[], false), Offer::None);
+    }
+
+    /// Only the entry for the key's own kind of agreement counts, and with a choice ECDH
+    /// is taken for its shorter keys.
+    #[test]
+    fn tells_dh_and_ecdh_apart() {
+        let (_, on_p256) = key_pair(EcCurve::NistP256);
+        let (group, _, in_modp) = dh_key_pair(0);
+        let ec_key = chip_authentication_key(12, &on_p256, None);
+        let dh_key = dh_chip_authentication_key(&dh_standardized(0), &in_modp);
+        let ec_info = chip_authentication_info(2, None);
+        let dh_info = dh_chip_authentication_info(2);
+
+        let chosen = |encoded: &[&Vec<u8>]| {
+            let encoded: Vec<Vec<u8>> = encoded.iter().map(|entry| entry.to_vec()).collect();
+            return offer(&entries(&encoded), false);
+        };
+        assert_eq!(variant(chosen(&[&dh_info, &dh_key, &ec_key])).group, group);
+        assert_eq!(
+            variant(chosen(&[&dh_info, &ec_info, &ec_key, &dh_key])).group,
+            Group::Ec(EcCurve::NistP256)
+        );
+        assert_eq!(chosen(&[&dh_info, &ec_key]), Offer::None);
+        assert_eq!(
+            variant(chosen(&[&dh_info, &dh_key])).oid(),
+            [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x03, 0x01, 0x02]
+        );
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_a_dh_key_it_cannot_use() {
+        let (group, _, public) = dh_key_pair(0);
+        let Group::Dh(good) = group else {
+            unreachable!()
+        };
+        let small = DhParameters {
+            prime: vec![0xFF; 64],
+            ..good.clone()
+        };
+        let huge = DhParameters {
+            prime: vec![0xFF; 1024],
+            ..good.clone()
+        };
+        let mut even = good.clone();
+        *even.prime.last_mut().unwrap() ^= 1;
+        let mut wrong_order = good.clone();
+        wrong_order.generator = vec![0x02];
+        let no_generator = DhParameters {
+            generator: vec![0x01],
+            order: None,
+            ..good.clone()
+        };
+        let mut p_minus_1 = good.prime.clone();
+        *p_minus_1.last_mut().unwrap() -= 1;
+        for (parameters, key, reason) in [
+            (&small, &public, "512 bits"),
+            (&huge, &public, "8192 bits"),
+            (&even, &public, "malformed"),
+            (&wrong_order, &public, "malformed"),
+            (&no_generator, &public, "malformed"),
+            (&good, &vec![0x01], "not in the DH group"),
+            (&good, &p_minus_1, "not in the DH group"),
+            // In range, and outside the subgroup.
+            (&good, &vec![0x02], "not in the DH group"),
+        ] {
+            let infos = entries(&[
+                dh_chip_authentication_info(2),
+                dh_chip_authentication_key(&dh_explicit(parameters), key),
+            ]);
+            match offer(&infos, false) {
+                Offer::Unsupported(text) => assert!(text.contains(reason), "{}", text),
+                other => panic!("expected {}, got {:?}", reason, other),
+            }
+        }
     }
 
     #[test]

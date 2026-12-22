@@ -22,7 +22,7 @@
 
 use std::fmt;
 
-use crate::pace::domain::EcCurve;
+use crate::pace::domain::{EcCurve, ModpGroup};
 use crate::pace::oids::{KeyAgreement, PaceAlgorithm};
 
 /// One SecurityInfo, with what it was and what was made of it.
@@ -96,10 +96,41 @@ pub enum DomainParameters {
         curve: Option<EcCurve>,
         field_bits: usize,
     },
-    /// DH domain parameters spelled out, by the size of their prime.
-    ExplicitDh { modulus_bits: usize },
+    /// DH domain parameters spelled out.
+    ExplicitDh(DhParameters),
     /// An AlgorithmIdentifier we could not make sense of, or none at all.
     Unrecognized,
+}
+
+/// A DH group, as big-endian integers without leading zeros.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DhParameters {
+    /// Prime p.
+    pub prime: Vec<u8>,
+    /// Generator g.
+    pub generator: Vec<u8>,
+    /// Prime order q of g, which PKCS #3 has no field for.
+    pub order: Option<Vec<u8>>,
+}
+
+impl DhParameters {
+    /// The size of the prime, which is what a group is quoted by.
+    pub fn modulus_bits(&self) -> usize {
+        return match self.prime.first() {
+            Some(first) => self.prime.len() * 8 - first.leading_zeros() as usize,
+            None => 0,
+        };
+    }
+}
+
+impl From<&ModpGroup> for DhParameters {
+    fn from(group: &ModpGroup) -> DhParameters {
+        return DhParameters {
+            prime: group.p.to_vec(),
+            generator: group.g.to_vec(),
+            order: Some(group.q.to_vec()),
+        };
+    }
 }
 
 impl DomainParameters {
@@ -122,6 +153,20 @@ impl DomainParameters {
             }
             DomainParameters::NamedCurve(curve) => Some(*curve),
             DomainParameters::ExplicitEc { curve, .. } => *curve,
+            _ => None,
+        };
+    }
+
+    /// The DH group these give, in whichever form.
+    pub fn dh_group(&self) -> Option<DhParameters> {
+        return match self {
+            DomainParameters::Standardized(parameter_id) => {
+                match crate::pace::domain::from_parameter_id(*parameter_id) {
+                    Some(crate::pace::domain::DomainParameter::Modp(group)) => Some(group.into()),
+                    _ => None,
+                }
+            }
+            DomainParameters::ExplicitDh(parameters) => Some(parameters.clone()),
             _ => None,
         };
     }
