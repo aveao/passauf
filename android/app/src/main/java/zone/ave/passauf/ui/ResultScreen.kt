@@ -457,7 +457,7 @@ private fun IdentityCard(
  */
 @Composable
 private fun Portrait(paths: List<String>) {
-    val bitmap = decodedImages(remember(paths) { paths.map(::File) }).firstOrNull()
+    val bitmap = decodedImages(remember(paths) { paths.map(::File) }).firstOrNull()?.bitmap
 
     Box(
         modifier = Modifier
@@ -945,14 +945,14 @@ private fun FileCard(
 /**
  * The pictures a data group held, side by side and big enough to look at.
  *
- * Tapping one shares it, the same as tapping its filename below.
+ * Tapping one saves it, the same as tapping its filename below.
  */
 @Composable
 private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
     val context = LocalContext.current
-    val bitmaps = decodedImages(files)
+    val decoded = decodedImages(files)
 
-    if (bitmaps.isEmpty()) {
+    if (decoded.isEmpty()) {
         Text(
             // Which is what a JPEG 2000 that even our own decoder choked on
             // looks like. The file is still there to be exported.
@@ -967,7 +967,7 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        bitmaps.forEachIndexed { index, bitmap ->
+        decoded.forEachIndexed { index, (file, bitmap) ->
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = "Image ${index + 1} from this data group",
@@ -979,15 +979,14 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
                     .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
                     .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable {
-                        files.getOrNull(index)?.let {
-                            onExport(PendingExport.One(it))
-                        }
-                    },
+                    .clickable { onExport(PendingExport.One(file)) },
             )
         }
     }
 }
+
+/** A picture, and the file it was decoded from. */
+private data class DecodedImage(val file: File, val bitmap: Bitmap)
 
 /**
  * Decode images off the main thread.
@@ -995,15 +994,20 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
  * A JPEG 2000 face image goes through a software decoder and takes long enough
  * that doing it during composition would stall the frame. The result arrives
  * when it arrives; until then the caller shows its own placeholder.
+ *
+ * Files that do not decode are left out, so each picture comes with its file: its
+ * position here is not its position in [files].
  */
 @Composable
-private fun decodedImages(files: List<File>): List<Bitmap> {
-    val bitmaps by produceState(initialValue = emptyList(), files) {
+private fun decodedImages(files: List<File>): List<DecodedImage> {
+    val decoded by produceState(initialValue = emptyList(), files) {
         value = withContext(Dispatchers.IO) {
-            files.mapNotNull { runCatching { decodeImage(it) }.getOrNull() }
+            files.mapNotNull { file ->
+                runCatching { decodeImage(file) }.getOrNull()?.let { DecodedImage(file, it) }
+            }
         }
     }
-    return bitmaps
+    return decoded
 }
 
 
