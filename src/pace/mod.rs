@@ -249,8 +249,8 @@ fn exchange_step_objects(
 
     if status_code != iso7816::StatusCode::Ok as u16 {
         // 0x6300 is the chip saying authentication failed, which for PACE means
-        // the password did not match.
-        if status_code == iso7816::StatusCode::AuthFailed as u16 {
+        // the password did not match. 0x63CX says the same, with X attempts left.
+        if status_code == iso7816::StatusCode::AuthFailed as u16 || status_code & 0xFFF0 == 0x63C0 {
             return Err(PaceError::AuthenticationFailed);
         }
         return Err(PaceError::Protocol(format!(

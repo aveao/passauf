@@ -1471,15 +1471,15 @@ mod tests {
     /// and a flag that says whether BAC was tried.
     #[cfg(feature = "pace")]
     fn card_refusing_pace() -> (Box<dyn Smartcard>, std::rc::Rc<std::cell::Cell<bool>>) {
-        return card_failing_pace(false);
+        return card_failing_pace(None);
     }
 
     /// A PACE document that either refuses MSE:Set AT (a protocol failure) or,
-    /// with `wrong_password`, accepts it and then answers the first GENERAL
-    /// AUTHENTICATE with 6300, which is how a chip refuses the password.
+    /// with `password_refusal`, accepts it and then answers the first GENERAL
+    /// AUTHENTICATE with that status, which is how a chip refuses the password.
     #[cfg(feature = "pace")]
     fn card_failing_pace(
-        wrong_password: bool,
+        password_refusal: Option<[u8; 2]>,
     ) -> (Box<dyn Smartcard>, std::rc::Rc<std::cell::Cell<bool>>) {
         const CARD_ACCESS: [u8; 22] = [
             0x31, 0x14, 0x30, 0x12, 0x06, 0x0A, 0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04,
@@ -1512,10 +1512,10 @@ mod tests {
                 }
                 0xB0 => vec![0x6A, 0x82],
                 // MSE:Set AT, the first step of PACE.
-                0x22 if wrong_password => ok.to_vec(),
+                0x22 if password_refusal.is_some() => ok.to_vec(),
                 0x22 => vec![0x6A, 0x80],
                 // GENERAL AUTHENTICATE.
-                0x86 => vec![0x63, 0x00],
+                0x86 => password_refusal.unwrap().to_vec(),
                 // GET CHALLENGE, the first step of BAC.
                 0x84 => {
                     flag.set(true);
@@ -1610,17 +1610,20 @@ mod tests {
     #[cfg(feature = "pace")]
     #[test]
     fn a_refused_pace_password_does_not_fall_back_to_bac() {
-        let (mut card, bac_tried) = card_failing_pace(true);
-        let result = read_document(&mut card, &mrz_options(false), &mut |_| {});
-        assert!(
-            matches!(result, Err(SessionError::AuthenticationFailed(_))),
-            "expected AuthenticationFailed, got {:?}",
-            result.err()
-        );
-        assert!(
-            !bac_tried.get(),
-            "BAC was tried after the password was refused"
-        );
+        // Refused outright, and refused with two attempts left.
+        for refusal in [[0x63, 0x00], [0x63, 0xC2]] {
+            let (mut card, bac_tried) = card_failing_pace(Some(refusal));
+            let result = read_document(&mut card, &mrz_options(false), &mut |_| {});
+            assert!(
+                matches!(result, Err(SessionError::AuthenticationFailed(_))),
+                "expected AuthenticationFailed, got {:?}",
+                result.err()
+            );
+            assert!(
+                !bac_tried.get(),
+                "BAC was tried after the password was refused"
+            );
+        }
     }
 
     /// A wrong CAN is reported as a failed authentication, not as a document
@@ -1628,7 +1631,7 @@ mod tests {
     #[cfg(feature = "pace")]
     #[test]
     fn a_refused_can_is_reported_as_an_authentication_failure() {
-        let (mut card, _) = card_failing_pace(true);
+        let (mut card, _) = card_failing_pace(Some([0x63, 0x00]));
         let options = ReadOptions {
             access_key: AccessKey::Can("123456".to_string()),
             ..Default::default()
