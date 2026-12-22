@@ -39,6 +39,7 @@ struct CliArgs {
         short = 'b',
         long = "dob",
         value_name = "YYMMDD",
+        value_parser = parse_date_argument,
         required_unless_present_any = ["card_access_number", "mrz_lines"]
     )]
     date_of_birth: Option<String>,
@@ -48,6 +49,7 @@ struct CliArgs {
         short = 'e',
         long = "doe",
         value_name = "YYMMDD",
+        value_parser = parse_date_argument,
         required_unless_present_any = ["card_access_number", "mrz_lines"]
     )]
     date_of_expiry: Option<String>,
@@ -84,6 +86,27 @@ struct CliArgs {
     /// Log level (trace/debug/info/warn/error)
     #[arg(long = "level", ignore_case = true, default_value_t = simplelog::LevelFilter::Info)]
     log_level: simplelog::LevelFilter,
+}
+
+/// Check that a date is written the way the MRZ writes it.
+///
+/// A date in another format derives the wrong key, and the document's refusal does not
+/// say which field was at fault. Parts nobody knows are fillers or zeros in the MRZ, and
+/// go into the key as such, so those are let through.
+fn parse_date_argument(value: &str) -> Result<String, String> {
+    let well_formed = value.len() == 6
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'<');
+    if !well_formed {
+        return Err("a date is six digits, YYMMDD, as in the MRZ".to_string());
+    }
+    // Anything with a filler in it is not a number, and has no range to be out of.
+    let in_range = |part: &str, max: u8| part.parse::<u8>().map_or(true, |number| number <= max);
+    if !in_range(&value[2..4], 12) || !in_range(&value[4..6], 31) {
+        return Err("a date is YYMMDD, and this has no such month or day".to_string());
+    }
+    return Ok(value.to_string());
 }
 
 impl CliArgs {
@@ -296,4 +319,37 @@ fn main() -> ExitCode {
     print_cryptography(&result);
 
     return ExitCode::SUCCESS;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_flags_are_consistent() {
+        use clap::CommandFactory;
+        CliArgs::command().debug_assert();
+    }
+
+    #[test]
+    fn dates_are_held_to_the_format_of_the_mrz() {
+        for good in ["740812", "8501<<", "850000", "<<<<<<"] {
+            assert_eq!(parse_date_argument(good), Ok(good.to_string()));
+        }
+        for bad in [
+            "", "19740812", "12.08.74", "74-8-1", "120874a", "743112", "740832", "٧٤٠",
+        ] {
+            assert!(parse_date_argument(bad).is_err(), "{:?} was accepted", bad);
+        }
+    }
+
+    #[test]
+    fn a_can_and_mrz_fields_do_not_go_together() {
+        let fields = [
+            "passauf", "--num", "X", "--dob", "740812", "--doe", "120415",
+        ];
+        assert!(CliArgs::try_parse_from(fields).is_ok());
+        assert!(CliArgs::try_parse_from(["passauf", "--can", "123456"]).is_ok());
+        assert!(CliArgs::try_parse_from(fields.iter().chain(["--can", "123456"].iter())).is_err());
+    }
 }
