@@ -57,7 +57,7 @@ pub struct Document {
 
 /// A key pair on a curve's own generator.
 pub fn key_pair(curve: EcCurve) -> (Vec<u8>, Vec<u8>) {
-    let ops = ecdh::ops_for(curve).unwrap();
+    let ops = ecdh::ops_for(curve);
     return ops.generate_keypair(&ops.generator()).unwrap();
 }
 

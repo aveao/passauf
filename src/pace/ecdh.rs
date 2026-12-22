@@ -214,21 +214,21 @@ where
     }
 }
 
-/// Get the operations for a curve, if passauf implements it.
-pub fn ops_for(curve: EcCurve) -> Option<Box<dyn EcCurveOps>> {
-    return Some(match curve {
+/// Get the operations for a curve.
+pub fn ops_for(curve: EcCurve) -> Box<dyn EcCurveOps> {
+    return match curve {
+        EcCurve::NistP192 => Box::new(CurveOps::<p192::NistP192>(PhantomData)),
+        EcCurve::BrainpoolP192r1 => Box::new(CurveOps::<brainpool::BrainpoolP192r1>(PhantomData)),
         EcCurve::NistP224 => Box::new(CurveOps::<p224::NistP224>(PhantomData)),
         EcCurve::BrainpoolP224r1 => Box::new(CurveOps::<brainpool::BrainpoolP224r1>(PhantomData)),
-        EcCurve::BrainpoolP320r1 => Box::new(CurveOps::<brainpool::BrainpoolP320r1>(PhantomData)),
-        EcCurve::BrainpoolP512r1 => Box::new(CurveOps::<brainpool::BrainpoolP512r1>(PhantomData)),
         EcCurve::NistP256 => Box::new(CurveOps::<p256::NistP256>(PhantomData)),
-        EcCurve::NistP384 => Box::new(CurveOps::<p384::NistP384>(PhantomData)),
-        EcCurve::NistP521 => Box::new(CurveOps::<p521::NistP521>(PhantomData)),
         EcCurve::BrainpoolP256r1 => Box::new(CurveOps::<bp256::BrainpoolP256r1>(PhantomData)),
+        EcCurve::BrainpoolP320r1 => Box::new(CurveOps::<brainpool::BrainpoolP320r1>(PhantomData)),
+        EcCurve::NistP384 => Box::new(CurveOps::<p384::NistP384>(PhantomData)),
         EcCurve::BrainpoolP384r1 => Box::new(CurveOps::<bp384::BrainpoolP384r1>(PhantomData)),
-        // The curves with no Rust implementation behind them.
-        _ => return None,
-    });
+        EcCurve::BrainpoolP512r1 => Box::new(CurveOps::<brainpool::BrainpoolP512r1>(PhantomData)),
+        EcCurve::NistP521 => Box::new(CurveOps::<p521::NistP521>(PhantomData)),
+    };
 }
 
 #[cfg(test)]
@@ -237,7 +237,7 @@ mod tests {
 
     /// Everything in ICAO 9303 p11 Appendix G.1 is on BrainpoolP256r1.
     fn bp256() -> Box<dyn EcCurveOps> {
-        return ops_for(EcCurve::BrainpoolP256r1).unwrap();
+        return ops_for(EcCurve::BrainpoolP256r1);
     }
 
     fn hex(text: &str) -> Vec<u8> {
@@ -253,35 +253,13 @@ mod tests {
     }
 
     #[test]
-    fn ops_exist_exactly_for_supported_curves() {
-        for curve in [
-            EcCurve::NistP224,
-            EcCurve::NistP256,
-            EcCurve::NistP384,
-            EcCurve::NistP521,
-            EcCurve::BrainpoolP224r1,
-            EcCurve::BrainpoolP256r1,
-            EcCurve::BrainpoolP320r1,
-            EcCurve::BrainpoolP384r1,
-            EcCurve::BrainpoolP512r1,
-        ] {
-            assert!(ops_for(curve).is_some(), "{} should be supported", curve);
-            assert!(curve.is_supported());
-        }
-        for curve in [EcCurve::NistP192, EcCurve::BrainpoolP192r1] {
-            assert!(ops_for(curve).is_none(), "{} should be unsupported", curve);
-            assert!(!curve.is_supported());
-        }
-    }
-
-    #[test]
     fn field_sizes_match_the_curves() {
-        assert_eq!(ops_for(EcCurve::NistP256).unwrap().field_size(), 32);
-        assert_eq!(ops_for(EcCurve::BrainpoolP256r1).unwrap().field_size(), 32);
-        assert_eq!(ops_for(EcCurve::NistP384).unwrap().field_size(), 48);
-        assert_eq!(ops_for(EcCurve::BrainpoolP384r1).unwrap().field_size(), 48);
+        assert_eq!(ops_for(EcCurve::NistP256).field_size(), 32);
+        assert_eq!(ops_for(EcCurve::BrainpoolP256r1).field_size(), 32);
+        assert_eq!(ops_for(EcCurve::NistP384).field_size(), 48);
+        assert_eq!(ops_for(EcCurve::BrainpoolP384r1).field_size(), 48);
         // P-521 is 521 bits, so 66 bytes rather than 65.
-        assert_eq!(ops_for(EcCurve::NistP521).unwrap().field_size(), 66);
+        assert_eq!(ops_for(EcCurve::NistP521).field_size(), 66);
     }
 
     /// Every curve against OpenSSL, which made the keys, the shared secrets and the
@@ -300,6 +278,8 @@ mod tests {
                 })
                 .collect();
         for (name, curve) in [
+            ("prime192v1", EcCurve::NistP192),
+            ("brainpoolP192r1", EcCurve::BrainpoolP192r1),
             ("secp224r1", EcCurve::NistP224),
             ("prime256v1", EcCurve::NistP256),
             ("secp384r1", EcCurve::NistP384),
@@ -310,7 +290,7 @@ mod tests {
             ("brainpoolP384r1", EcCurve::BrainpoolP384r1),
             ("brainpoolP512r1", EcCurve::BrainpoolP512r1),
         ] {
-            let ops = ops_for(curve).unwrap();
+            let ops = ops_for(curve);
             let get = |what| &vectors[&(name, what)];
             let public = get("public");
             assert_eq!(
@@ -356,7 +336,7 @@ mod tests {
     /// than another is 2^224 times the generator further along.
     #[test]
     fn a_scalar_can_be_wider_than_the_field() {
-        let ops = ops_for(EcCurve::BrainpoolP224r1).unwrap();
+        let ops = ops_for(EcCurve::BrainpoolP224r1);
         let generator = ops.generator();
         let two_to_the = |bits: usize| {
             let mut value = vec![0u8; bits / 8 + 1];
@@ -498,7 +478,7 @@ mod tests {
             EcCurve::BrainpoolP256r1,
             EcCurve::BrainpoolP384r1,
         ] {
-            let ops = ops_for(curve).unwrap();
+            let ops = ops_for(curve);
             let generator = ops.generator();
             assert!(ops.validate_point(&generator));
 
@@ -524,7 +504,7 @@ mod tests {
             EcCurve::BrainpoolP256r1,
             EcCurve::BrainpoolP384r1,
         ] {
-            let ops = ops_for(curve).unwrap();
+            let ops = ops_for(curve);
             let generator = ops.generator();
 
             // Derive a mapped generator the way Generic Mapping would.

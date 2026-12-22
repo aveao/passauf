@@ -117,10 +117,7 @@ impl PendingChipAuthentication {
             self.chip_mapping_public_key
         );
 
-        let ops = match ecdh::ops_for(self.curve) {
-            Some(ops) => ops,
-            None => return false,
-        };
+        let ops = ecdh::ops_for(self.curve);
         // Reject a key that isn't even on the curve before multiplying by it.
         if !ops.validate_point(public_key) {
             debug!("PK.IC is not a point on {}.", self.curve);
@@ -169,15 +166,15 @@ pub enum Agreement {
 }
 
 impl Agreement {
-    /// The operations for a parameter set, if passauf implements it.
-    pub fn new(parameter: &DomainParameter) -> Option<Agreement> {
-        return Some(match parameter {
+    /// The operations for a parameter set.
+    pub fn new(parameter: &DomainParameter) -> Agreement {
+        return match parameter {
             DomainParameter::Ec(curve) => Agreement::Ec {
-                ops: ecdh::ops_for(*curve)?,
+                ops: ecdh::ops_for(*curve),
                 curve: *curve,
             },
             DomainParameter::Modp(group) => Agreement::Dh(dh::DhGroupOps::new(group)),
-        });
+        };
     }
 
     pub fn standard_generator(&self) -> Vec<u8> {
@@ -382,14 +379,6 @@ pub fn select_pace_info(pace_infos: &[&PaceInfo]) -> Result<PaceInfo, PaceError>
             }
         };
 
-        if let Some(reason) = parameter.unsupported_reason() {
-            rejections.push(format!(
-                "{} with {}: {}",
-                pace_info.algorithm, parameter, reason
-            ));
-            continue;
-        }
-
         // The key agreement named by the OID and the kind of domain parameter
         // have to agree with each other.
         let consistent = matches!(
@@ -483,9 +472,7 @@ pub fn do_pace_authentication(
         parameter, pace_password
     );
 
-    let agreement = Agreement::new(&parameter).ok_or_else(|| {
-        PaceError::NoSupportedAlgorithm(format!("{} is not implemented", parameter))
-    })?;
+    let agreement = Agreement::new(&parameter);
 
     // Step 0: MSE:Set AT selects the protocol, the password and the parameters.
     let mut apdu = iso7816::apdu_mse_set_at(
@@ -719,9 +706,7 @@ fn map_integrated(
     }
     return match agreement {
         Agreement::Ec { ops, curve } => {
-            let parameters = curve
-                .parameters()
-                .ok_or_else(|| PaceError::Crypto(format!("{} has no parameters", curve)))?;
+            let parameters = curve.parameters();
             let field_element =
                 mapping::pseudo_random_in_field(cipher, nonce_s, nonce_t, parameters.p);
             let (x, y) = mapping::point_encoding(parameters, &field_element)
@@ -774,7 +759,7 @@ mod tests {
 
     fn brainpool_agreement() -> Agreement {
         return Agreement::Ec {
-            ops: ecdh::ops_for(EcCurve::BrainpoolP256r1).unwrap(),
+            ops: ecdh::ops_for(EcCurve::BrainpoolP256r1),
             curve: EcCurve::BrainpoolP256r1,
         };
     }
@@ -1176,7 +1161,7 @@ mod tests {
                 }
                 return vec![];
             }
-            let agreement: &Agreement = agreement.as_ref().unwrap().as_ref().unwrap();
+            let agreement: &Agreement = agreement.as_ref().unwrap();
             let outer = ber::Tlv::parse(data).0.unwrap();
             let Some(request) = helpers::get_tlv_constructed_value(&outer).first().cloned() else {
                 let kpi = Password::Can(can.to_string()).derive_kpi(cipher);
@@ -1236,7 +1221,7 @@ mod tests {
     }
 
     /// The standardized parameters, from both ends of the exchange.
-    const EVERY_PARAMETER_ID: [u64; 12] = [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+    const EVERY_PARAMETER_ID: [u64; 14] = [0, 1, 2, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 
     #[test]
     fn pace_runs_over_every_parameter_set() {
@@ -1366,10 +1351,10 @@ mod tests {
     /// Selection skips what we cannot run and takes the first usable entry.
     #[test]
     fn selects_a_supported_variant() {
-        // BrainpoolP192r1 has no Rust implementation, so the second entry wins.
-        let unavailable_curve = pace_info(0x02, 0x02, Some(9));
+        // A parameter ID nobody has assigned, so the second entry wins.
+        let unassigned = pace_info(0x02, 0x02, Some(5));
         let generic = pace_info(0x02, 0x02, Some(13));
-        let selected = select_pace_info(&[&unavailable_curve, &generic]).unwrap();
+        let selected = select_pace_info(&[&unassigned, &generic]).unwrap();
         assert_eq!(selected.algorithm.mapping, Mapping::Generic);
         assert_eq!(selected.parameter_id, Some(13));
     }
@@ -1411,8 +1396,8 @@ mod tests {
     /// A CAM entry we cannot run must not shadow one we can.
     #[test]
     fn skips_an_unusable_chip_authentication_mapping_entry() {
-        // CAM on BrainpoolP192r1, which has no Rust implementation.
-        let unusable_cam = pace_info(0x06, 0x02, Some(9));
+        // CAM with a parameter ID nobody has assigned.
+        let unusable_cam = pace_info(0x06, 0x02, Some(5));
         let generic = pace_info(0x02, 0x02, Some(13));
         let selected = select_pace_info(&[&unusable_cam, &generic]).unwrap();
         assert_eq!(selected.algorithm.mapping, Mapping::Generic);
@@ -1422,13 +1407,13 @@ mod tests {
     /// A document offering only variants we lack must say what it wanted.
     #[test]
     fn rejects_a_document_with_only_unsupported_variants() {
-        // BrainpoolP192r1, which passauf does not implement.
-        let unavailable_curve = pace_info(0x02, 0x02, Some(9));
+        // The one curve and mapping the standard does not allow together.
+        let barred = pace_info(0x04, 0x02, Some(10));
         // A parameter ID the standard reserves.
         let reserved = pace_info(0x02, 0x02, Some(5));
-        let error = select_pace_info(&[&unavailable_curve, &reserved]).unwrap_err();
+        let error = select_pace_info(&[&barred, &reserved]).unwrap_err();
         let message = format!("{}", error);
-        assert!(message.contains("BrainpoolP192r1"), "{}", message);
+        assert!(message.contains("NIST P-224"), "{}", message);
         assert!(message.contains("reserved for future use"), "{}", message);
     }
 

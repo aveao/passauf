@@ -266,11 +266,11 @@ fn parse_explicit_ec_parameters(ec_parameters: &ber::Tlv) -> DomainParameters {
     let base = first_with_tag(&fields, TAG_OCTET_STRING).and_then(primitive_bytes);
     let identified = match (coefficients.as_slice(), base) {
         ([a, b, ..], Some(base)) => EcCurve::ALL.into_iter().find(|candidate| {
-            candidate.parameters().is_some_and(|known| {
-                strip_leading_zeros(known.p) == strip_leading_zeros(prime)
-                    && strip_leading_zeros(known.a) == strip_leading_zeros(a)
-                    && strip_leading_zeros(known.b) == strip_leading_zeros(b)
-            }) && is_standard_generator(*candidate, base)
+            let known = candidate.parameters();
+            return strip_leading_zeros(known.p) == strip_leading_zeros(prime)
+                && strip_leading_zeros(known.a) == strip_leading_zeros(a)
+                && strip_leading_zeros(known.b) == strip_leading_zeros(b)
+                && is_standard_generator(*candidate, base);
         }),
         _ => None,
     };
@@ -286,10 +286,7 @@ fn parse_explicit_ec_parameters(ec_parameters: &ber::Tlv) -> DomainParameters {
 /// SEC1 allows the point uncompressed, `04 || X || Y`, or compressed to `02 || X`
 /// or `03 || X` by the parity of Y, and explicit parameters use either.
 fn is_standard_generator(curve: EcCurve, base: &[u8]) -> bool {
-    let generator = match crate::pace::ecdh::ops_for(curve) {
-        Some(ops) => ops.generator(),
-        None => return false,
-    };
+    let generator = crate::pace::ecdh::ops_for(curve).generator();
     if base == generator.as_slice() {
         return true;
     }
@@ -523,7 +520,7 @@ pub fn parse_security_infos_set(tlvs: &[ber::Tlv]) -> Option<Vec<SecurityInfo>> 
 /// a good guess rather than a guarantee.
 pub fn identify_curve(public_key: &[u8]) -> Option<EcCurve> {
     for curve in EcCurve::ALL {
-        if crate::pace::ecdh::ops_for(curve).is_some_and(|ops| ops.validate_point(public_key)) {
+        if crate::pace::ecdh::ops_for(curve).validate_point(public_key) {
             return Some(curve);
         }
     }
@@ -682,9 +679,14 @@ pub fn unsupported_reason(pace_info: &PaceInfo) -> Option<String> {
             ))
         }
     };
-    return parameter
-        .unsupported_reason()
-        .map(|reason| format!("{}: {}", parameter, reason));
+    return match parameter {
+        domain::DomainParameter::Ec(curve)
+            if !curve.allows_mapping(pace_info.algorithm.mapping) =>
+        {
+            Some(format!("{} cannot be used with this mapping", curve))
+        }
+        _ => None,
+    };
 }
 
 /// Print every SecurityInfo, one line each.
@@ -737,13 +739,13 @@ mod tests {
 
     /// A curve's parameters as explicit ECParameters, around its own generator.
     fn explicit_ec_parameters(curve: EcCurve) -> Vec<u8> {
-        let generator = crate::pace::ecdh::ops_for(curve).unwrap().generator();
+        let generator = crate::pace::ecdh::ops_for(curve).generator();
         return explicit_ec_parameters_with_base(curve, &generator);
     }
 
     /// The prime, a and b of a curve, as explicit ECParameters around a base point.
     fn explicit_ec_parameters_with_base(curve: EcCurve, base: &[u8]) -> Vec<u8> {
-        let known = curve.parameters().unwrap();
+        let known = curve.parameters();
         // DER INTEGERs need a leading zero when the high bit is set.
         let prime = vec![vec![0x00], known.p.to_vec()].concat();
         return encode_ber(
@@ -783,17 +785,7 @@ mod tests {
     /// A curve spelled out in full is still named when it is one we know.
     #[test]
     fn names_explicit_parameters_that_match_a_known_curve() {
-        for curve in [
-            EcCurve::BrainpoolP224r1,
-            EcCurve::BrainpoolP256r1,
-            EcCurve::BrainpoolP320r1,
-            EcCurve::BrainpoolP384r1,
-            EcCurve::BrainpoolP512r1,
-            EcCurve::NistP224,
-            EcCurve::NistP256,
-            EcCurve::NistP384,
-            EcCurve::NistP521,
-        ] {
+        for curve in EcCurve::ALL {
             let algorithm_identifier = encode_ber(
                 &[0x30],
                 &vec![
@@ -862,9 +854,7 @@ mod tests {
             field_bits: 256,
         };
 
-        let generator = crate::pace::ecdh::ops_for(EcCurve::BrainpoolP256r1)
-            .unwrap()
-            .generator();
+        let generator = crate::pace::ecdh::ops_for(EcCurve::BrainpoolP256r1).generator();
         let mut moved = generator.clone();
         moved[40] ^= 0x01;
         assert_eq!(parse(&moved), unnamed);

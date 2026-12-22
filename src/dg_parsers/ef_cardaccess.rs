@@ -182,13 +182,13 @@ mod tests {
     /// before authentication is attempted.
     #[test]
     fn flags_unsupported_domain_parameters() {
-        // A supported mapping on BrainpoolP192r1, which passauf does not implement.
-        let unavailable_curve = parse(vec![
+        // The Integrated Mapping on NIST P-224, which the standard rules out.
+        let barred = parse(vec![
             0x31, 0x14, 0x30, 0x12, 0x06, 0x0A, 0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04,
-            0x02, 0x02, 0x02, 0x01, 0x02, 0x02, 0x01, 0x09,
+            0x04, 0x02, 0x02, 0x01, 0x02, 0x02, 0x01, 0x0A,
         ]);
-        let reason = unsupported_reason(unavailable_curve.pace_infos()[0]).unwrap();
-        assert!(reason.contains("BrainpoolP192r1"), "{}", reason);
+        let reason = unsupported_reason(barred.pace_infos()[0]).unwrap();
+        assert!(reason.contains("NIST P-224"), "{}", reason);
 
         // A parameter ID the standard reserves for future use.
         let reserved = parse(vec![

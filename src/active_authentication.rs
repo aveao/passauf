@@ -100,13 +100,7 @@ impl Key {
                 let Some(curve) = public_key.domain_parameters.curve() else {
                     return Err("its key is on a curve passauf does not recognise".to_string());
                 };
-                let Some(ops) = ecdh::ops_for(curve) else {
-                    return Err(format!(
-                        "its key is on {}, which passauf does not implement",
-                        curve
-                    ));
-                };
-                if !ops.validate_point(&public_key.key) {
+                if !ecdh::ops_for(curve).validate_point(&public_key.key) {
                     return Err(format!("its key is not a point on {}", curve));
                 }
                 return Ok(Key::Ec {
@@ -146,7 +140,7 @@ impl Key {
                 verify_representative(&representative, challenge)
             }
             Key::Ec { curve, point } => {
-                let ops = ecdh::ops_for(*curve)?;
+                let ops = ecdh::ops_for(*curve);
                 let signature = plain_signature(signature, ops.field_size())?;
                 HASHES
                     .into_iter()

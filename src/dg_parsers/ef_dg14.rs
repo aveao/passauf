@@ -119,8 +119,7 @@ mod tests {
             )
         );
         // And it has to be a real point on the curve it names.
-        let ops =
-            crate::pace::ecdh::ops_for(crate::pace::domain::EcCurve::BrainpoolP256r1).unwrap();
+        let ops = crate::pace::ecdh::ops_for(crate::pace::domain::EcCurve::BrainpoolP256r1);
         assert!(ops.validate_point(&key.public_key));
     }
 
@@ -182,8 +181,7 @@ mod tests {
             "BrainpoolP256r1, identified from the key"
         );
         assert_eq!(key.public_key.len(), 65);
-        let ops =
-            crate::pace::ecdh::ops_for(crate::pace::domain::EcCurve::BrainpoolP256r1).unwrap();
+        let ops = crate::pace::ecdh::ops_for(crate::pace::domain::EcCurve::BrainpoolP256r1);
         assert!(ops.validate_point(&key.public_key));
     }
 

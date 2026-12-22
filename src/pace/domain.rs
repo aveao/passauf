@@ -147,7 +147,7 @@ pub static MODP_2048_256: ModpGroup = ModpGroup {
     q: &MODP_2048_256_Q,
 };
 
-// Short Weierstrass parameters for the supported curves, transcribed from
+// Short Weierstrass parameters for every curve, transcribed from
 // [RFC 5639] for the Brainpool curves and [RFC 5114] for the NIST ones. The
 // Integrated Mapping's point encoding needs raw field arithmetic, which the
 // curve crates do not expose.
@@ -182,6 +182,36 @@ const BP384R1_B: [u8; 48] = [
     0x04, 0xA8, 0xC7, 0xDD, 0x22, 0xCE, 0x28, 0x26, 0x8B, 0x39, 0xB5, 0x54, 0x16, 0xF0, 0x44, 0x7C,
     0x2F, 0xB7, 0x7D, 0xE1, 0x07, 0xDC, 0xD2, 0xA6, 0x2E, 0x88, 0x0E, 0xA5, 0x3E, 0xEB, 0x62, 0xD5,
     0x7C, 0xB4, 0x39, 0x02, 0x95, 0xDB, 0xC9, 0x94, 0x3A, 0xB7, 0x86, 0x96, 0xFA, 0x50, 0x4C, 0x11,
+];
+
+const BP192R1_P: [u8; 24] = [
+    0xC3, 0x02, 0xF4, 0x1D, 0x93, 0x2A, 0x36, 0xCD, 0xA7, 0xA3, 0x46, 0x30, 0x93, 0xD1, 0x8D, 0xB7,
+    0x8F, 0xCE, 0x47, 0x6D, 0xE1, 0xA8, 0x62, 0x97,
+];
+
+const BP192R1_A: [u8; 24] = [
+    0x6A, 0x91, 0x17, 0x40, 0x76, 0xB1, 0xE0, 0xE1, 0x9C, 0x39, 0xC0, 0x31, 0xFE, 0x86, 0x85, 0xC1,
+    0xCA, 0xE0, 0x40, 0xE5, 0xC6, 0x9A, 0x28, 0xEF,
+];
+
+const BP192R1_B: [u8; 24] = [
+    0x46, 0x9A, 0x28, 0xEF, 0x7C, 0x28, 0xCC, 0xA3, 0xDC, 0x72, 0x1D, 0x04, 0x4F, 0x44, 0x96, 0xBC,
+    0xCA, 0x7E, 0xF4, 0x14, 0x6F, 0xBF, 0x25, 0xC9,
+];
+
+const NIST_P192_P: [u8; 24] = [
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+];
+
+const NIST_P192_A: [u8; 24] = [
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC,
+];
+
+const NIST_P192_B: [u8; 24] = [
+    0x64, 0x21, 0x05, 0x19, 0xE5, 0x9C, 0x80, 0xE7, 0x0F, 0xA7, 0xE9, 0xAB, 0x72, 0x24, 0x30, 0x49,
+    0xFE, 0xB8, 0xDE, 0xEC, 0xC1, 0x46, 0xB9, 0xB1,
 ];
 
 const BP224R1_P: [u8; 28] = [
@@ -320,6 +350,18 @@ pub struct EcParameters {
     pub b: &'static [u8],
 }
 
+pub static NIST_P192_PARAMETERS: EcParameters = EcParameters {
+    p: &NIST_P192_P,
+    a: &NIST_P192_A,
+    b: &NIST_P192_B,
+};
+
+pub static BP192R1_PARAMETERS: EcParameters = EcParameters {
+    p: &BP192R1_P,
+    a: &BP192R1_A,
+    b: &BP192R1_B,
+};
+
 pub static NIST_P224_PARAMETERS: EcParameters = EcParameters {
     p: &NIST_P224_P,
     a: &NIST_P224_A,
@@ -375,8 +417,6 @@ pub static BP384R1_PARAMETERS: EcParameters = EcParameters {
 };
 
 /// The elliptic curves assigned a standardized domain parameter ID.
-///
-/// Not all of these are usable by passauf, see [`EcCurve::unsupported_reason`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EcCurve {
     NistP192,
@@ -393,48 +433,21 @@ pub enum EcCurve {
 }
 
 impl EcCurve {
-    /// Whether we have an implementation of this curve.
-    pub fn is_supported(&self) -> bool {
-        return matches!(
-            self,
-            EcCurve::NistP224
-                | EcCurve::BrainpoolP224r1
-                | EcCurve::NistP256
-                | EcCurve::BrainpoolP256r1
-                | EcCurve::BrainpoolP320r1
-                | EcCurve::NistP384
-                | EcCurve::BrainpoolP384r1
-                | EcCurve::BrainpoolP512r1
-                | EcCurve::NistP521
-        );
-    }
-
-    /// Why this curve is unusable, for reporting to the user.
-    ///
-    /// The curves we lack are the ones with no Rust implementation available.
-    /// Rolling our own arithmetic for them would be a correctness and
-    /// side-channel risk out of proportion to how rarely they appear.
-    pub fn unsupported_reason(&self) -> Option<&'static str> {
+    /// The curve's short Weierstrass parameters.
+    pub fn parameters(&self) -> &'static EcParameters {
         return match self {
-            curve if curve.is_supported() => None,
-            _ => Some("passauf does not implement this curve"),
-        };
-    }
-
-    /// The curve's short Weierstrass parameters, for the curves we implement.
-    pub fn parameters(&self) -> Option<&'static EcParameters> {
-        return Some(match self {
+            EcCurve::NistP192 => &NIST_P192_PARAMETERS,
+            EcCurve::BrainpoolP192r1 => &BP192R1_PARAMETERS,
             EcCurve::NistP224 => &NIST_P224_PARAMETERS,
             EcCurve::BrainpoolP224r1 => &BP224R1_PARAMETERS,
-            EcCurve::BrainpoolP320r1 => &BP320R1_PARAMETERS,
-            EcCurve::BrainpoolP512r1 => &BP512R1_PARAMETERS,
             EcCurve::NistP256 => &NIST_P256_PARAMETERS,
-            EcCurve::NistP384 => &NIST_P384_PARAMETERS,
-            EcCurve::NistP521 => &NIST_P521_PARAMETERS,
             EcCurve::BrainpoolP256r1 => &BP256R1_PARAMETERS,
+            EcCurve::BrainpoolP320r1 => &BP320R1_PARAMETERS,
+            EcCurve::NistP384 => &NIST_P384_PARAMETERS,
             EcCurve::BrainpoolP384r1 => &BP384R1_PARAMETERS,
-            _ => return None,
-        });
+            EcCurve::BrainpoolP512r1 => &BP512R1_PARAMETERS,
+            EcCurve::NistP521 => &NIST_P521_PARAMETERS,
+        };
     }
 
     /// The size of the curve's prime field in bits, which is the size the standards
@@ -500,24 +513,6 @@ impl fmt::Display for EcCurve {
 pub enum DomainParameter {
     Modp(&'static ModpGroup),
     Ec(EcCurve),
-}
-
-impl DomainParameter {
-    #[allow(dead_code)]
-    pub fn is_supported(&self) -> bool {
-        return match self {
-            // All three MODP groups are usable.
-            DomainParameter::Modp(_) => true,
-            DomainParameter::Ec(curve) => curve.is_supported(),
-        };
-    }
-
-    pub fn unsupported_reason(&self) -> Option<&'static str> {
-        return match self {
-            DomainParameter::Modp(_) => None,
-            DomainParameter::Ec(curve) => curve.unsupported_reason(),
-        };
-    }
 }
 
 /// Look up a standardized domain parameter by its ID.
@@ -601,24 +596,6 @@ mod tests {
     fn assigned_parameter_ids_resolve() {
         for parameter_id in (0..=2).chain(8..=18) {
             assert!(from_parameter_id(parameter_id).is_some());
-        }
-    }
-
-    #[test]
-    fn support_matches_available_curves() {
-        // BrainpoolP256r1, the one German IDs use.
-        assert!(from_parameter_id(13).unwrap().is_supported());
-        assert!(from_parameter_id(12).unwrap().is_supported());
-        assert!(from_parameter_id(18).unwrap().is_supported());
-        // All MODP groups.
-        for parameter_id in 0..=2 {
-            assert!(from_parameter_id(parameter_id).unwrap().is_supported());
-        }
-        // The curves with no crate behind them.
-        for parameter_id in [8, 9] {
-            let parameter = from_parameter_id(parameter_id).unwrap();
-            assert!(!parameter.is_supported());
-            assert!(parameter.unsupported_reason().is_some());
         }
     }
 

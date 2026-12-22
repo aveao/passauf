@@ -43,6 +43,7 @@ primefield = { version = "0.14", optional = true }
 primeorder = { version = "0.14", optional = true }
 # Checks Active Authentication's ECDSA signatures.
 ecdsa = { version = "0.17", default-features = false, features = ["algorithm"], optional = true }
+p192 = { version = "0.14.0-rc.15", default-features = false, features = ["arithmetic", "ecdsa"], optional = true }
 p224 = { version = "0.14.0-rc.15", default-features = false, features = ["arithmetic", "ecdsa"], optional = true }
 p256 = { version = "0.14", features = ["arithmetic", "ecdsa"], optional = true }
 p384 = { version = "0.14", features = ["arithmetic", "ecdsa"], optional = true }
@@ -98,6 +99,7 @@ pace = [
     "dep:crypto-bigint",
     "dep:elliptic-curve",
     "dep:ecdsa",
+    "dep:p192",
     "dep:p224",
     "dep:p256",
     "dep:p384",

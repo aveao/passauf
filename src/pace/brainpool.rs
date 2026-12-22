@@ -198,6 +198,19 @@ macro_rules! brainpool_curve {
 }
 
 brainpool_curve! {
+    /// brainpoolP192r1 (RFC 5639 section 3.2).
+    p192, BrainpoolP192r1,
+    uint: U192,
+    field_size: U24,
+    p: "C302F41D932A36CDA7A3463093D18DB78FCE476DE1A86297", non_residue: 3,
+    q: "C302F41D932A36CDA7A3462F9E9E916B5BE8F1029AC4ACC1", non_residue: 7,
+    a: "6A91174076B1E0E19C39C031FE8685C1CAE040E5C69A28EF",
+    b: "469A28EF7C28CCA3DC721D044F4496BCCA7EF4146FBF25C9",
+    x: "C0A0647EAAB6A48753B033C56CB0F0900A2F5C4853375FD6",
+    y: "14B690866ABD5BB88B5F4828C1490002E6773FA2FA299B8F",
+}
+
+brainpool_curve! {
     /// brainpoolP224r1 (RFC 5639 section 3.3).
     /// Held in 256 bits, since 224 is not a whole number of 64-bit limbs.
     p224, BrainpoolP224r1,

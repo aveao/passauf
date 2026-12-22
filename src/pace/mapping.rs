@@ -182,7 +182,7 @@ impl PrimeField {
 /// Maps a field element onto a point of the curve's prime order subgroup, in
 /// affine coordinates. Returns `(x, y)` as field-width big-endian bytes.
 ///
-/// The encoding requires `p = 3 mod 4`, which holds for every curve we support.
+/// The encoding requires `p = 3 mod 4`, which holds for every curve but one.
 /// ICAO 9303 excludes NIST P-224 from the Integrated Mapping for this reason.
 pub fn point_encoding(
     parameters: &EcParameters,
@@ -282,7 +282,7 @@ mod tests {
     fn pseudo_random_in_field_matches_worked_example() {
         let nonce_s = hex("2923BE84E16CD6AE529049F1F1BBE9EB");
         let nonce_t = hex("5DD4CBFC96F5453B130D890A1CDBAE32");
-        let parameters = EcCurve::BrainpoolP256r1.parameters().unwrap();
+        let parameters = EcCurve::BrainpoolP256r1.parameters();
         assert_eq!(
             pseudo_random_in_field(SmAlgorithm::Aes128, &nonce_s, &nonce_t, parameters.p),
             hex("A2F8FF2DF50E52C6599F386ADCB595D229F6A167ADE2BE5F2C3296ADD5B7430E")
@@ -292,7 +292,7 @@ mod tests {
     /// ICAO 9303 p11 Appendix H.1, the mapped generator.
     #[test]
     fn point_encoding_matches_worked_example() {
-        let parameters = EcCurve::BrainpoolP256r1.parameters().unwrap();
+        let parameters = EcCurve::BrainpoolP256r1.parameters();
         let field_element = hex("A2F8FF2DF50E52C6599F386ADCB595D229F6A167ADE2BE5F2C3296ADD5B7430E");
         let (x, y) = point_encoding(parameters, &field_element).unwrap();
         assert_eq!(
@@ -312,7 +312,7 @@ mod tests {
         let nonce_s = hex("2923BE84E16CD6AE529049F1F1BBE9EB");
         let nonce_t = hex("5DD4CBFC96F5453B130D890A1CDBAE32");
         let curve = EcCurve::BrainpoolP256r1;
-        let parameters = curve.parameters().unwrap();
+        let parameters = curve.parameters();
 
         let field_element =
             pseudo_random_in_field(SmAlgorithm::Aes128, &nonce_s, &nonce_t, parameters.p);
@@ -320,7 +320,7 @@ mod tests {
 
         // The curve implementation must accept it, which independently confirms
         // it satisfies the curve equation.
-        let ops = ecdh::ops_for(curve).unwrap();
+        let ops = ecdh::ops_for(curve);
         let mapped_generator = ops.point_from_coordinates(&x, &y).unwrap();
         assert_eq!(
             mapped_generator,
@@ -338,17 +338,19 @@ mod tests {
     #[test]
     fn point_encoding_always_lands_on_the_curve() {
         for curve in [
+            EcCurve::NistP192,
             EcCurve::NistP256,
             EcCurve::NistP384,
             EcCurve::NistP521,
+            EcCurve::BrainpoolP192r1,
             EcCurve::BrainpoolP224r1,
             EcCurve::BrainpoolP256r1,
             EcCurve::BrainpoolP320r1,
             EcCurve::BrainpoolP384r1,
             EcCurve::BrainpoolP512r1,
         ] {
-            let parameters = curve.parameters().unwrap();
-            let ops = ecdh::ops_for(curve).unwrap();
+            let parameters = curve.parameters();
+            let ops = ecdh::ops_for(curve);
             for seed in 1u8..6 {
                 let field_element = vec![seed; parameters.p.len()];
                 let (x, y) = point_encoding(parameters, &field_element)
@@ -369,19 +371,9 @@ mod tests {
     /// using our constants, which would catch any transcription error.
     #[test]
     fn curve_parameters_agree_with_the_curve_crates() {
-        for curve in [
-            EcCurve::NistP224,
-            EcCurve::NistP256,
-            EcCurve::NistP384,
-            EcCurve::NistP521,
-            EcCurve::BrainpoolP224r1,
-            EcCurve::BrainpoolP256r1,
-            EcCurve::BrainpoolP320r1,
-            EcCurve::BrainpoolP384r1,
-            EcCurve::BrainpoolP512r1,
-        ] {
-            let parameters = curve.parameters().unwrap();
-            let ops = ecdh::ops_for(curve).unwrap();
+        for curve in EcCurve::ALL {
+            let parameters = curve.parameters();
+            let ops = ecdh::ops_for(curve);
             let field_size = ops.field_size();
             assert_eq!(parameters.p.len(), field_size, "{} prime width", curve);
 

@@ -40,9 +40,7 @@ impl Group {
     /// The operations over the group, or why there are none.
     pub fn agreement(&self) -> Result<Agreement, String> {
         return match self {
-            Group::Ec(curve) => Agreement::new(&DomainParameter::Ec(*curve)).ok_or_else(|| {
-                format!("its key is on {}, which passauf does not implement", curve)
-            }),
+            Group::Ec(curve) => Ok(Agreement::new(&DomainParameter::Ec(*curve))),
             Group::Dh(parameters) => dh::DhGroupOps::from_parameters(parameters).map(Agreement::Dh),
         };
     }
@@ -480,9 +478,8 @@ mod tests {
 
     #[test]
     fn says_what_is_wrong_with_a_key_it_cannot_use() {
-        // BrainpoolP192r1, which passauf does not implement, and a point that is on no curve.
+        // A point that is on no curve, and an unassigned parameter ID.
         for (parameter_id, key, reason) in [
-            (9, vec![0x04; 49], "does not implement"),
             (13, vec![0x04; 65], "not a point"),
             (3, vec![0x04; 65], "does not recognise"),
         ] {
