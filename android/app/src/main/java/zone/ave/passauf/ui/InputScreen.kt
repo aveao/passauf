@@ -263,7 +263,9 @@ private fun MrzDateField(
 
     OutlinedTextField(
         value = value,
-        onValueChange = { typed -> onValueChange(typed.filter { it.isDigit() }.take(6)) },
+        // Not isDigit, which lets through the digits of every other script. Those would
+        // go into the key as they are, and the document would refuse it.
+        onValueChange = { typed -> onValueChange(typed.filter { it in '0'..'9' }.take(6)) },
         label = { Text(label) },
         supportingText = { Text("YYMMDD") },
         isError = value.isNotEmpty() && value.length != 6,
