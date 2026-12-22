@@ -301,7 +301,9 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
             return@Scaffold
         }
 
-        if (!nfcEnabled) {
+        // Only where a document is about to be asked for. Opening a saved read, or looking
+        // at a finished one, needs no NFC.
+        if (!nfcEnabled && state is ReadState.WaitingForTag) {
             NfcOffScreen(modifier)
             return@Scaffold
         }
