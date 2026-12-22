@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
 import java.util.zip.ZipEntry
@@ -136,21 +137,57 @@ object Exporting {
      * and it answers it by parsing them rather than by being told.
      */
     fun importFrom(context: Context, source: Uri, into: File): List<File> {
+        return context.contentResolver.openInputStream(source)?.use { unpack(it, into) }
+            ?: emptyList()
+    }
+
+    /**
+     * The part of [importFrom] that does not need Android.
+     *
+     * Limited in how much it will write, since a zip can hold far more than its own size.
+     * A document has under thirty files, and its chip holds well under a megabyte in
+     * nearly every case, so no real read comes near either limit.
+     */
+    internal fun unpack(
+        stream: InputStream,
+        into: File,
+        maxEntries: Int = 256,
+        maxBytes: Long = 64L * 1024 * 1024,
+    ): List<File> {
         val written = mutableListOf<File>()
+        var entries = 0
+        var total = 0L
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         into.mkdirs()
 
-        context.contentResolver.openInputStream(source)?.use { stream ->
-            ZipInputStream(stream.buffered()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val name = File(entry.name).name
-                    if (entry.isDirectory || name.isEmpty()) {
-                        continue
-                    }
-                    val target = File(into, name)
-                    target.outputStream().use { sink -> zip.copyTo(sink) }
-                    written.add(target)
+        ZipInputStream(stream.buffered()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries += 1
+                if (entries > maxEntries) {
+                    throw IOException("That file holds too many files to be a saved read.")
                 }
+                val name = File(entry.name).name
+                if (entry.isDirectory || name.isEmpty()) {
+                    continue
+                }
+                val target = File(into, name)
+                target.outputStream().use { sink ->
+                    while (true) {
+                        val read = zip.read(buffer)
+                        if (read < 0) {
+                            break
+                        }
+                        // Counted as it unpacks: the sizes an archive states about itself
+                        // are only claims.
+                        total += read
+                        if (total > maxBytes) {
+                            throw IOException("That file is too large to be a saved read.")
+                        }
+                        sink.write(buffer, 0, read)
+                    }
+                }
+                written.add(target)
             }
         }
 

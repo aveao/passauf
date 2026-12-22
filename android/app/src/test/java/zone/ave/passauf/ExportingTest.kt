@@ -99,6 +99,50 @@ class ExportingTest {
         }
     }
 
+    private fun zipOf(vararg entries: Pair<String, ByteArray>): java.io.InputStream {
+        val bytes = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bytes).use { zip ->
+            for ((name, content) in entries) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(content)
+                zip.closeEntry()
+            }
+        }
+        return bytes.toByteArray().inputStream()
+    }
+
+    private fun inScratchDirectory(block: (java.io.File) -> Unit) {
+        val directory = kotlin.io.path.createTempDirectory("passauf").toFile()
+        try {
+            block(directory)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    /** Entries land in the directory given, whatever path they claim. */
+    @Test
+    fun a_saved_read_unpacks_into_its_own_directory() = inScratchDirectory { directory ->
+        val archive = zipOf("a-EF_DG1.bin" to byteArrayOf(1, 2), "../../b-EF_COM.bin" to byteArrayOf(3))
+        val files = Exporting.unpack(archive, directory)
+        assertEquals(listOf("a-EF_DG1.bin", "b-EF_COM.bin"), files.map { it.name })
+        assertEquals(listOf(directory, directory), files.map { it.parentFile })
+        assertEquals(listOf<Byte>(1, 2), files.first().readBytes().toList())
+    }
+
+    @Test
+    fun an_archive_too_large_to_be_a_read_is_refused() = inScratchDirectory { directory ->
+        // The limit is on everything together, not on each file.
+        val entries = arrayOf("a" to ByteArray(600), "b" to ByteArray(600))
+        assertEquals(2, Exporting.unpack(zipOf(*entries), directory, maxBytes = 1200).size)
+        assertFailsWith<java.io.IOException> {
+            Exporting.unpack(zipOf(*entries), directory, maxBytes = 1199)
+        }
+        assertFailsWith<java.io.IOException> {
+            Exporting.unpack(zipOf(*entries), directory, maxEntries = 1)
+        }
+    }
+
     @Test
     fun a_file_without_a_data_group_name_is_called_by_its_extension() {
         val file = java.io.File("/cache/documents/1-x/L898902C3.bin")
