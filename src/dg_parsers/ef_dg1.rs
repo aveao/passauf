@@ -17,6 +17,10 @@ impl types::TD1Mrz {
             "Issuing State",
             &dg_helpers::format_country_code(&self.issuing_state),
         );
+        if types::is_blank_zone(&self.raw_mrz) {
+            dg_helpers::print_string_element("MRZ Checksums", &"Not present".to_string());
+            return;
+        }
         dg_helpers::print_string_element_as_name("Name of Holder", &self.name_of_holder);
         dg_helpers::print_string_element("Document Number", &self.document_number);
         dg_helpers::print_string_element(
@@ -68,6 +72,10 @@ impl types::TD3Mrz {
             "Issuing State",
             &dg_helpers::format_country_code(&self.issuing_state),
         );
+        if types::is_blank_zone(&self.raw_mrz) {
+            dg_helpers::print_string_element("MRZ Checksums", &"Not present".to_string());
+            return;
+        }
         dg_helpers::print_string_element_as_name("Name of Holder", &self.name_of_holder);
         dg_helpers::print_string_element("Document Number", &self.document_number);
         dg_helpers::print_string_element(
@@ -113,7 +121,15 @@ impl types::EFDG1 {
     #[cfg(feature = "cli")]
     pub fn fancy_print(&self, data_group: &types::DataGroup) {
         dg_helpers::print_section_intro(data_group);
-        self.mrz.fancy_print();
+        for row in types::mrz_rows(&self.raw_mrz) {
+            dg_helpers::print_string_element("MRZ", &row);
+        }
+        match &self.mrz {
+            Some(mrz) => mrz.fancy_print(),
+            None => {
+                dg_helpers::print_string_element("MRZ Contents", &"Could not be parsed".to_string())
+            }
+        }
         info!("");
     }
 }
@@ -146,11 +162,63 @@ pub fn parser(
         warn!("DG1 has no MRZ field (0x5F1F).");
         return None;
     };
-    let mrz_obj = types::MRZ::deserialize(&mrz_text)?;
-    let result = types::EFDG1 { mrz: mrz_obj };
+    let mrz = types::MRZ::deserialize(&mrz_text);
+    if mrz.is_none() {
+        // The length and not the text, which is somebody's personal details.
+        warn!(
+            "Could not parse the MRZ in DG1 ({} characters), showing it as it is.",
+            mrz_text.chars().count()
+        );
+    }
+    let result = types::EFDG1 {
+        raw_mrz: mrz_text,
+        mrz,
+    };
     if print_data {
         #[cfg(feature = "cli")]
         result.fancy_print(data_group);
     }
     return Some(types::ParsedDataGroup::EFDG1(result));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DG1 holding the given zone, parsed. Every length here has to fit in one byte.
+    fn parse(zone: &str) -> types::EFDG1 {
+        let mut data = vec![0x61, zone.len() as u8 + 3, 0x5F, 0x1F, zone.len() as u8];
+        data.extend_from_slice(zone.as_bytes());
+        let data_group = types::DATA_GROUPS
+            .iter()
+            .find(|data_group| data_group.name == "EF.DG1")
+            .unwrap();
+        match parser(&data, data_group, false) {
+            Some(types::ParsedDataGroup::EFDG1(dg1)) => dg1,
+            other => panic!("expected a DG1, got {:?}", other),
+        }
+    }
+
+    /// A zone that does not parse is still what the chip said.
+    #[test]
+    fn keeps_a_zone_it_cannot_parse() {
+        // A document number that says it continues and does not, a TD2, and nonsense.
+        for zone in [
+            format!("{:<<90}", "I<UTO123456789"),
+            format!("{:<<72}", "I<UTOMUSTERMANN<<ERIKA"),
+            "NOT AN MRZ".to_string(),
+        ] {
+            let dg1 = parse(&zone);
+            assert!(dg1.mrz.is_none());
+            assert_eq!(dg1.raw_mrz, zone);
+        }
+    }
+
+    #[test]
+    fn parses_a_zone_with_only_a_code_and_a_state() {
+        let zone = format!("{:<<90}", "UBD");
+        let dg1 = parse(&zone);
+        assert_eq!(dg1.raw_mrz, zone);
+        assert!(dg1.mrz.unwrap().is_blank());
+    }
 }

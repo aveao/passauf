@@ -138,6 +138,21 @@ class WireFormatTest {
         assertEquals(null, passaufJson.decodeFromString<DocumentDetails>("{}").displayName)
     }
 
+    /** A card that carries no name is not the same as a name that was not read. */
+    @Test
+    fun `the heading says whether the chip has a name at all`() {
+        fun heading(json: String) = passaufJson.decodeFromString<DocumentDetails>(json).heading
+
+        assertEquals("ERIKA", heading("""{"mrzFormat":"TD1 (~ID Card)","givenNames":"ERIKA"}"""))
+        assertEquals(
+            "No holder name on chip",
+            heading("""{"mrzFormat":"TD1 (~ID Card)","surname":"","givenNames":""}"""),
+        )
+        // DG1 was not read, or was and could not be parsed.
+        assertEquals("Unknown holder", heading("{}"))
+        assertEquals("Unknown holder", heading("""{"mrzRaw":"NOT AN MRZ"}"""))
+    }
+
     /** A read that failed before it got anywhere still has to decode. */
     @Test
     fun `a failure report decodes`() {

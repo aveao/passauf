@@ -463,6 +463,10 @@ fn document(read: &DocumentRead) -> DocumentReport {
 
     if let Some(mrz) = read.mrz() {
         fill_from_mrz(&mut document, mrz);
+    } else if let Some(ParsedDataGroup::EFDG1(dg1)) =
+        read.file("EF.DG1").and_then(|file| file.parsed.as_ref())
+    {
+        document.mrz_raw = Some(dg1.raw_mrz.clone());
     }
 
     if let Some(ParsedDataGroup::EFDG11(dg11)) =
@@ -541,21 +545,26 @@ fn fill_from_mrz(document: &mut DocumentReport, mrz: &types::MRZ) {
     document.mrz_raw = Some(raw.clone());
     // Passing false keeps the check off the log; it has already run once with
     // the CLI's warnings during parsing.
-    document.mrz_checksums_valid =
-        Some(mrz.validate_check_digits(false).iter().all(|valid| *valid));
+    // A blank zone has no check digits to be right or wrong.
+    document.mrz_checksums_valid = Some(mrz)
+        .filter(|mrz| !mrz.is_blank())
+        .map(|mrz| mrz.validate_check_digits(false).iter().all(|valid| *valid));
     document.document_code = Some(document_code.clone());
     document.document_type = Some(dg_helpers::parse_mrz_document_code(
         document_code,
         issuing_state,
     ));
-    document.document_number = Some(document_number.clone());
+    document.document_number = Some(document_number.clone()).filter(|text| !text.is_empty());
     document.issuing_state = Some(dg_helpers::format_country_code(issuing_state));
-    document.nationality = Some(dg_helpers::format_country_code(nationality));
+    document.nationality =
+        Some(dg_helpers::format_country_code(nationality)).filter(|text| !text.is_empty());
     document.surname = Some(surname.trim().to_string());
     document.given_names = Some(given_names.trim().to_string());
-    document.sex = Some(dg_helpers::parse_mrz_sex(sex));
+    // A filler here means unspecified, unless the whole zone is filler and it means nothing.
+    document.sex = Some(dg_helpers::parse_mrz_sex(sex)).filter(|_| !mrz.is_blank());
     // A date that is not one (8501<<, or a 00 for an unknown day) is passed on as
-    // written, which the app shows as it stands rather than as a wrong date.
+    // written, which the app shows as it stands rather than as a wrong date. One that is
+    // filler throughout was never filled in, and is left out.
     document.date_of_birth =
         iso_date_from_mrz(date_of_birth, DateKind::Past).or_else(|| raw_date(date_of_birth));
     document.date_of_expiry =
@@ -701,7 +710,9 @@ fn mrz_details(mrz: &types::MRZ) -> Vec<Detail> {
         .collect();
     details.push(Detail::new(
         "Check digits",
-        if failed.is_empty() {
+        if mrz.is_blank() {
+            "Not present".to_string()
+        } else if failed.is_empty() {
             format!("All {} valid", valid.len())
         } else {
             format!("Wrong: {}", failed.join(", "))
@@ -787,10 +798,14 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
             details.extend(signer_details(&security_object.signer));
         }
         ParsedDataGroup::EFDG1(dg1) => {
-            // The zone laid out in the rows it is printed as rather than as one run of
-            // characters, so it can be read against the document in someone's hand.
-            details.push(Detail::new("MRZ", dg1.mrz.rows().join("\n")));
-            details.extend(mrz_details(&dg1.mrz));
+            // The zone laid out in rows rather than as one run of characters, so it can be
+            // read against the document in someone's hand, if that has it printed. Shown
+            // whether or not it parsed: it is what the chip said either way.
+            details.push(Detail::new("MRZ", types::mrz_rows(&dg1.raw_mrz).join("\n")));
+            match &dg1.mrz {
+                Some(mrz) => details.extend(mrz_details(mrz)),
+                None => details.push(Detail::new("Contents", "Could not be parsed")),
+            }
         }
         ParsedDataGroup::EFDG2_3_4(biometrics) => {
             for (index, biometric) in biometrics.biometrics.iter().enumerate() {
@@ -908,9 +923,9 @@ fn iso_date_from_mrz(date: &String, kind: DateKind) -> Option<String> {
     return Some(format!("{:04}-{:02}-{:02}", year, month, day));
 }
 
-/// A date field as written, when it is not one passauf can read.
+/// A date field as written, when it is not one passauf can read but does say something.
 fn raw_date(date: &String) -> Option<String> {
-    return Some(date.clone()).filter(|date| !date.is_empty());
+    return Some(date.clone()).filter(|date| !date.trim_matches('<').is_empty());
 }
 
 /// YYYYMMDD from a data group as YYYY-MM-DD, or as written when it is not a date.
@@ -1255,6 +1270,49 @@ mod tests {
         assert_eq!(row("Check digits"), Some("All 5 valid".to_string()));
         // The zone itself is not one of these rows; the caller adds it above them.
         assert_eq!(row("MRZ"), None);
+    }
+
+    /// Germany's eID card for EU citizens, whose DG1 names the card and stops there.
+    #[test]
+    fn a_blank_zone_shows_what_it_says_and_nothing_it_does_not() {
+        let raw_mrz = format!("{:<<90}", "UBD");
+        let mrz = types::MRZ::deserialize(&raw_mrz).unwrap();
+        let mut document = DocumentReport::default();
+        fill_from_mrz(&mut document, &mrz);
+        assert_eq!(document.mrz_checksums_valid, None);
+        assert_eq!(document.document_number, None);
+        assert_eq!(document.sex, None);
+
+        let rows = details(&ParsedDataGroup::EFDG1(types::EFDG1 {
+            raw_mrz,
+            mrz: Some(mrz),
+        }));
+        let filler = "<".repeat(30);
+        let first = format!("{:<<30}", "UBD");
+        let zone = [first.as_str(), filler.as_str(), filler.as_str()].join("\n");
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.label.as_str(), row.value.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("MRZ", zone.as_str()),
+                ("Format", "TD1 (~ID Card)"),
+                ("Document code", "UB"),
+                ("Document type", "eID Card for EU Citizens"),
+                ("Issuing state", "Germany (D)"),
+                ("Check digits", "Not present"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_zone_that_did_not_parse_is_shown_anyway() {
+        let rows = details(&ParsedDataGroup::EFDG1(types::EFDG1 {
+            raw_mrz: "NOT AN MRZ".to_string(),
+            mrz: None,
+        }));
+        assert_eq!(rows[0].value, "NOT AN MRZ");
+        assert_eq!(rows[1].value, "Could not be parsed");
     }
 
     /// EF.SOD hashes the LDS1 data groups and nothing else, so the files outside

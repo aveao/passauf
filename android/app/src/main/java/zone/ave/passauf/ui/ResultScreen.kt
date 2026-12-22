@@ -397,7 +397,7 @@ private fun IdentityCard(
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        document.displayName ?: "Unknown holder",
+                        document.heading,
                         style = MaterialTheme.typography.titleLarge,
                     )
                     document.documentType?.let {

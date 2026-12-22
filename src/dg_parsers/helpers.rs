@@ -508,6 +508,9 @@ const ISSUER_SPECIFIC_CODES: &[(&str, &str, &str)] = &[
     // never match anything.
     ("D", "PC", "Child Passport"),
     ("D", "PO", "Official Passport"),
+    // UB for Unionsbürger. Not a travel document: its DG1 is this code, the state and
+    // nothing else, and no MRZ is printed on the card.
+    ("D", "UB", "eID Card for EU Citizens"),
     ("DNK", "ID", "ID or Residence Permit Card"),
     ("ESP", "DV", "Travel Document"),
     ("ESP", "IX", "Residence Permit Card"),

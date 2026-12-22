@@ -396,6 +396,16 @@ data class DocumentDetails(
     val displayName: String?
         get() = fullName?.ifBlank { null } ?: mrzName
 
+    /**
+     * What to head the result with, name or not.
+     *
+     * A zone that parsed and holds no name is a card that does not carry one, such as
+     * Germany's eID card for EU citizens. Anything else is a name passauf did not get.
+     */
+    val heading: String
+        get() = displayName
+            ?: if (mrzFormat != null) "No holder name on chip" else "Unknown holder"
+
     /** The holder's name as the machine readable zone spells it, given names first. */
     val mrzName: String?
         get() = listOfNotNull(givenNames, surname)

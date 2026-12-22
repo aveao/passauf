@@ -12,7 +12,10 @@ pub struct EFCom {
 #[derive(Debug)]
 pub struct EFDG1 {
     // ICAO 9303 part 10, edition 8, 4.7.1
-    pub mrz: MRZ,
+    /// The zone as the chip holds it, kept whether or not it could be parsed.
+    pub raw_mrz: String,
+    /// The fields read out of it, when it is a layout and a shape passauf knows.
+    pub mrz: Option<MRZ>,
 }
 
 #[derive(Debug, FromRepr, PartialEq, Clone, Copy)]

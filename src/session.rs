@@ -453,10 +453,10 @@ impl DocumentRead {
         return self.files.iter().find(|file| file.name == name);
     }
 
-    /// The MRZ from DG1, when it was read.
+    /// The MRZ from DG1, when it was read and could be parsed.
     pub fn mrz(&self) -> Option<&types::MRZ> {
         return match self.file("EF.DG1")?.parsed.as_ref()? {
-            ParsedDataGroup::EFDG1(dg1) => Some(&dg1.mrz),
+            ParsedDataGroup::EFDG1(dg1) => dg1.mrz.as_ref(),
             _ => None,
         };
     }

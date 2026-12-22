@@ -22,6 +22,30 @@ fn validate_mrz_field_check_digit(
     return check_digit_valid;
 }
 
+/// Whether everything after the document code and the issuing state is filler.
+///
+/// Both of those sit in the first five characters of every layout.
+pub(crate) fn is_blank_zone(raw: &String) -> bool {
+    return raw.chars().skip(5).all(|character| character == '<');
+}
+
+/// A zone cut into its rows, going by its length alone.
+///
+/// DG1 carries it as one run of characters, which is hard to read and harder to compare
+/// with the document, where it is printed on one at all. This works on text that did not
+/// parse, so a length no layout has comes back as the single row it arrived as.
+pub fn mrz_rows(raw: &String) -> Vec<String> {
+    let characters: Vec<char> = raw.chars().collect();
+    let width = MRZ_LAYOUTS
+        .iter()
+        .find(|(lines, length)| lines * length == characters.len())
+        .map_or(characters.len().max(1), |(_, length)| *length);
+    return characters
+        .chunks(width)
+        .map(|row| row.iter().collect())
+        .collect();
+}
+
 #[derive(Debug)]
 pub enum MRZ {
     TD1(TD1Mrz),
@@ -327,23 +351,17 @@ impl MRZ {
         return implausible;
     }
 
-    /// The zone as the document prints it, one string per row.
+    /// Whether the zone says who issued the document and nothing more.
     ///
-    /// It is stored and hashed as one run of characters, because that is how DG1 carries
-    /// it, but nothing is actually printed that way — a passport has two rows and an
-    /// identity card three, and a reader checking a zone against the document in their
-    /// hand wants the same shape in front of them.
-    pub fn rows(&self) -> Vec<String> {
-        let (raw, width) = match self {
-            Self::TD1(mrz) => (&mrz.raw_mrz, 30),
-            Self::TD3(mrz) => (&mrz.raw_mrz, 44),
+    /// Some cards are not travel documents but carry a DG1 regardless, because the chip's
+    /// layout wants one. Germany's eID card for EU citizens is `UBD` and then fillers all
+    /// the way. Its check digits are absent rather than wrong, and its sex marker is an
+    /// empty field rather than a statement.
+    pub fn is_blank(&self) -> bool {
+        return match self {
+            Self::TD1(mrz) => is_blank_zone(&mrz.raw_mrz),
+            Self::TD3(mrz) => is_blank_zone(&mrz.raw_mrz),
         };
-        return raw
-            .chars()
-            .collect::<Vec<char>>()
-            .chunks(width)
-            .map(|row| row.iter().collect())
-            .collect();
     }
 
     /// What each entry of [`MRZ::validate_check_digits`] is checking, in the same order.
@@ -586,7 +604,10 @@ impl TD1Mrz {
         let mut optional_data_elements_line_1 =
             dg_helpers::remove_mrz_padding(&input[15..30].to_string());
         // Check if this is truncated document number
-        if document_number_check_digit == '<' {
+        // With no number at all there is nothing to have been truncated: the field is blank.
+        let has_document_number =
+            !document_number.is_empty() || !optional_data_elements_line_1.is_empty();
+        if document_number_check_digit == '<' && has_document_number {
             // Find the < separating the rest of document number from optional data elements
             let end_of_doc_number = optional_data_elements_line_1
                 .find('<')
@@ -842,6 +863,43 @@ mod tests {
         .is_err());
     }
 
+    /// What Germany's eID card for EU citizens holds: a code, a state and filler.
+    #[test]
+    fn td1_with_nothing_but_a_code_and_a_state_parses() {
+        let raw = format!("{:<<90}", "UBD");
+        let mrz = MRZ::deserialize(&raw).unwrap();
+        assert!(mrz.is_blank());
+        assert_eq!(mrz.document_code(), "UB");
+        assert_eq!(mrz.issuing_state(), "D");
+        assert_eq!(mrz.document_number(), "");
+
+        // A camera that sees this has misread something. No check digits is not the same
+        // as every check digit passing.
+        assert!(matches!(
+            MRZ::from_recognized_lines(&mrz_rows(&raw)),
+            Err(MrzScanFailure::CheckDigits { .. })
+        ));
+
+        let specimen = MRZ::deserialize(&[TD1_LINE_1, TD1_LINE_2, TD1_LINE_3].concat()).unwrap();
+        assert!(!specimen.is_blank());
+    }
+
+    #[test]
+    fn cuts_rows_by_length() {
+        let widths = |length: usize| -> Vec<usize> {
+            mrz_rows(&"<".repeat(length))
+                .iter()
+                .map(|row| row.len())
+                .collect()
+        };
+        assert_eq!(widths(90), vec![30, 30, 30]);
+        assert_eq!(widths(72), vec![36, 36]);
+        assert_eq!(widths(88), vec![44, 44]);
+        // Not a layout, so not cut. Nothing at all is no rows, and no panic.
+        assert_eq!(widths(50), vec![50]);
+        assert_eq!(widths(0), Vec::<usize>::new());
+    }
+
     /// Fields are cut by byte position, which a multi-byte character would split.
     #[test]
     fn non_ascii_is_not_an_mrz() {
@@ -1010,12 +1068,14 @@ mod tests {
 
     #[test]
     fn a_zone_comes_apart_into_the_rows_it_is_printed_as() {
-        let td3 = MRZ::from_recognized_lines(&lines(&[TD3_LINE_1, TD3_LINE_2])).unwrap();
-        assert_eq!(td3.rows(), vec![TD3_LINE_1, TD3_LINE_2]);
-
-        let td1 =
-            MRZ::from_recognized_lines(&lines(&[TD1_LINE_1, TD1_LINE_2, TD1_LINE_3])).unwrap();
-        assert_eq!(td1.rows(), vec![TD1_LINE_1, TD1_LINE_2, TD1_LINE_3]);
+        assert_eq!(
+            mrz_rows(&[TD3_LINE_1, TD3_LINE_2].concat()),
+            vec![TD3_LINE_1, TD3_LINE_2]
+        );
+        assert_eq!(
+            mrz_rows(&[TD1_LINE_1, TD1_LINE_2, TD1_LINE_3].concat()),
+            vec![TD1_LINE_1, TD1_LINE_2, TD1_LINE_3]
+        );
     }
 
     /// The most informative failure is the one worth showing, and a frame usually
