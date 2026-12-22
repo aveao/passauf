@@ -734,29 +734,6 @@ fn map_integrated(
     };
 }
 
-/// Try PACE, reporting why it could not be attempted when it cannot.
-pub fn try_pace(
-    smartcard: &mut Box<impl Smartcard + ?Sized>,
-    pace_infos: &[&PaceInfo],
-    pace_password: &Password,
-) -> Option<(SecureMessaging, ChipAuthenticationProof)> {
-    let pace_info = match select_pace_info(pace_infos) {
-        Ok(pace_info) => pace_info,
-        Err(error) => {
-            warn!("{}", error);
-            return None;
-        }
-    };
-
-    return match do_pace_authentication(smartcard, &pace_info, pace_password) {
-        Ok(result) => Some(result),
-        Err(error) => {
-            warn!("{}", error);
-            None
-        }
-    };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
