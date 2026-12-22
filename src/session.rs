@@ -1,10 +1,11 @@
-///! Reading a document from end to end.
-///
-/// [`read_document`] runs the whole flow against an already-selected card:
-/// read EF.CardAccess, authenticate with PACE or BAC, select the LDS1 applet,
-/// then read and check every file the document says it has. It reports what it
-/// found rather than printing it, so a caller that isn't a terminal can do
-/// something else with the result.
+//! Reading a document from end to end.
+//!
+//! [`read_document`] runs the whole flow against an already-selected card:
+//! read EF.CardAccess, authenticate with PACE or BAC, select the LDS1 applet,
+//! then read and check every file the document says it has. It reports what it
+//! found rather than printing it, so a caller that isn't a terminal can do
+//! something else with the result.
+
 use simplelog::{error, info, warn};
 use std::fmt;
 use std::path::{Path, PathBuf};

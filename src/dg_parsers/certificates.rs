@@ -1,30 +1,31 @@
-///! The Document Signer certificate and signature in EF.SOD
-///
-/// EF.SOD is a CMS SignedData ([RFC 5652]). Besides the hashes, it carries the
-/// Document Signer's certificate and the Document Signer's signature over the
-/// hashes:
-///
-/// ```text
-/// SignedData ::= SEQUENCE {
-///     version, digestAlgorithms SET, encapContentInfo,
-///     certificates [0] IMPLICIT SET OF Certificate OPTIONAL,
-///     crls         [1] IMPLICIT ... OPTIONAL,
-///     signerInfos  SET OF SignerInfo }
-///
-/// SignerInfo ::= SEQUENCE {
-///     version, sid, digestAlgorithm,
-///     signedAttrs [0] IMPLICIT ... OPTIONAL,
-///     signatureAlgorithm, signature OCTET STRING,
-///     unsignedAttrs [1] IMPLICIT ... OPTIONAL }
-/// ```
-///
-/// The Country Signing CA's certificate is not on the chip; only its name, as
-/// the Document Signer certificate's issuer, and its signature over that
-/// certificate are. The signature's size is what tells how large its key is.
-///
-/// This reads what the certificate and signatures say. It verifies neither,
-/// which is Passive Authentication and needs the CSCA certificates passauf
-/// does not hold.
+//! The Document Signer certificate and signature in EF.SOD
+//!
+//! EF.SOD is a CMS SignedData ([RFC 5652]). Besides the hashes, it carries the
+//! Document Signer's certificate and the Document Signer's signature over the
+//! hashes:
+//!
+//! ```text
+//! SignedData ::= SEQUENCE {
+//!     version, digestAlgorithms SET, encapContentInfo,
+//!     certificates [0] IMPLICIT SET OF Certificate OPTIONAL,
+//!     crls         [1] IMPLICIT ... OPTIONAL,
+//!     signerInfos  SET OF SignerInfo }
+//!
+//! SignerInfo ::= SEQUENCE {
+//!     version, sid, digestAlgorithm,
+//!     signedAttrs [0] IMPLICIT ... OPTIONAL,
+//!     signatureAlgorithm, signature OCTET STRING,
+//!     unsignedAttrs [1] IMPLICIT ... OPTIONAL }
+//! ```
+//!
+//! The Country Signing CA's certificate is not on the chip; only its name, as
+//! the Document Signer certificate's issuer, and its signature over that
+//! certificate are. The signature's size is what tells how large its key is.
+//!
+//! This reads what the certificate and signatures say. It verifies neither,
+//! which is Passive Authentication and needs the CSCA certificates passauf
+//! does not hold.
+
 use iso7816_tlv::ber;
 
 use crate::dg_parsers::public_keys::{

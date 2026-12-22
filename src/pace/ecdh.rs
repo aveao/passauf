@@ -1,12 +1,13 @@
-///! ECDH key agreement and point handling for PACE
-///
-/// PACE runs the same steps over any of the standardized curves, so the work is
-/// written once against [`elliptic_curve::CurveArithmetic`] and made available
-/// per curve through the object-safe [`EcCurveOps`].
-///
-/// Points cross this boundary in the uncompressed SEC1 encoding `04 || X || Y`
-/// that PACE puts on the wire, and scalars as big-endian bytes, which keeps the
-/// trait free of curve-specific types.
+//! ECDH key agreement and point handling for PACE
+//!
+//! PACE runs the same steps over any of the standardized curves, so the work is
+//! written once against [`elliptic_curve::CurveArithmetic`] and made available
+//! per curve through the object-safe [`EcCurveOps`].
+//!
+//! Points cross this boundary in the uncompressed SEC1 encoding `04 || X || Y`
+//! that PACE puts on the wire, and scalars as big-endian bytes, which keeps the
+//! trait free of curve-specific types.
+
 use elliptic_curve::array::Array;
 use elliptic_curve::group::Group;
 use elliptic_curve::ops::Reduce;

@@ -1,23 +1,24 @@
-///! EF.SOD, the Document Security Object (ICAO 9303 p10 section 4.6.2)
-///
-/// EF.SOD is a CMS SignedData whose eContent is an LDSSecurityObject:
-///
-/// ```text
-/// LDSSecurityObject ::= SEQUENCE {
-///     version              LDSSecurityObjectVersion,
-///     hashAlgorithm        DigestAlgorithmIdentifier,
-///     dataGroupHashValues  SEQUENCE OF DataGroupHash,
-///     ldsVersionInfo       LDSVersionInfo OPTIONAL }
-///
-/// DataGroupHash ::= SEQUENCE {
-///     dataGroupNumber      DataGroupNumber,
-///     dataGroupHashValue   OCTET STRING }
-/// ```
-///
-/// Comparing those hashes against the data groups actually read proves the two
-/// agree with each other. It does not prove either is genuine: the signature
-/// over this object is *not* verified, which would need the issuing country's
-/// certificates. See the note in the README about Passive Authentication.
+//! EF.SOD, the Document Security Object (ICAO 9303 p10 section 4.6.2)
+//!
+//! EF.SOD is a CMS SignedData whose eContent is an LDSSecurityObject:
+//!
+//! ```text
+//! LDSSecurityObject ::= SEQUENCE {
+//!     version              LDSSecurityObjectVersion,
+//!     hashAlgorithm        DigestAlgorithmIdentifier,
+//!     dataGroupHashValues  SEQUENCE OF DataGroupHash,
+//!     ldsVersionInfo       LDSVersionInfo OPTIONAL }
+//!
+//! DataGroupHash ::= SEQUENCE {
+//!     dataGroupNumber      DataGroupNumber,
+//!     dataGroupHashValue   OCTET STRING }
+//! ```
+//!
+//! Comparing those hashes against the data groups actually read proves the two
+//! agree with each other. It does not prove either is genuine: the signature
+//! over this object is *not* verified, which would need the issuing country's
+//! certificates. See the note in the README about Passive Authentication.
+
 #[cfg(feature = "cli")]
 use simplelog::info;
 use simplelog::{trace, warn};

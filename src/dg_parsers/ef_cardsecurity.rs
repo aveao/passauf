@@ -1,13 +1,14 @@
-///! EF.CardSecurity (ICAO 9303 p11 section 9.2)
-///
-/// Unlike EF.CardAccess, which is a bare SecurityInfos SET, EF.CardSecurity
-/// wraps the same structure in a CMS SignedData ([RFC 5652]). ICAO 9303 p11
-/// Appendix I reads the chip's Chip Authentication public key from here rather
-/// than DG14, and a document can publish a key here that DG14 never mentions.
-///
-/// The signature is not checked. Doing so is Passive Authentication, which
-/// needs the country signing certificates passauf does not handle yet, so
-/// nothing read out of this file is trustworthy on its own.
+//! EF.CardSecurity (ICAO 9303 p11 section 9.2)
+//!
+//! Unlike EF.CardAccess, which is a bare SecurityInfos SET, EF.CardSecurity
+//! wraps the same structure in a CMS SignedData ([RFC 5652]). ICAO 9303 p11
+//! Appendix I reads the chip's Chip Authentication public key from here rather
+//! than DG14, and a document can publish a key here that DG14 never mentions.
+//!
+//! The signature is not checked. Doing so is Passive Authentication, which
+//! needs the country signing certificates passauf does not handle yet, so
+//! nothing read out of this file is trustworthy on its own.
+
 use iso7816_tlv::ber;
 #[cfg(feature = "cli")]
 use simplelog::info;

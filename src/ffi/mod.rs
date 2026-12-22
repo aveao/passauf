@@ -1,10 +1,11 @@
-///! JNI entry points for the Android app under android/.
-///
-/// The app owns the transport: it holds an `IsoDep` connection to the tag and
-/// hands each APDU to the chip itself. So there is one call here, and it takes
-/// a `Transceiver` to talk through. Everything it learns comes back as JSON,
-/// which keeps the boundary one string wide rather than a Kotlin class per
-/// data group.
+//! JNI entry points for the Android app under android/.
+//!
+//! The app owns the transport: it holds an `IsoDep` connection to the tag and
+//! hands each APDU to the chip itself. So there is one call here, and it takes
+//! a `Transceiver` to talk through. Everything it learns comes back as JSON,
+//! which keeps the boundary one string wide rather than a Kotlin class per
+//! data group.
+
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;

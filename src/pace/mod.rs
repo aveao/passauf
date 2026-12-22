@@ -1,4 +1,5 @@
-///! Password Authenticated Connection Establishment (ICAO 9303 p11 section 4.4)
+//! Password Authenticated Connection Establishment (ICAO 9303 p11 section 4.4)
+
 pub mod dh;
 pub mod domain;
 pub mod ecdh;

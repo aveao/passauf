@@ -1,8 +1,9 @@
-///! Secure messaging session state (ICAO 9303 p11 section 9.8)
-///
-/// BAC only ever uses 3DES, but PACE picks its cipher from the OID the document
-/// offers, so everything the session needs to encrypt, authenticate and count
-/// lives behind one type rather than being threaded around as loose values.
+//! Secure messaging session state (ICAO 9303 p11 section 9.8)
+//!
+//! BAC only ever uses 3DES, but PACE picks its cipher from the OID the document
+//! offers, so everything the session needs to encrypt, authenticate and count
+//! lives behind one type rather than being threaded around as loose values.
+
 use cbc::cipher::BlockCipherEncrypt;
 use cbc::cipher::{inout::block_padding, BlockModeDecrypt, BlockModeEncrypt, KeyInit, KeyIvInit};
 use cmac::{Cmac, Mac};

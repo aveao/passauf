@@ -1,8 +1,9 @@
-///! DH key agreement over the standardized MODP groups for PACE
-///
-/// Values cross this module's boundary as fixed-width big-endian bytes, padded
-/// to the width of the group's prime, which is how PACE encodes them on the
-/// wire.
+//! DH key agreement over the standardized MODP groups for PACE
+//!
+//! Values cross this module's boundary as fixed-width big-endian bytes, padded
+//! to the width of the group's prime, which is how PACE encodes them on the
+//! wire.
+
 use crypto_bigint::modular::{BoxedMontyForm, BoxedMontyParams};
 use crypto_bigint::{BoxedUint, NonZero, Odd, RandomBits, Resize};
 

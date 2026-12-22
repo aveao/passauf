@@ -1,10 +1,11 @@
-///! The JSON a read hands back across the JNI boundary.
-///
-/// This is the app's view of a document, and deliberately a flat one. The
-/// printed details every document has get their own named fields, so the UI can
-/// lay them out properly; everything else becomes label/value rows per file, so
-/// a data group passauf learns to parse tomorrow shows up in the app without
-/// the app changing.
+//! The JSON a read hands back across the JNI boundary.
+//!
+//! This is the app's view of a document, and deliberately a flat one. The
+//! printed details every document has get their own named fields, so the UI can
+//! lay them out properly; everything else becomes label/value rows per file, so
+//! a data group passauf learns to parse tomorrow shows up in the app without
+//! the app changing.
+
 use serde::Serialize;
 
 use crate::dg_parsers::helpers as dg_helpers;

@@ -1,11 +1,12 @@
-///! Public keys and signature algorithms, as X.509 and CMS write them
-///
-/// DG15 holds the Active Authentication key as a bare SubjectPublicKeyInfo,
-/// and EF.SOD carries the Document Signer's certificate and a signature. This
-/// is what reads the algorithm and size out of each, so a document's
-/// cryptography can be listed without anything being verified.
-///
-/// Nothing here checks a signature or trusts a key. It describes them.
+//! Public keys and signature algorithms, as X.509 and CMS write them
+//!
+//! DG15 holds the Active Authentication key as a bare SubjectPublicKeyInfo,
+//! and EF.SOD carries the Document Signer's certificate and a signature. This
+//! is what reads the algorithm and size out of each, so a document's
+//! cryptography can be listed without anything being verified.
+//!
+//! Nothing here checks a signature or trusts a key. It describes them.
+
 use iso7816_tlv::ber;
 
 use crate::dg_parsers::security_infos::{

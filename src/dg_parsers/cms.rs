@@ -1,24 +1,25 @@
-///! Just enough Cryptographic Message Syntax to reach a signed payload
-///
-/// EF.SOD and EF.CardSecurity are both CMS SignedData ([RFC 5652]) wrapping the
-/// structure we actually want:
-///
-/// ```text
-/// ContentInfo ::= SEQUENCE {
-///     contentType OBJECT IDENTIFIER,
-///     content     [0] EXPLICIT SignedData }
-///
-/// SignedData ::= SEQUENCE {
-///     version, digestAlgorithms, encapContentInfo, certificates, crls, signerInfos }
-///
-/// EncapsulatedContentInfo ::= SEQUENCE {
-///     eContentType OBJECT IDENTIFIER,
-///     eContent     [0] EXPLICIT OCTET STRING OPTIONAL }
-/// ```
-///
-/// Nothing here verifies a signature. That is Passive Authentication, which
-/// needs country signing certificates passauf does not handle, so a payload
-/// found through this module is unauthenticated.
+//! Just enough Cryptographic Message Syntax to reach a signed payload
+//!
+//! EF.SOD and EF.CardSecurity are both CMS SignedData ([RFC 5652]) wrapping the
+//! structure we actually want:
+//!
+//! ```text
+//! ContentInfo ::= SEQUENCE {
+//!     contentType OBJECT IDENTIFIER,
+//!     content     [0] EXPLICIT SignedData }
+//!
+//! SignedData ::= SEQUENCE {
+//!     version, digestAlgorithms, encapContentInfo, certificates, crls, signerInfos }
+//!
+//! EncapsulatedContentInfo ::= SEQUENCE {
+//!     eContentType OBJECT IDENTIFIER,
+//!     eContent     [0] EXPLICIT OCTET STRING OPTIONAL }
+//! ```
+//!
+//! Nothing here verifies a signature. That is Passive Authentication, which
+//! needs country signing certificates passauf does not handle, so a payload
+//! found through this module is unauthenticated.
+
 use iso7816_tlv::ber;
 
 use crate::helpers;

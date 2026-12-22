@@ -1,4 +1,5 @@
-///! PACE object identifiers (ICAO 9303 p11 section 9.2.3)
+//! PACE object identifiers (ICAO 9303 p11 section 9.2.3)
+
 use std::fmt;
 
 use crate::secure_messaging::SmAlgorithm;

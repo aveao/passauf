@@ -1,14 +1,15 @@
-///! Shared parsing for the SecurityInfos structure (ICAO 9303 p11 section 9.2)
-///
-/// The same `SecurityInfos ::= SET OF SecurityInfo` turns up in three places:
-/// bare in EF.CardAccess, wrapped in tag 0x6E in DG14, and inside the CMS
-/// eContent of EF.CardSecurity. Only the wrapping differs, so the entry
-/// parsing lives here, as does describing an entry for display, so the CLI and
-/// the app say the same thing about it.
-///
-/// Everything here reads data straight off a document, so nothing may panic on
-/// malformed input: a field of the wrong shape makes the entry unknown rather
-/// than taking the read down.
+//! Shared parsing for the SecurityInfos structure (ICAO 9303 p11 section 9.2)
+//!
+//! The same `SecurityInfos ::= SET OF SecurityInfo` turns up in three places:
+//! bare in EF.CardAccess, wrapped in tag 0x6E in DG14, and inside the CMS
+//! eContent of EF.CardSecurity. Only the wrapping differs, so the entry
+//! parsing lives here, as does describing an entry for display, so the CLI and
+//! the app say the same thing about it.
+//!
+//! Everything here reads data straight off a document, so nothing may panic on
+//! malformed input: a field of the wrong shape makes the entry unknown rather
+//! than taking the read down.
+
 use iso7816_tlv::ber;
 #[cfg(feature = "cli")]
 use simplelog::info;

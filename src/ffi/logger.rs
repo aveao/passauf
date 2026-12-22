@@ -1,14 +1,15 @@
-///! Getting passauf's log somewhere useful on Android.
-///
-/// Two places, in fact: logcat, so a read can be followed with `adb logcat`,
-/// and a per-thread buffer that the JNI call hands back with its report. The
-/// app being a tool for looking at documents, the trace of what was read is
-/// worth showing rather than throwing away.
-///
-/// The two do not get the same lines. The buffer belongs to the app, which
-/// warns about what a detailed log holds and can discard it. Logcat belongs to
-/// the system: other tools and bug reports read it, and nothing the app does
-/// takes a line back out. So logcat stops at [`LOGCAT_LEVEL`].
+//! Getting passauf's log somewhere useful on Android.
+//!
+//! Two places, in fact: logcat, so a read can be followed with `adb logcat`,
+//! and a per-thread buffer that the JNI call hands back with its report. The
+//! app being a tool for looking at documents, the trace of what was read is
+//! worth showing rather than throwing away.
+//!
+//! The two do not get the same lines. The buffer belongs to the app, which
+//! warns about what a detailed log holds and can discard it. Logcat belongs to
+//! the system: other tools and bug reports read it, and nothing the app does
+//! takes a line back out. So logcat stops at [`LOGCAT_LEVEL`].
+
 use std::cell::RefCell;
 use std::panic;
 use std::sync::Once;

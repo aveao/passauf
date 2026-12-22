@@ -1,16 +1,17 @@
-///! What cryptography a document uses, gathered in one list
-///
-/// Each mechanism a document offers sits in a different file: PACE in
-/// EF.CardAccess, Chip Authentication keys in EF.CardSecurity and DG14, Active
-/// Authentication in DG15, the Document Signer and the Country Signing CA in
-/// EF.SOD. This collects the algorithm and key size of each, so a reader can
-/// see at a glance what a document relies on, for example when a class of key
-/// is called into question and they want to know whether their document has
-/// one.
-///
-/// It reports what the document says about itself. Nothing in it is verified:
-/// the keys and certificates are read, not checked, and a forged document can
-/// describe itself however it likes.
+//! What cryptography a document uses, gathered in one list
+//!
+//! Each mechanism a document offers sits in a different file: PACE in
+//! EF.CardAccess, Chip Authentication keys in EF.CardSecurity and DG14, Active
+//! Authentication in DG15, the Document Signer and the Country Signing CA in
+//! EF.SOD. This collects the algorithm and key size of each, so a reader can
+//! see at a glance what a document relies on, for example when a class of key
+//! is called into question and they want to know whether their document has
+//! one.
+//!
+//! It reports what the document says about itself. Nothing in it is verified:
+//! the keys and certificates are read, not checked, and a forged document can
+//! describe itself however it likes.
+
 use crate::dg_parsers::certificates::SodSigner;
 use crate::dg_parsers::public_keys::{describe_public_key, describe_signer_key};
 use crate::dg_parsers::security_infos::{describe_domain_parameters, describe_parameter_id};

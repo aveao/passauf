@@ -1,4 +1,5 @@
-///! PACE password encoding and derivation (ICAO 9303 p11 section 9.7.3)
+//! PACE password encoding and derivation (ICAO 9303 p11 section 9.7.3)
+
 use sha1::{Digest, Sha1};
 use std::fmt;
 

@@ -1,24 +1,25 @@
-///! SecurityInfos (ICAO 9303 p11 section 9.2)
-///
-/// EF.CardAccess, EF.CardSecurity and DG14 all carry a
-/// `SecurityInfos ::= SET OF SecurityInfo`, where each entry is a SEQUENCE
-/// opening with an object identifier that decides how the rest of the entry is
-/// read:
-///
-/// ```text
-/// SecurityInfo ::= SEQUENCE {
-///     protocol     OBJECT IDENTIFIER,
-///     requiredData ANY DEFINED BY protocol,
-///     optionalData ANY DEFINED BY protocol OPTIONAL
-/// }
-/// ```
-///
-/// Every entry ICAO 9303 p11 and TR-03110 define for these files is modelled,
-/// though passauf only acts on PACEInfo and the Chip Authentication public keys.
-/// The rest are read so they can be shown: which algorithms and key sizes a
-/// document relies on is worth knowing even where passauf does not run the
-/// protocol. Anything else is kept as an unrecognized entry rather than being
-/// dropped, so a file can still be displayed in full.
+//! SecurityInfos (ICAO 9303 p11 section 9.2)
+//!
+//! EF.CardAccess, EF.CardSecurity and DG14 all carry a
+//! `SecurityInfos ::= SET OF SecurityInfo`, where each entry is a SEQUENCE
+//! opening with an object identifier that decides how the rest of the entry is
+//! read:
+//!
+//! ```text
+//! SecurityInfo ::= SEQUENCE {
+//!     protocol     OBJECT IDENTIFIER,
+//!     requiredData ANY DEFINED BY protocol,
+//!     optionalData ANY DEFINED BY protocol OPTIONAL
+//! }
+//! ```
+//!
+//! Every entry ICAO 9303 p11 and TR-03110 define for these files is modelled,
+//! though passauf only acts on PACEInfo and the Chip Authentication public keys.
+//! The rest are read so they can be shown: which algorithms and key sizes a
+//! document relies on is worth knowing even where passauf does not run the
+//! protocol. Anything else is kept as an unrecognized entry rather than being
+//! dropped, so a file can still be displayed in full.
+
 use std::fmt;
 
 use crate::pace::domain::EcCurve;

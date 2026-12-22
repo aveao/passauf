@@ -1,9 +1,10 @@
-///! The Integrated Mapping of ICAO 9303 p11 section 4.4.3.3.2
-///
-/// Where the Generic Mapping does a second key exchange to reach a fresh
-/// generator, the Integrated Mapping derives one directly: a pseudo-random
-/// function turns the two nonces into a field element, which is then mapped
-/// onto the group.
+//! The Integrated Mapping of ICAO 9303 p11 section 4.4.3.3.2
+//!
+//! Where the Generic Mapping does a second key exchange to reach a fresh
+//! generator, the Integrated Mapping derives one directly: a pseudo-random
+//! function turns the two nonces into a field element, which is then mapped
+//! onto the group.
+
 use cbc::cipher::{inout::block_padding, BlockModeEncrypt, KeyIvInit};
 use crypto_bigint::modular::{BoxedMontyForm, BoxedMontyParams};
 use crypto_bigint::{BoxedUint, NonZero, Odd, Resize};

@@ -1,4 +1,5 @@
-///! Standardized domain parameters for PACE (ICAO 9303 p11 section 9.5.1)
+//! Standardized domain parameters for PACE (ICAO 9303 p11 section 9.5.1)
+
 use std::fmt;
 
 use crate::pace::oids::Mapping;

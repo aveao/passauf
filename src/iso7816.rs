@@ -1,7 +1,8 @@
+//! ISO 7816 APDU handlers (for ICAO 9303 only)
+
 use iso7816_tlv::ber;
 use simplelog::{debug, error, trace};
 use simplelog::{info, warn};
-///! ISO 7816 APDU handlers (for ICAO 9303 only)
 use std::cmp::min;
 use strum::{FromRepr, IntoStaticStr};
 
