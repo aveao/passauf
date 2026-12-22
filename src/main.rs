@@ -72,7 +72,12 @@ struct CliArgs {
     mrz_lines: Vec<String>,
 
     /// Card Access Number (PACE-only, mutually exclusive with DoB, DoE and Doc Number)
-    #[arg(short = 'c', long = "can", required_unless_present_any=["date_of_birth", "date_of_expiry", "document_number", "mrz_lines"])]
+    #[arg(
+        short = 'c',
+        long = "can",
+        required_unless_present_any = ["date_of_birth", "date_of_expiry", "document_number", "mrz_lines"],
+        conflicts_with_all = ["document_number", "date_of_birth", "date_of_expiry"]
+    )]
     card_access_number: Option<String>,
 
     /// Log level (trace/debug/info/warn/error)
