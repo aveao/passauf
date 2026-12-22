@@ -472,10 +472,6 @@ impl DocumentRead {
     }
 }
 
-/// Read a document from a card that has already been selected.
-///
-/// `progress` is called as the read moves along, for a caller that wants to say
-/// what is happening; pass `&mut |_| {}` to ignore it.
 /// PACE was offered and did not work. With [`ReadOptions::require_pace`] the read stops
 /// here; otherwise it goes on with BAC, and the caller finds the reason among the warnings
 /// rather than only in the log, since the session it gets is not the one the document
@@ -501,6 +497,10 @@ fn pace_failed<T>(
     return Ok(None);
 }
 
+/// Read a document from a card that has already been selected.
+///
+/// `progress` is called as the read moves along, for a caller that wants to say
+/// what is happening; pass `&mut |_| {}` to ignore it.
 pub fn read_document<S>(
     smartcard: &mut Box<S>,
     options: &ReadOptions,
@@ -1070,10 +1070,6 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
     };
 }
 
-/// The data group a dumped file is named after, e.g. "EF_DG1" from "L898902C3-EF_DG1.bin".
-///
-/// Taken from after the last dash rather than by searching for a name inside the string,
-/// because "EF_DG1" is a prefix of "EF_DG11" and the wrong one would win.
 /// The name a file is dumped under: its own name with the characters a filename
 /// cannot carry swapped out. The dot would read as an extension, and the slash in
 /// EF.ATR/INFO as a directory that does not exist, so that dump failed outright.
@@ -1081,6 +1077,10 @@ fn dump_name(name: &str) -> String {
     return name.replace(['.', '/'], "_");
 }
 
+/// The data group a dumped file is named after, e.g. "EF_DG1" from "L898902C3-EF_DG1.bin".
+///
+/// Taken from after the last dash rather than by searching for a name inside the string,
+/// because "EF_DG1" is a prefix of "EF_DG11" and the wrong one would win.
 fn file_stem_names(filename: &str) -> String {
     let stem = filename.rsplit('/').next().unwrap_or(filename);
     let stem = stem.split('.').next().unwrap_or(stem);

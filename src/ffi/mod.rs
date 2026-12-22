@@ -495,7 +495,6 @@ fn read<'local>(
 }
 
 /// Hand one APDU to `IsoDep.transceive` and bring the response back.
-/// Hand one APDU to the tag and wait for its answer.
 ///
 /// Everything here happens inside a local frame, and that is not tidiness. A JNI local
 /// reference lives until the *native method* returns, and reading a document is one
