@@ -479,6 +479,8 @@ fn read<'local>(
         // Nothing here has a terminal to print to.
         print: false,
         require_pace: false,
+        #[cfg(feature = "pace")]
+        terminal: None,
     };
 
     let mut smartcard: Box<dyn crate::smartcard_abstractions::Smartcard> =

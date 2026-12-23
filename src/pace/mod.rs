@@ -13,6 +13,7 @@ use simplelog::{debug, info, trace, warn};
 use std::collections::HashMap;
 
 use crate::helpers;
+use crate::icao9303::DocumentHashAlgorithm;
 use crate::iso7816;
 use crate::pace::domain::{DomainParameter, EcCurve};
 use crate::pace::oids::{KeyAgreement, Mapping, PaceAlgorithm};
@@ -210,6 +211,15 @@ impl Agreement {
         return match self {
             Agreement::Ec { ops, .. } => ops.validate_point(public_key),
             Agreement::Dh(group) => group.validate_public_key(public_key),
+        };
+    }
+
+    /// A public key as Terminal Authentication signs it (ICAO 9303 p11 section 7.1.2):
+    /// the x-coordinate, or for DH the SHA-1 of the public value.
+    pub fn compress(&self, public_key: &[u8]) -> Vec<u8> {
+        return match self {
+            Agreement::Ec { ops, .. } => public_key[1..1 + ops.field_size()].to_vec(),
+            Agreement::Dh(_) => DocumentHashAlgorithm::Sha1.hash(&dh::minimal(public_key.to_vec())),
         };
     }
 
@@ -449,14 +459,30 @@ fn mse_set_at_warning(status_code: u16) -> Option<String> {
     };
 }
 
-/// Run PACE and return the secure messaging session it establishes.
-/// Returns the session, plus a Chip Authentication check to run once DG14 has
-/// been read, when the document used Chip Authentication Mapping.
+/// What PACE established.
+#[derive(Debug)]
+pub struct Established {
+    pub sm: SecureMessaging,
+    /// A Chip Authentication check to run once DG14 has been read, when the document used
+    /// Chip Authentication Mapping.
+    pub proof: ChipAuthenticationProof,
+    /// Our ephemeral key and the chip's, compressed, which Terminal Authentication signs.
+    pub terminal_key: Vec<u8>,
+    pub chip_key: Vec<u8>,
+    /// The certification authorities the chip trusts, when it was asked.
+    pub authorities: Vec<Vec<u8>>,
+}
+
+/// Run PACE and return the session it establishes.
+///
+/// `authorization` is what a reader that will run Terminal Authentication says about
+/// itself, which has the chip name the authorities it trusts.
 pub fn do_pace_authentication(
     smartcard: &mut Box<impl Smartcard + ?Sized>,
     pace_info: &PaceInfo,
     pace_password: &Password,
-) -> Result<(SecureMessaging, ChipAuthenticationProof), PaceError> {
+    authorization: Option<&[u8]>,
+) -> Result<Established, PaceError> {
     let algorithm = pace_info.algorithm;
     let cipher = algorithm.cipher;
     info!("<d>Starting PACE with {}</>", algorithm);
@@ -475,12 +501,27 @@ pub fn do_pace_authentication(
     let agreement = Agreement::new(&parameter);
 
     // Step 0: MSE:Set AT selects the protocol, the password and the parameters.
-    let mut apdu = iso7816::apdu_mse_set_at(
-        &algorithm.to_oid_bytes(),
-        pace_password.reference(),
-        Some(parameter_id),
-    );
-    let (_, status_code) = apdu.exchange(smartcard, false)?;
+    let mut set_at = |authorization: Option<&[u8]>| {
+        let mut apdu = iso7816::apdu_mse_set_at(
+            &algorithm.to_oid_bytes(),
+            pace_password.reference(),
+            Some(parameter_id),
+        );
+        apdu.data.extend(authorization.unwrap_or_default());
+        return apdu.exchange(smartcard, false).map(|(_, status)| status);
+    };
+    let mut status_code = set_at(authorization)?;
+    let accepted = |status_code| {
+        status_code == iso7816::StatusCode::Ok as u16 || mse_set_at_warning(status_code).is_some()
+    };
+    if authorization.is_some() && !accepted(status_code) {
+        // PACE works without it, so a chip that does not know it costs nothing.
+        warn!(
+            "The chip refused the authorization in MSE:Set AT ({:04X}), trying without.",
+            status_code
+        );
+        status_code = set_at(None)?;
+    }
     match mse_set_at_warning(status_code) {
         // Selected all the same, so the protocol goes on. If the password really
         // cannot be used, the chip says so at the step that needs it.
@@ -643,7 +684,17 @@ pub fn do_pace_authentication(
     };
 
     info!("Successfully authenticated!");
-    return Ok((sm, chip_authentication_proof));
+    return Ok(Established {
+        sm,
+        proof: chip_authentication_proof,
+        terminal_key: agreement.compress(&ephemeral_public),
+        chip_key: agreement.compress(&peer_ephemeral_public),
+        // The newest first, and the one before it if the chip still takes that.
+        authorities: [0x87, 0x88]
+            .iter()
+            .filter_map(|tag| response.get(tag).cloned())
+            .collect(),
+    });
 }
 
 /// Take the chip's half of the Chip Authentication Mapping out of its last answer.
@@ -723,6 +774,113 @@ fn map_integrated(
             })
         }
     };
+}
+
+/// The chip's side of PACE, for tests.
+#[cfg(test)]
+pub(crate) mod software_chip {
+    use super::*;
+
+    /// Runs PACE over the parameters it is asked for.
+    pub struct SoftwareChip {
+        can: &'static str,
+        pub algorithm: PaceAlgorithm,
+        /// Answer with a token made with other keys.
+        pub wrong: bool,
+        nonce_s: Vec<u8>,
+        agreement: Option<Agreement>,
+        generator: Vec<u8>,
+        /// The keys, the terminal's public key and the chip's.
+        session: Option<(SecureMessaging, Vec<u8>, Vec<u8>)>,
+        /// Whether the terminal's token was right, which is where the session starts.
+        pub finished: bool,
+    }
+
+    impl SoftwareChip {
+        pub fn new(can: &'static str, algorithm: PaceAlgorithm) -> SoftwareChip {
+            return SoftwareChip {
+                can,
+                algorithm,
+                wrong: false,
+                nonce_s: vec![0xE7; algorithm.cipher.key_length().next_multiple_of(16)],
+                agreement: None,
+                generator: vec![],
+                session: None,
+                finished: false,
+            };
+        }
+
+        /// The session PACE set up, and the chip's key, compressed.
+        pub fn take_session(&mut self) -> (SecureMessaging, Vec<u8>) {
+            let (sm, _, chip_public) = self.session.take().unwrap();
+            let compressed = self.agreement.as_ref().unwrap().compress(&chip_public);
+            return (sm, compressed);
+        }
+
+        /// Carry out one command. The answer still needs its 7C around it.
+        pub fn execute(&mut self, header: &[u8], data: &[u8]) -> Vec<u8> {
+            let algorithm = self.algorithm;
+            let cipher = algorithm.cipher;
+            if header[1] == 0x22 {
+                for tlv in helpers::parse_tlvs(data) {
+                    if helpers::get_tlv_tag(&tlv) == 0x84 {
+                        let id = helpers::get_tlv_value_bytes(&tlv)[0];
+                        self.agreement = Some(Agreement::new(
+                            &domain::from_parameter_id(id.into()).unwrap(),
+                        ));
+                    }
+                }
+                return vec![];
+            }
+            let agreement: &Agreement = self.agreement.as_ref().unwrap();
+            let outer = ber::Tlv::parse(data).0.unwrap();
+            let Some(request) = helpers::get_tlv_constructed_value(&outer).first().cloned() else {
+                let kpi = Password::Can(self.can.to_string()).derive_kpi(cipher);
+                let encrypted = mapping::cbc_encrypt(cipher, &kpi, &self.nonce_s);
+                return encode_tlv(TAG_ENCRYPTED_NONCE, encrypted);
+            };
+            let received = helpers::get_tlv_value_bytes(&request);
+            return match helpers::get_tlv_tag(&request) {
+                TAG_MAPPING_DATA_OUT if algorithm.mapping == Mapping::Integrated => {
+                    self.generator =
+                        map_integrated(agreement, cipher, &self.nonce_s, &received).unwrap();
+                    encode_tlv(TAG_MAPPING_DATA_IN, vec![])
+                }
+                TAG_MAPPING_DATA_OUT => {
+                    let (secret, public) = agreement
+                        .generate_keypair(&agreement.standard_generator())
+                        .unwrap();
+                    self.generator = agreement
+                        .map_generic(&self.nonce_s, &secret, &received)
+                        .unwrap();
+                    encode_tlv(TAG_MAPPING_DATA_IN, public)
+                }
+                TAG_EPHEMERAL_PUBLIC_KEY_OUT => {
+                    let (secret, public) = agreement.generate_keypair(&self.generator).unwrap();
+                    let shared = agreement.shared_secret(&secret, &received).unwrap();
+                    let sm = SecureMessaging::new(
+                        cipher,
+                        kdf(cipher, &shared, 1),
+                        kdf(cipher, &shared, if self.wrong { 1 } else { 2 }),
+                    );
+                    self.session = Some((sm, received, public.clone()));
+                    encode_tlv(TAG_EPHEMERAL_PUBLIC_KEY_IN, public)
+                }
+                TAG_AUTHENTICATION_TOKEN_OUT => {
+                    let (sm, terminal_public, chip_public) = self.session.as_ref().unwrap();
+                    let token = |key: &[u8]| {
+                        sm.mac_with_internal_padding(&authentication_token_input(
+                            &algorithm, agreement, key,
+                        ))
+                    };
+                    assert!(self.wrong || received == token(chip_public));
+                    self.finished = true;
+                    encode_tlv(TAG_AUTHENTICATION_TOKEN_IN, token(terminal_public))
+                }
+                tag => panic!("Unexpected object {:02X}", tag),
+            };
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1132,8 +1290,7 @@ mod tests {
         );
     }
 
-    /// A chip that runs PACE over the parameters it is asked for. `wrong` answers with a
-    /// token made with other keys.
+    /// `wrong` answers with a token made with other keys.
     ///
     /// Like a real one it never sends more than Le allows, and says 6700 instead.
     fn software_chip(
@@ -1141,74 +1298,12 @@ mod tests {
         algorithm: PaceAlgorithm,
         wrong: bool,
     ) -> Box<dyn Smartcard> {
-        let cipher = algorithm.cipher;
-        let nonce_s = vec![0xE7; cipher.key_length().next_multiple_of(16)];
-        let mut agreement = None;
-        let mut generator = vec![];
-        let mut session = None;
-        let mut execute = move |header: &[u8], data: &[u8]| {
-            if header[1] == 0x22 {
-                let mut position = 0;
-                while position < data.len() {
-                    let tlv = ber::Tlv::parse(&data[position..]).0.unwrap();
-                    if helpers::get_tlv_tag(&tlv) == 0x84 {
-                        let id = helpers::get_tlv_value_bytes(&tlv)[0];
-                        agreement = Some(Agreement::new(
-                            &domain::from_parameter_id(id.into()).unwrap(),
-                        ));
-                    }
-                    position += tlv.to_vec().len();
-                }
-                return vec![];
-            }
-            let agreement: &Agreement = agreement.as_ref().unwrap();
-            let outer = ber::Tlv::parse(data).0.unwrap();
-            let Some(request) = helpers::get_tlv_constructed_value(&outer).first().cloned() else {
-                let kpi = Password::Can(can.to_string()).derive_kpi(cipher);
-                let encrypted = mapping::cbc_encrypt(cipher, &kpi, &nonce_s);
-                return encode_tlv(TAG_ENCRYPTED_NONCE, encrypted);
-            };
-            let received = helpers::get_tlv_value_bytes(&request);
-            return match helpers::get_tlv_tag(&request) {
-                TAG_MAPPING_DATA_OUT if algorithm.mapping == Mapping::Integrated => {
-                    generator = map_integrated(agreement, cipher, &nonce_s, &received).unwrap();
-                    encode_tlv(TAG_MAPPING_DATA_IN, vec![])
-                }
-                TAG_MAPPING_DATA_OUT => {
-                    let (secret, public) = agreement
-                        .generate_keypair(&agreement.standard_generator())
-                        .unwrap();
-                    generator = agreement.map_generic(&nonce_s, &secret, &received).unwrap();
-                    encode_tlv(TAG_MAPPING_DATA_IN, public)
-                }
-                TAG_EPHEMERAL_PUBLIC_KEY_OUT => {
-                    let (secret, public) = agreement.generate_keypair(&generator).unwrap();
-                    let shared = agreement.shared_secret(&secret, &received).unwrap();
-                    let sm = SecureMessaging::new(
-                        cipher,
-                        kdf(cipher, &shared, 1),
-                        kdf(cipher, &shared, if wrong { 1 } else { 2 }),
-                    );
-                    session = Some((sm, received, public.clone()));
-                    encode_tlv(TAG_EPHEMERAL_PUBLIC_KEY_IN, public)
-                }
-                TAG_AUTHENTICATION_TOKEN_OUT => {
-                    let (sm, terminal_public, chip_public) = session.as_ref().unwrap();
-                    let token = |key: &[u8]| {
-                        sm.mac_with_internal_padding(&authentication_token_input(
-                            &algorithm, agreement, key,
-                        ))
-                    };
-                    assert!(wrong || received == token(chip_public));
-                    encode_tlv(TAG_AUTHENTICATION_TOKEN_IN, token(terminal_public))
-                }
-                tag => panic!("Unexpected object {:02X}", tag),
-            };
-        };
+        let mut chip = software_chip::SoftwareChip::new(can, algorithm);
+        chip.wrong = wrong;
         return Box::new(crate::smartcard_abstractions::CallbackSmartcard::new(
             move |apdu: &[u8]| {
                 let (header, data, le) = crate::test_document::parse_apdu(apdu);
-                let mut answer = execute(&header, &data);
+                let mut answer = chip.execute(&header, &data);
                 if header[1] == 0x86 {
                     answer = helpers::encode_ber(&[0x7C], &answer);
                 }
@@ -1249,7 +1344,7 @@ mod tests {
             let run = |wrong| {
                 let mut chip = software_chip("123456", info.algorithm, wrong);
                 let password = Password::Can("123456".to_string());
-                return do_pace_authentication(&mut chip, &info, &password).map(|_| ());
+                return do_pace_authentication(&mut chip, &info, &password, None).map(|_| ());
             };
             let result = run(false);
             assert!(
@@ -1276,6 +1371,7 @@ mod tests {
             &mut smartcard,
             &pace_info(0x02, 0x02, Some(13)),
             &Password::Can("123456".to_string()),
+            None,
         );
         assert!(matches!(
             result,
@@ -1302,6 +1398,7 @@ mod tests {
             &mut smartcard,
             &pace_info(0x02, 0x02, Some(13)),
             &Password::Can("123456".to_string()),
+            None,
         );
         drop(smartcard);
         assert!(matches!(result, Err(PaceError::Protocol(_))));
@@ -1331,6 +1428,7 @@ mod tests {
                 &mut smartcard,
                 &pace_info(0x02, 0x02, Some(13)),
                 &Password::Can("123456".to_string()),
+                None,
             );
             drop(smartcard);
             assert!(matches!(result, Err(PaceError::Exchange(_))));

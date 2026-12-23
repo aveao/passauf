@@ -115,7 +115,7 @@ pub fn parser(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::helpers::encode_ber;
 
@@ -149,7 +149,7 @@ mod tests {
 
     /// Wrap SecurityInfos the way a CMS SignedData does, nesting deeply enough
     /// that the search has to recurse.
-    fn wrap_in_signed_data(security_infos: Vec<u8>) -> Vec<u8> {
+    pub(crate) fn wrap_in_signed_data(security_infos: Vec<u8>) -> Vec<u8> {
         // encapContentInfo: eContentType OID, then [0] holding the OCTET STRING.
         let e_content = encode_ber(&[0x04], &security_infos);
         let encap_content_info = encode_ber(

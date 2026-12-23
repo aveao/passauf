@@ -438,7 +438,7 @@ impl TerminalCredentials {
                 }
             }
         }
-        let key = PrivateKey::parse(key).map_err(|error| format!("of the key: {}", error))?;
+        let key = PrivateKey::parse(key).map_err(|error| format!("of the key ({})", error))?;
         let terminal = certificates
             .iter()
             .position(|certificate| {

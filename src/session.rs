@@ -15,7 +15,11 @@ use crate::iso7816;
 use crate::pace::ChipAuthenticationProof;
 use crate::secure_messaging::SecureMessaging;
 use crate::smartcard_abstractions::Smartcard;
+#[cfg(feature = "pace")]
+use crate::terminal_authentication::{self, SessionBinding, TerminalCredentials};
 use crate::types::{self, DataGroupEnum, ParsedDataGroup};
+#[cfg(feature = "pace")]
+use crate::types::{SecurityInfo, SecurityInfoContent};
 use crate::{helpers, icao9303, lds2};
 
 /// What the reader knows about the document, which is what unlocks it.
@@ -76,6 +80,11 @@ pub struct ReadOptions {
     /// since BAC is what a reader without PACE would do anyway; a caller that wants to
     /// know a document refused PACE, rather than find it in the warnings, turns it on.
     pub require_pace: bool,
+    /// Certificates and a key to run Terminal Authentication with, for the files only
+    /// some readers may have. This can change what the chip accepts for good: see
+    /// [`crate::terminal_authentication`].
+    #[cfg(feature = "pace")]
+    pub terminal: Option<TerminalCredentials>,
 }
 
 impl Default for ReadOptions {
@@ -87,6 +96,8 @@ impl Default for ReadOptions {
             file_prefix: "document".to_string(),
             print: false,
             require_pace: false,
+            #[cfg(feature = "pace")]
+            terminal: None,
         };
     }
 }
@@ -371,6 +382,18 @@ pub enum ActiveAuthentication {
     Incomplete,
 }
 
+/// What Terminal Authentication came to: the reader proving to the chip that it may read
+/// restricted files. It says nothing about the document.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TerminalAuthentication {
+    /// There were no certificates to run it with.
+    NotAttempted,
+    /// The chip accepted this terminal.
+    Passed { terminal: String },
+    /// It was not run or the chip refused. The warnings say why.
+    Incomplete,
+}
+
 /// What holding a file's contents against EF.SOD established.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HashCheck {
@@ -510,6 +533,7 @@ pub struct DocumentRead {
     pub authentication: Option<Authentication>,
     pub chip_authentication: ChipAuthentication,
     pub active_authentication: ActiveAuthentication,
+    pub terminal_authentication: TerminalAuthentication,
     /// Every file that was attempted, in the order they were read.
     pub files: Vec<FileRead>,
     pub integrity: Integrity,
@@ -665,6 +689,10 @@ where
     // authenticates against the applet, so that path selects it first.
     progress(Progress::Authenticating);
 
+    // What Terminal Authentication signs later on.
+    #[cfg(feature = "pace")]
+    let mut session_keys = SessionBinding::default();
+
     #[cfg(feature = "pace")]
     let pace_result = match (pace_available, &parsed_card_access) {
         (true, Some(parsed_card_access)) => {
@@ -672,9 +700,22 @@ where
             match crate::pace::select_pace_info(parsed_card_access.pace_infos().as_slice()) {
                 Ok(pace_info) => {
                     let algorithm = pace_info.algorithm.to_string();
-                    match crate::pace::do_pace_authentication(smartcard, &pace_info, &pace_password)
-                    {
-                        Ok((sm, proof)) => Some((sm, proof, algorithm)),
+                    let authorization = options
+                        .terminal
+                        .as_ref()
+                        .map(|_| terminal_authentication::inspection_system_authorization());
+                    match crate::pace::do_pace_authentication(
+                        smartcard,
+                        &pace_info,
+                        &pace_password,
+                        authorization.as_deref(),
+                    ) {
+                        Ok(established) => {
+                            session_keys.chip_identifier = established.chip_key;
+                            session_keys.terminal_key = Some(established.terminal_key);
+                            session_keys.authorities = established.authorities;
+                            Some((established.sm, established.proof, algorithm))
+                        }
                         // BAC would only find the same card not answering.
                         Err(crate::pace::PaceError::Exchange(error)) => return Err(error.into()),
                         // The chip refused the password. BAC derives its key from the
@@ -806,6 +847,11 @@ where
                     ))
                 }
             };
+            #[cfg(feature = "pace")]
+            {
+                let number = icao9303::pad_document_number(&document_number.to_uppercase());
+                session_keys.chip_identifier = icao9303::append_check_digit(&number).into_bytes();
+            }
             (sm, Authentication::Bac)
         }
     };
@@ -884,8 +930,14 @@ where
         );
     }
 
-    // Read everything under the LDS1 applet that the document says is there.
-    let to_read: Vec<_> = types::DATA_GROUPS
+    // Read everything under the LDS1 applet that the document says is there. What needs
+    // Terminal Authentication waits until that has run, if it is going to.
+    #[cfg(feature = "pace")]
+    let waits = |dg_info: &types::DataGroup| dg_info.eac_only && options.terminal.is_some();
+    #[cfg(not(feature = "pace"))]
+    let waits = |_: &types::DataGroup| false;
+    #[cfg_attr(not(feature = "pace"), allow(unused_variables))]
+    let (to_wait, to_read): (Vec<_>, Vec<_>) = types::DATA_GROUPS
         .iter()
         .filter(|dg_info| {
             dg_info.name != "EF.COM"
@@ -895,7 +947,7 @@ where
                 && (!dg_info.is_binary || options.read_binary_files)
                 && listed_tags.contains(&dg_info.tag)
         })
-        .collect();
+        .partition(|dg_info| waits(dg_info));
     let total = to_read.len();
     for (index, dg_info) in to_read.into_iter().enumerate() {
         let count = FileCount {
@@ -998,25 +1050,153 @@ where
     // the connection over this costs nothing.
     #[cfg_attr(not(feature = "pace"), allow(unused_mut))]
     let mut active_authentication = ActiveAuthentication::NotAttempted;
+    #[cfg_attr(not(feature = "pace"), allow(unused_mut))]
+    let mut terminal_authentication = TerminalAuthentication::NotAttempted;
     #[cfg(feature = "pace")]
     {
         // There whenever the document lists it, whether or not reading it worked.
         let listed = |name: &str| files.iter().any(|file| file.name == name);
+        let (lists_dg14, lists_dg15) = (listed("EF.DG14"), listed("EF.DG15"));
         let mut session = SessionAfter::Up;
-        if chip_authentication == ChipAuthentication::NotAttempted && listed("EF.DG14") {
+        let mapping_offered = parsed_card_access.as_ref().is_some_and(|card_access| {
+            card_access.pace_infos().iter().any(|pace_info| {
+                pace_info.algorithm.mapping == crate::pace::oids::Mapping::ChipAuthentication
+            })
+        });
+        // Ours from PACE only counts for Terminal Authentication if the chip proved itself
+        // with the mapping.
+        if !matches!(chip_authentication, ChipAuthentication::Passed { .. }) {
+            session_keys.terminal_key = None;
+        }
+
+        // The LDS2 applications need it run in the master file. The rights it gives there
+        // hold in every application.
+        if let Some(credentials) = options.terminal.as_ref().filter(|_| {
+            authentication != Authentication::Bac
+                && offers_terminal_authentication(
+                    &files,
+                    mapping_offered,
+                    session_keys.terminal_key.is_some(),
+                )
+        }) {
             progress(Progress::CheckingChip);
-            let mapping_offered = parsed_card_access.as_ref().is_some_and(|card_access| {
-                card_access.pace_infos().iter().any(|pace_info| {
-                    pace_info.algorithm.mapping == crate::pace::oids::Mapping::ChipAuthentication
-                })
-            });
-            (chip_authentication, session) =
-                run_chip_authentication(smartcard, &mut sm, &files, mapping_offered, &mut warnings);
+            session = select_application(smartcard, &mut sm, None, &mut warnings);
+            if session == SessionAfter::Up {
+                if chip_authentication == ChipAuthentication::NotAttempted {
+                    let check = run_chip_authentication(
+                        smartcard,
+                        &mut sm,
+                        &files,
+                        KeySource::CardSecurity,
+                        mapping_offered,
+                        &mut warnings,
+                    );
+                    chip_authentication = check.outcome;
+                    session = check.session;
+                    session_keys.terminal_key = check.terminal_key;
+                }
+                if session != SessionAfter::Ended && session_keys.terminal_key.is_some() {
+                    (terminal_authentication, session) = run_terminal_authentication(
+                        smartcard,
+                        &mut sm,
+                        credentials,
+                        &session_keys,
+                        &mut warnings,
+                    );
+                }
+                if session != SessionAfter::Ended {
+                    let aid = Some(icao9303::AID_MRTD_LDS1.as_slice());
+                    session = select_application(smartcard, &mut sm, aid, &mut warnings);
+                }
+            } else if session == SessionAfter::Doubtful {
+                // Only the SELECT was refused, and the passport application is still there.
+                session = SessionAfter::Up;
+            }
+        }
+
+        let unchecked = matches!(
+            chip_authentication,
+            ChipAuthentication::NotAttempted | ChipAuthentication::Incomplete
+        );
+        if unchecked && session != SessionAfter::Ended && lists_dg14 {
+            progress(Progress::CheckingChip);
+            let check = run_chip_authentication(
+                smartcard,
+                &mut sm,
+                &files,
+                KeySource::Dg14,
+                mapping_offered,
+                &mut warnings,
+            );
+            chip_authentication = chip_authentication.strongest(check.outcome);
+            session = check.session;
+            session_keys.terminal_key = check.terminal_key;
+        }
+
+        if let Some(credentials) = &options.terminal {
+            if terminal_authentication == TerminalAuthentication::NotAttempted {
+                (terminal_authentication, session) = authenticate_in_passport_application(
+                    smartcard,
+                    &mut sm,
+                    session,
+                    credentials,
+                    &mut session_keys,
+                    &files,
+                    &mut warnings,
+                );
+            }
+            for dg_info in to_wait {
+                if session == SessionAfter::Ended {
+                    let warning = format!(
+                        "{} was not read, because the session with the document had ended.",
+                        dg_info.name
+                    );
+                    warn!("{}", warning);
+                    warnings.push(warning);
+                    continue;
+                }
+                let report = &mut |bytes_read, file_length| {
+                    let count = FileCount {
+                        number: total,
+                        total,
+                        bytes_read,
+                        file_length,
+                    };
+                    progress(Progress::ReadingFile(dg_info.name, Some(count)));
+                };
+                let file =
+                    read_one_file_reporting(smartcard, dg_info, options, Some(&mut sm), report);
+                match file {
+                    Ok(mut file) => {
+                        if let (Some(security_object), Some(file_data)) =
+                            (&security_object, &file.data)
+                        {
+                            file.hash = check_data_group_hash(security_object, dg_info, file_data);
+                            integrity.record(dg_info, &file.hash, &mut warnings);
+                        }
+                        // Back among the others, where it would have been.
+                        let next = files.iter().position(|other| {
+                            types::DATA_GROUPS.iter().any(|info| {
+                                info.in_lds1
+                                    && info.name == other.name
+                                    && info.dg_num > dg_info.dg_num
+                            })
+                        });
+                        files.insert(next.unwrap_or(files.len()), file);
+                    }
+                    Err(error) => {
+                        let warning = format!("{} could not be read. {}", dg_info.name, error);
+                        warn!("{}", warning);
+                        warnings.push(warning);
+                        session = SessionAfter::Ended;
+                    }
+                }
+            }
         }
         // Whatever the other established: it is another key and another protocol. It goes
         // second because a long signature is the likelier of the two to be more than the
         // reader can carry.
-        if listed("EF.DG15") {
+        if lists_dg15 {
             progress(Progress::CheckingChip);
             active_authentication =
                 run_active_authentication(smartcard, &mut sm, session, &files, &mut warnings);
@@ -1045,6 +1225,7 @@ where
         authentication: Some(authentication),
         chip_authentication,
         active_authentication,
+        terminal_authentication,
         files,
         integrity,
         card_access_check,
@@ -1194,6 +1375,7 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
         authentication: None,
         chip_authentication: ChipAuthentication::NotAttempted,
         active_authentication: ActiveAuthentication::NotAttempted,
+        terminal_authentication: TerminalAuthentication::NotAttempted,
         files: reads,
         integrity,
         card_access_check,
@@ -1464,7 +1646,222 @@ enum SessionAfter {
     Ended,
 }
 
-/// Run Chip Authentication on its own, with the key in DG14.
+/// The file whose key Chip Authentication runs with, which goes with the application that
+/// is selected.
+#[cfg(feature = "pace")]
+#[derive(Clone, Copy, PartialEq)]
+enum KeySource {
+    /// In the passport application.
+    Dg14,
+    /// In the master file.
+    CardSecurity,
+}
+
+#[cfg(feature = "pace")]
+impl KeySource {
+    fn name(&self) -> &'static str {
+        return match self {
+            KeySource::Dg14 => "DG14",
+            KeySource::CardSecurity => "EF.CardSecurity",
+        };
+    }
+
+    fn file_id(&self) -> u16 {
+        return data_group(match self {
+            KeySource::Dg14 => DataGroupEnum::EFDg14,
+            KeySource::CardSecurity => DataGroupEnum::EFCardSecurity,
+        })
+        .file_id;
+    }
+}
+
+/// What a run of Chip Authentication came to.
+#[cfg(feature = "pace")]
+struct ChipCheck {
+    outcome: ChipAuthentication,
+    session: SessionAfter,
+    /// Our key, for Terminal Authentication to sign. None unless it passed.
+    terminal_key: Option<Vec<u8>>,
+}
+
+/// The entries of EF.CardSecurity, when it was read.
+#[cfg(feature = "pace")]
+fn card_security_infos(files: &[FileRead]) -> Option<&[SecurityInfo]> {
+    return files.iter().find_map(|file| match &file.parsed {
+        Some(ParsedDataGroup::EFCardSecurity(parsed)) => Some(parsed.security_infos.as_slice()),
+        _ => None,
+    });
+}
+
+/// Whether Terminal Authentication can be run in the master file: EF.CardSecurity has it,
+/// and the chip has proved itself or can do so there (ICAO 9303 p11 section 9.2.10).
+#[cfg(feature = "pace")]
+fn offers_terminal_authentication(
+    files: &[FileRead],
+    mapping_offered: bool,
+    chip_proved: bool,
+) -> bool {
+    use crate::chip_authentication::{offer, Offer};
+
+    let Some(security_infos) = card_security_infos(files) else {
+        return false;
+    };
+    let listed = security_infos.iter().any(|entry| {
+        matches!(
+            entry.content,
+            SecurityInfoContent::TerminalAuthentication(_)
+        )
+    });
+    return listed
+        && (chip_proved || matches!(offer(security_infos, mapping_offered), Offer::Usable(_)));
+}
+
+/// Select an application, or without an identifier the master file. Never an error, as
+/// what goes wrong here takes nothing away from what has been read.
+///
+/// Doubtful is a refusal, after which the application before is still selected.
+#[cfg(feature = "pace")]
+fn select_application<S>(
+    smartcard: &mut Box<S>,
+    sm: &mut SecureMessaging,
+    identifier: Option<&[u8]>,
+    warnings: &mut Vec<String>,
+) -> SessionAfter
+where
+    S: Smartcard + ?Sized,
+{
+    let mut select = match identifier {
+        Some(identifier) => iso7816::apdu_select_file_by_name(identifier.to_vec()),
+        None => iso7816::apdu_select_master_file(),
+    };
+    let warning = match select.secure_exchange(smartcard, false, Some(sm)) {
+        Ok((_, status)) if status == iso7816::StatusCode::Ok as u16 => return SessionAfter::Up,
+        Ok((_, status)) => {
+            let warning = format!(
+                "The document refused to select {} ({:04X}, {}).",
+                match identifier {
+                    Some(_) => "the passport application",
+                    None => "its master file, where Terminal Authentication would have been run",
+                },
+                status,
+                iso7816::status_text(status)
+            );
+            (warning, SessionAfter::Doubtful)
+        }
+        Err(error) => (error.to_string(), SessionAfter::Ended),
+    };
+    warn!("{}", warning.0);
+    warnings.push(warning.0);
+    return warning.1;
+}
+
+/// Run Terminal Authentication where the passport data is, with the authorities EF.CVCA
+/// names if PACE did not name any.
+#[cfg(feature = "pace")]
+fn authenticate_in_passport_application<S>(
+    smartcard: &mut Box<S>,
+    sm: &mut SecureMessaging,
+    session: SessionAfter,
+    credentials: &TerminalCredentials,
+    session_keys: &mut SessionBinding,
+    files: &[FileRead],
+    warnings: &mut Vec<String>,
+) -> (TerminalAuthentication, SessionAfter)
+where
+    S: Smartcard + ?Sized,
+{
+    if session == SessionAfter::Ended {
+        let warning = "Terminal Authentication was not run, because the session with the \
+                       document had ended."
+            .to_string();
+        warn!("{}", warning);
+        warnings.push(warning);
+        return (TerminalAuthentication::Incomplete, session);
+    }
+    if session_keys.authorities.is_empty() && session_keys.terminal_key.is_some() {
+        let file_id = files.iter().find_map(|file| match &file.parsed {
+            Some(ParsedDataGroup::EFDG14(dg14)) => {
+                dg14.security_infos
+                    .iter()
+                    .find_map(|entry| match &entry.content {
+                        SecurityInfoContent::TerminalAuthentication(info) => info.ef_cvca.clone(),
+                        _ => None,
+                    })
+            }
+            _ => None,
+        });
+        match terminal_authentication::read_trusted_authorities(smartcard, sm, file_id.as_deref()) {
+            Ok(authorities) => session_keys.authorities = authorities,
+            Err(error) => {
+                let warning = format!("Terminal Authentication was cut short. {}", error);
+                warn!("{}", warning);
+                warnings.push(warning);
+                return (TerminalAuthentication::Incomplete, SessionAfter::Ended);
+            }
+        }
+    }
+    return run_terminal_authentication(smartcard, sm, credentials, session_keys, warnings);
+}
+
+/// Show the chip that this reader may have its restricted files.
+///
+/// Never an error, for the same reason as [`run_chip_authentication`].
+#[cfg(feature = "pace")]
+fn run_terminal_authentication<S>(
+    smartcard: &mut Box<S>,
+    sm: &mut SecureMessaging,
+    credentials: &TerminalCredentials,
+    session_keys: &SessionBinding,
+    warnings: &mut Vec<String>,
+) -> (TerminalAuthentication, SessionAfter)
+where
+    S: Smartcard + ?Sized,
+{
+    use crate::terminal_authentication::Failure;
+
+    let terminal = credentials.terminal().holder();
+    info!("<d>Starting Terminal Authentication</>");
+    let (warning, session) =
+        match terminal_authentication::run(smartcard, sm, credentials, session_keys) {
+            Ok(()) => {
+                info!(
+                    "<green>Terminal Authentication passed</> (the chip accepted {}).",
+                    helpers::for_terminal(&terminal)
+                );
+                return (
+                    TerminalAuthentication::Passed { terminal },
+                    SessionAfter::Up,
+                );
+            }
+            Err(Failure::Unsuitable(reason)) => (
+                format!("Terminal Authentication was not run, because {}.", reason),
+                SessionAfter::Up,
+            ),
+            Err(Failure::Refused { step, status }) => (
+                format!(
+                    "Terminal Authentication did not succeed: the chip refused {} ({:04X}, {}).",
+                    step,
+                    status,
+                    iso7816::status_text(status)
+                ),
+                if sm.refused_in_the_clear {
+                    SessionAfter::Doubtful
+                } else {
+                    SessionAfter::Up
+                },
+            ),
+            Err(Failure::Interrupted(error)) => (
+                format!("Terminal Authentication was cut short. {}", error),
+                SessionAfter::Ended,
+            ),
+        };
+    // Names in certificates are whatever the certificates say.
+    warn!("{}", helpers::for_terminal(&warning));
+    warnings.push(warning);
+    return (TerminalAuthentication::Incomplete, session);
+}
+
+/// Run Chip Authentication on its own.
 ///
 /// Never an error: by now the document has been read, and what goes wrong here takes
 /// nothing away from that. Also returns what became of the session.
@@ -1473,9 +1870,10 @@ fn run_chip_authentication<S>(
     smartcard: &mut Box<S>,
     sm: &mut SecureMessaging,
     files: &[FileRead],
+    source: KeySource,
     mapping_offered: bool,
     warnings: &mut Vec<String>,
-) -> (ChipAuthentication, SessionAfter)
+) -> ChipCheck
 where
     S: Smartcard + ?Sized,
 {
@@ -1486,47 +1884,58 @@ where
         warnings.push(warning);
     };
 
-    let dg14 = files
-        .iter()
-        .find_map(|file| match (&file.parsed, file.name) {
-            (Some(ParsedDataGroup::EFDG14(dg14)), _) => Some((dg14, &file.hash)),
-            _ => None,
-        });
-    let Some((dg14, hash)) = dg14 else {
-        warn_that(
-            "The document lists DG14 but it could not be read, so any Chip Authentication it \
-             supports was not run."
-                .to_string(),
-        );
-        return (ChipAuthentication::Incomplete, SessionAfter::Up);
+    let without_key = |outcome, session| ChipCheck {
+        outcome,
+        session,
+        terminal_key: None,
     };
-    let variant = match chip_authentication::offer(&dg14.security_infos, mapping_offered) {
-        Offer::None => return (ChipAuthentication::NotAttempted, SessionAfter::Up),
+
+    let found = match source {
+        KeySource::Dg14 => files.iter().find_map(|file| match &file.parsed {
+            Some(ParsedDataGroup::EFDG14(dg14)) => {
+                Some((dg14.security_infos.as_slice(), Some(&file.hash)))
+            }
+            _ => None,
+        }),
+        // Signed on its own, so EF.SOD has no hash for it.
+        KeySource::CardSecurity => card_security_infos(files).map(|infos| (infos, None)),
+    };
+    let Some((security_infos, hash)) = found else {
+        warn_that(format!(
+            "The document lists {} but it could not be read, so any Chip Authentication it \
+             supports was not run.",
+            source.name()
+        ));
+        return without_key(ChipAuthentication::Incomplete, SessionAfter::Up);
+    };
+    let variant = match chip_authentication::offer(security_infos, mapping_offered) {
+        Offer::None => return without_key(ChipAuthentication::NotAttempted, SessionAfter::Up),
         Offer::Unsupported(reason) => {
             warn_that(format!(
                 "The document supports Chip Authentication, but {}, so it was not run.",
                 reason
             ));
-            return (ChipAuthentication::Incomplete, SessionAfter::Up);
+            return without_key(ChipAuthentication::Incomplete, SessionAfter::Up);
         }
         Offer::Usable(variant) => variant,
     };
     // As with CAM: a key nobody vouches for is one a forged chip could have put there.
-    if *hash != HashCheck::Matches {
+    if let Some(hash) = hash.filter(|hash| **hash != HashCheck::Matches) {
         warn_that(format!(
             "{}, so Chip Authentication was not run with its key and the chip could not be \
              checked.",
-            not_vouched_for("DG14", hash)
+            not_vouched_for(source.name(), hash)
         ));
-        return (ChipAuthentication::Incomplete, SessionAfter::Up);
+        return without_key(ChipAuthentication::Incomplete, SessionAfter::Up);
     }
 
     info!("<d>Starting Chip Authentication</>");
-    match chip_authentication::run(smartcard, sm, &variant) {
-        Ok(()) => {
+    match chip_authentication::run(smartcard, sm, &variant, source.file_id()) {
+        Ok(terminal_key) => {
             info!(
                 "<green>Chip Authentication passed</> (the chip holds the private key for its \
-                 DG14 key, {}).",
+                 {} key, {}).",
+                source.name(),
                 variant.group
             );
             info!(
@@ -1535,10 +1944,14 @@ where
             );
             let passed = ChipAuthentication::Passed {
                 method: ChipAuthenticationMethod::Standalone,
-                source: "DG14".to_string(),
+                source: source.name().to_string(),
                 curve: variant.group.to_string(),
             };
-            return (passed, SessionAfter::Up);
+            return ChipCheck {
+                outcome: passed,
+                session: SessionAfter::Up,
+                terminal_key: Some(terminal_key),
+            };
         }
         Err(Failure::NotProven(reason)) => {
             warn_that(format!(
@@ -1548,7 +1961,7 @@ where
             let failed = ChipAuthentication::Failed {
                 method: ChipAuthenticationMethod::Standalone,
             };
-            return (failed, SessionAfter::Ended);
+            return without_key(failed, SessionAfter::Ended);
         }
         Err(Failure::Refused(status)) => {
             warn_that(format!(
@@ -1563,7 +1976,7 @@ where
             } else {
                 SessionAfter::Up
             };
-            return (ChipAuthentication::Incomplete, session);
+            return without_key(ChipAuthentication::Incomplete, session);
         }
         Err(Failure::Interrupted(error)) => {
             let mut warning = format!(
@@ -1576,7 +1989,7 @@ where
                 );
             }
             warn_that(warning);
-            return (ChipAuthentication::Incomplete, SessionAfter::Ended);
+            return without_key(ChipAuthentication::Incomplete, SessionAfter::Ended);
         }
     }
 }
@@ -1633,7 +2046,7 @@ where
     if session == SessionAfter::Ended {
         return incomplete(
             "Active Authentication was not run, because the session with the document ended \
-             during Chip Authentication."
+             before it."
                 .to_string(),
         );
     }
@@ -1669,7 +2082,7 @@ where
         Err(Failure::Refused(status)) if session == SessionAfter::Doubtful => {
             return incomplete(format!(
                 "Active Authentication could not be run ({:04X}, {}). The session with the \
-                 document had probably ended when the chip refused Chip Authentication.",
+                 document had probably ended when the chip refused an earlier step.",
                 status,
                 iso7816::status_text(status)
             ))
@@ -2702,10 +3115,13 @@ mod chip_check_tests {
     use crate::helpers::encode_ber;
     use crate::icao9303::DocumentHashAlgorithm;
     use crate::pace::domain::EcCurve;
+    use crate::pace::oids::PaceAlgorithm;
+    use crate::pace::software_chip::SoftwareChip;
     use crate::test_document::{
         chip_authentication_info, chip_authentication_key, dg14, dh_chip_authentication_info,
         dh_chip_authentication_key, dh_explicit, dh_key_pair_in, dh_standardized, key_pair,
-        ChipKey, Document, DATE_OF_BIRTH, DATE_OF_EXPIRY, DOCUMENT_NUMBER, RFC3526_2048_PRIME,
+        ChipKey, Document, Issuer, DATE_OF_BIRTH, DATE_OF_EXPIRY, DOCUMENT_NUMBER,
+        RFC3526_2048_PRIME,
     };
     use crate::types::ef_cardaccess::DhParameters;
 
@@ -3105,6 +3521,199 @@ mod chip_check_tests {
                 "{:?}",
                 read.warnings
             );
+        }
+    }
+
+    const FINGERPRINTS: [u8; 4] = [0x63, 0x02, 0xAB, 0xCD];
+
+    /// An issuer, and options with a terminal it lets read everything.
+    fn issuer_and_terminal() -> (Issuer, ReadOptions) {
+        let (root, verifier, terminal) = (
+            Issuer::new("UTCVCA00001"),
+            Issuer::new("UTDV00001"),
+            Issuer::new("UTIS00001"),
+        );
+        let certificates = [
+            verifier.certify(&terminal, 0x03),
+            root.certify(&verifier, 0x83),
+        ];
+        let options = ReadOptions {
+            read_binary_files: true,
+            terminal: Some(TerminalCredentials::new(&certificates, &terminal.key_file()).unwrap()),
+            ..options()
+        };
+        return (root, options);
+    }
+
+    /// A document with fingerprints that only terminals `root` vouches for may have.
+    fn with_fingerprints(root: &Issuer) -> Document {
+        let (secret, public) = key_pair(EcCurve::BrainpoolP256r1);
+        let mut document = Document::with_data_groups(&[
+            (3, FINGERPRINTS.to_vec()),
+            (
+                14,
+                dg14(&[
+                    chip_authentication_info(AES_128, None),
+                    chip_authentication_key(BRAINPOOL_P256, &public, None),
+                ]),
+            ),
+        ]);
+        document.chip_key = Some(ChipKey {
+            group: Group::Ec(EcCurve::BrainpoolP256r1),
+            secret,
+            knows_set_kat: false,
+        });
+        document
+            .trusted
+            .insert(root.name.as_bytes().to_vec(), root.public.clone());
+        // EF.CVCA
+        let mut authorities = encode_ber(&[0x42], root.name.as_bytes());
+        authorities.resize(36, 0);
+        document.files.insert(0x011C, authorities);
+        return document;
+    }
+
+    /// The same, opened with PACE, and with a signed copy of its key in the master file.
+    fn with_master_file(root: &Issuer) -> Document {
+        let mut document = with_fingerprints(root);
+        // id-PACE-ECDH-GM-AES-CBC-CMAC-128, version 2, BrainpoolP256r1
+        let oid = [4, 0, 0x7F, 0, 7, 2, 2, 4, 2, 2];
+        let pace = [encode_ber(&[0x06], &oid), vec![2, 1, 2, 2, 1, 13]].concat();
+        let pace = encode_ber(&[0x30], &pace);
+        document
+            .other_files
+            .insert((0, 0x011C), encode_ber(&[0x31], &pace));
+        // id-TA
+        let terminal_oid = [4, 0, 0x7F, 0, 7, 2, 2, 2];
+        let terminal = [encode_ber(&[0x06], &terminal_oid), vec![2, 1, 2]].concat();
+        let terminal = encode_ber(&[0x30], &terminal);
+        let dg14 = helpers::parse_tlv(&document.files[&0x010E]).unwrap();
+        let chip = helpers::get_tlv_constructed_value(&dg14)[0].clone();
+        let infos = [helpers::get_tlv_value_bytes(&chip), terminal, pace].concat();
+        document.other_files.insert(
+            (0, 0x011D),
+            crate::dg_parsers::ef_cardsecurity::tests::wrap_in_signed_data(encode_ber(
+                &[0x31],
+                &infos,
+            )),
+        );
+        document.pace = Some(SoftwareChip::new(
+            "123456",
+            PaceAlgorithm::from_oid_bytes(&oid).unwrap(),
+        ));
+        return document;
+    }
+
+    fn read_with(document: Document, options: &ReadOptions) -> (DocumentRead, Document) {
+        let (mut card, document) = document.present();
+        let read = read_document(&mut card, options, &mut |_| {}).unwrap();
+        drop(card);
+        let document = std::rc::Rc::try_unwrap(document).ok().unwrap().into_inner();
+        return (read, document);
+    }
+
+    fn accepted() -> TerminalAuthentication {
+        return TerminalAuthentication::Passed {
+            terminal: "UTIS00001".to_string(),
+        };
+    }
+
+    #[test]
+    fn a_terminal_the_chip_accepts_reads_the_fingerprints() {
+        let (root, options) = issuer_and_terminal();
+        let (read, document) = read_with(with_fingerprints(&root), &options);
+        assert_eq!(
+            read.terminal_authentication,
+            accepted(),
+            "{:?}",
+            read.warnings
+        );
+        assert!(document.terminal_accepted);
+        let fingerprints = read.file("EF.DG3").unwrap();
+        assert_eq!(fingerprints.data.as_deref(), Some(&FINGERPRINTS[..]));
+        assert_eq!(fingerprints.hash, HashCheck::Matches);
+        assert_eq!(read.integrity.checked, [14, 3]);
+        // Read last, and listed where it belongs.
+        let names: Vec<&str> = read.files.iter().map(|file| file.name).collect();
+        assert_eq!(names[names.len() - 2..], ["EF.DG3", "EF.DG14"]);
+    }
+
+    #[test]
+    fn nothing_is_shown_to_the_chip_without_certificates() {
+        let (root, mut options) = issuer_and_terminal();
+        options.terminal = None;
+        let (read, document) = read_with(with_fingerprints(&root), &options);
+        assert_eq!(
+            read.terminal_authentication,
+            TerminalAuthentication::NotAttempted
+        );
+        assert!(!read.file("EF.DG3").unwrap().present());
+        assert!(!document.instructions().contains(&0x2A));
+    }
+
+    /// What goes wrong costs the restricted files and nothing else.
+    #[test]
+    fn a_terminal_the_chip_does_not_accept_still_reads_the_rest() {
+        let (root, options) = issuer_and_terminal();
+        let other = Issuer::new("UTCVCA00002");
+        // The name fits and the key does not.
+        let impostor = Issuer::new("UTCVCA00001");
+        let mut copy = with_fingerprints(&root);
+        copy.chip_key.as_mut().unwrap().secret = key_pair(EcCurve::BrainpoolP256r1).0;
+        let mut taken_away = with_fingerprints(&root);
+        taken_away.vanishes_at = Some(0x2A);
+        for (document, reason) in [
+            (with_fingerprints(&other), "trusts UTCVCA00002"),
+            (
+                with_fingerprints(&impostor),
+                "refused the certificate of UTDV00001 (6300",
+            ),
+            (copy, "session with the document had ended"),
+            (taken_away, "Terminal Authentication was cut short"),
+        ] {
+            let (read, document) = read_with(document, &options);
+            assert_eq!(
+                read.terminal_authentication,
+                TerminalAuthentication::Incomplete
+            );
+            assert!(
+                read.warnings.iter().any(|w| w.contains(reason)),
+                "{:?}",
+                read.warnings
+            );
+            assert!(!document.terminal_accepted);
+            assert!(read.file("EF.DG3").map_or(true, |file| !file.present()));
+            assert!(read.file("EF.DG14").unwrap().present());
+        }
+    }
+
+    /// LDS2 needs it there, and the rights last into the passport application.
+    #[test]
+    fn terminal_authentication_runs_in_the_master_file() {
+        let (root, mut options) = issuer_and_terminal();
+        options.access_key = AccessKey::Can("123456".to_string());
+        for refuses_master_file in [false, true] {
+            let mut document = with_master_file(&root);
+            document.refuses_master_file = refuses_master_file;
+            // Only PACE can say what the chip trusts.
+            document.files.remove(&0x011C);
+            let (read, _) = read_with(document, &options);
+            assert_eq!(
+                read.terminal_authentication,
+                accepted(),
+                "{:?}",
+                read.warnings
+            );
+            assert!(read.file("EF.DG3").unwrap().present());
+            let ChipAuthentication::Passed { source, .. } = &read.chip_authentication else {
+                panic!("{:?}", read.chip_authentication);
+            };
+            let expected = if refuses_master_file {
+                "DG14"
+            } else {
+                "EF.CardSecurity"
+            };
+            assert_eq!(source, expected);
         }
     }
 }

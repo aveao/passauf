@@ -5,9 +5,11 @@ use std::process::ExitCode;
 
 use passauf::session::{
     self, AccessKey, ActiveAuthentication, Authentication, ChipAuthentication, ReadOptions,
-    SessionError,
+    SessionError, TerminalAuthentication,
 };
 use passauf::smartcard_abstractions::ReaderInterface;
+#[cfg(feature = "pace")]
+use passauf::terminal_authentication::TerminalCredentials;
 use passauf::types::MRZ;
 
 #[derive(Parser, Debug)]
@@ -84,6 +86,33 @@ struct CliArgs {
     )]
     card_access_number: Option<String>,
 
+    /// A certificate for Terminal Authentication, which fingerprints, irises and LDS2 need
+    ///
+    /// Give the flag once for each file. They have to lead from a key the chip trusts to the
+    /// terminal's own certificate, and only the document's issuer can give those out. Files
+    /// with fingerprints and irises are only read with --export.
+    ///
+    /// Careful: showing a chip valid certificates can change it for good. It may move its
+    /// idea of today's date forward, after which it refuses certificates that have run out by
+    /// then, and it may replace the key it trusts.
+    #[cfg(feature = "pace")]
+    #[arg(
+        long = "terminal-cert",
+        value_name = "PATH",
+        action = clap::ArgAction::Append,
+        requires = "terminal_key"
+    )]
+    terminal_certificates: Vec<PathBuf>,
+
+    /// The private key of the terminal's certificate, unencrypted, as PEM or DER
+    #[cfg(feature = "pace")]
+    #[arg(
+        long = "terminal-key",
+        value_name = "PATH",
+        requires = "terminal_certificates"
+    )]
+    terminal_key: Option<PathBuf>,
+
     /// Log level (trace/debug/info/warn/error)
     #[arg(long = "level", ignore_case = true, default_value_t = simplelog::LevelFilter::Info)]
     log_level: simplelog::LevelFilter,
@@ -111,6 +140,31 @@ fn parse_date_argument(value: &str) -> Result<String, String> {
 }
 
 impl CliArgs {
+    /// The certificates and the key for Terminal Authentication, if there are any.
+    #[cfg(feature = "pace")]
+    fn terminal(&self) -> Result<Option<TerminalCredentials>, String> {
+        let Some(key) = &self.terminal_key else {
+            return Ok(None);
+        };
+        let read = |path: &PathBuf| {
+            std::fs::read(path)
+                .map_err(|error| format!("Could not read {}: {}", path.display(), error))
+        };
+        let certificates: Vec<Vec<u8>> = self
+            .terminal_certificates
+            .iter()
+            .map(read)
+            .collect::<Result<_, _>>()?;
+        return TerminalCredentials::new(&certificates, &read(key)?)
+            .map(Some)
+            .map_err(|reason| {
+                format!(
+                    "The terminal's certificates and key cannot be used, because {}.",
+                    reason
+                )
+            });
+    }
+
     /// Turn the flags into the one thing that unlocks the document.
     ///
     /// clap has already enforced that exactly one of a CAN, an MRZ, or all three of the
@@ -259,6 +313,25 @@ fn main() -> ExitCode {
         // access_key has already said what was wrong with it.
         None => return ExitCode::FAILURE,
     };
+    #[cfg(feature = "pace")]
+    let terminal = match args.terminal() {
+        Ok(terminal) => terminal,
+        Err(message) => {
+            error!("<red>{}</>", passauf::helpers::for_terminal(&message));
+            return ExitCode::FAILURE;
+        }
+    };
+    #[cfg(feature = "pace")]
+    for certificate in terminal.iter().flat_map(|terminal| terminal.certificates()) {
+        info!(
+            "<d>Certificate for {} ({}), {} to {}, signed by {}</>",
+            passauf::helpers::for_terminal(&certificate.holder()),
+            certificate.role,
+            certificate.valid_from.as_deref().unwrap_or("?"),
+            certificate.valid_until.as_deref().unwrap_or("?"),
+            passauf::helpers::for_terminal(&certificate.authority()),
+        );
+    }
     let options = ReadOptions {
         file_prefix: session::file_prefix_for(&access_key),
         access_key,
@@ -268,6 +341,8 @@ fn main() -> ExitCode {
         dump_path: args.dump_path.clone(),
         print: true,
         require_pace: false,
+        #[cfg(feature = "pace")]
+        terminal,
     };
 
     // Connect to given reader
@@ -325,6 +400,13 @@ fn main() -> ExitCode {
         ActiveAuthentication::Failed => error!("<red>Active Authentication failed.</>"),
         // As above.
         ActiveAuthentication::Incomplete | ActiveAuthentication::NotAttempted => {}
+    }
+
+    if let TerminalAuthentication::Passed { terminal } = &result.terminal_authentication {
+        info!(
+            "<green>Terminal Authentication passed</>: the chip accepted {}.",
+            passauf::helpers::for_terminal(terminal)
+        );
     }
 
     print_integrity_summary(&result.integrity);

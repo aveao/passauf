@@ -908,6 +908,14 @@ pub fn apdu_select_file_by_name(name: Vec<u8>) -> ApduCommand {
     };
 }
 
+/// SELECT the master file, which takes no data (ICAO 9303 p10 section 3.6.1.1)
+pub fn apdu_select_master_file() -> ApduCommand {
+    return ApduCommand {
+        p1: 0x00,
+        ..apdu_select_file_by_name(vec![])
+    };
+}
+
 pub fn apdu_select_file_by_ef(file_id: u16) -> ApduCommand {
     return ApduCommand {
         cla: 0,

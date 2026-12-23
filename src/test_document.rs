@@ -15,6 +15,7 @@ use crate::helpers::{self, encode_ber};
 use crate::icao9303::{self, DocumentHashAlgorithm};
 use crate::pace::domain::EcCurve;
 use crate::pace::ecdh;
+use crate::pace::software_chip::SoftwareChip;
 use crate::secure_messaging::{kdf, padding_method_2_unpad, SecureMessaging, SmAlgorithm};
 use crate::smartcard_abstractions::{CallbackSmartcard, Smartcard};
 use crate::types::{
@@ -38,6 +39,15 @@ pub struct ChipKey {
     pub knows_set_kat: bool,
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Selected {
+    #[default]
+    MasterFile,
+    Passport,
+    /// An LDS2 application, by the last byte of its identifier.
+    Lds2(u8),
+}
+
 #[derive(Default)]
 pub struct Document {
     /// By file ID.
@@ -50,6 +60,24 @@ pub struct Document {
     /// Answer this instruction with an unprotected refusal, and whether the session is
     /// still there afterwards.
     pub refuses_in_the_clear: Option<(u8, bool)>,
+    /// PACE, for a chip that has it.
+    pub pace: Option<SoftwareChip>,
+    /// Files outside the passport application: 0 for the master file, and the last byte of
+    /// an LDS2 application's identifier for one of those.
+    pub other_files: HashMap<(u8, u16), Vec<u8>>,
+    /// The keys Terminal Authentication can start from, by name. Having any restricts the
+    /// fingerprints, the irises and the LDS2 applications.
+    pub trusted: HashMap<Vec<u8>, Vec<u8>>,
+    pub terminal_accepted: bool,
+    /// Refuse to go back to the master file.
+    pub refuses_master_file: bool,
+    selected_application: Selected,
+    authenticated: bool,
+    /// What the terminal's signature has to cover.
+    chip_identifier: Vec<u8>,
+    terminal_key: Vec<u8>,
+    asked_for_authorities: bool,
+    key_reference: Vec<u8>,
     /// Every command received, as its header and its data in the clear.
     pub received: Vec<(Vec<u8>, Vec<u8>)>,
     selected: Option<u16>,
@@ -427,22 +455,44 @@ impl Document {
         self.received.push((header.to_vec(), data.to_vec()));
         const OK: u16 = 0x9000;
         match (header[1], header[2], header[3]) {
-            (0xA4, 0x04, _) => return (vec![], OK),
+            (0xA4, 0x04, _) => {
+                let application = *data.last().unwrap();
+                if data[5] == 0x10 {
+                    self.selected_application = Selected::Passport;
+                } else if self.terminal_accepted {
+                    self.selected_application = Selected::Lds2(application);
+                } else {
+                    return (vec![], 0x6982);
+                }
+                self.selected = None;
+                return (vec![], OK);
+            }
+            (0xA4, _, _) if data.is_empty() => {
+                if self.refuses_master_file {
+                    return (vec![], 0x6A86);
+                }
+                self.selected_application = Selected::MasterFile;
+                return (vec![], OK);
+            }
             (0xA4, _, _) => {
                 let file_id = u16::from_be_bytes([data[0], data[1]]);
                 // The data groups are only there once BAC has been through, while anyone
                 // may read EF.DIR.
-                let open = file_id == 0x2F00;
-                if (!open && self.received.iter().all(|(header, _)| header[1] != 0x82))
-                    || !self.files.contains_key(&file_id)
-                {
+                let open = matches!(file_id, 0x2F00 | 0x011C);
+                if (!open && !self.authenticated) || self.contents(file_id).is_none() {
                     return (vec![], 0x6A82);
+                }
+                let restricted = self.selected_application == Selected::Passport
+                    && !self.trusted.is_empty()
+                    && matches!(file_id, 0x0103 | 0x0104);
+                if restricted && !self.terminal_accepted {
+                    return (vec![], 0x6982);
                 }
                 self.selected = Some(file_id);
                 return (vec![], OK);
             }
             (0xB0, high, low) => {
-                let Some(file) = self.selected.and_then(|id| self.files.get(&id)) else {
+                let Some(file) = self.selected.and_then(|id| self.contents(id)) else {
                     return (vec![], 0x6986);
                 };
                 let start = usize::from(u16::from_be_bytes([high, low])).min(file.len());
@@ -450,7 +500,39 @@ impl Document {
                 return (file[start..(start + wanted).min(file.len())].to_vec(), OK);
             }
             (0x84, _, _) => return (RND_IC.to_vec(), OK),
+            (0x82, _, _) if self.authenticated => return self.prove_terminal(data),
             (0x82, _, _) => return self.external_authenticate(data),
+            (0x22, 0xC1, 0xA4) if self.pace.is_some() => {
+                self.asked_for_authorities = helpers::parse_tlvs(data)
+                    .iter()
+                    .any(|tlv| helpers::get_tlv_tag(tlv) == 0x7F4C);
+                return (self.pace.as_mut().unwrap().execute(header, data), OK);
+            }
+            (0x86, _, _) if self.pace.is_some() && !self.authenticated => {
+                let pace = self.pace.as_mut().unwrap();
+                let mut answer = pace.execute(header, data);
+                if pace.finished {
+                    let (sm, chip_identifier) = pace.take_session();
+                    (self.sm, self.chip_identifier) = (Some(sm), chip_identifier);
+                    self.authenticated = true;
+                    if self.asked_for_authorities {
+                        for name in self.trusted.keys() {
+                            answer.extend(encode_ber(&[0x87], name));
+                        }
+                    }
+                }
+                return (encode_ber(&[0x7C], &answer), OK);
+            }
+            // MSE:Set DST and MSE:Set AT for external authentication
+            (0x22, 0x81, 0xB6 | 0xA4) => {
+                self.key_reference =
+                    helpers::get_tlv_value_bytes(&ber::Tlv::parse(data).0.unwrap());
+                if !self.trusted.contains_key(&self.key_reference) {
+                    return (vec![], 0x6A88);
+                }
+                return (vec![], OK);
+            }
+            (0x2A, 0x00, 0xBE) => return self.verify_certificate(data),
             (0x88, 0x00, 0x00) => match &self.signer {
                 Some(signer) => return (signer(data), OK),
                 None => return (vec![], 0x6D00),
@@ -487,6 +569,58 @@ impl Document {
         }
     }
 
+    /// A file of the application selected. `files` are the passport application's, and
+    /// EF.DIR.
+    fn contents(&self, file_id: u16) -> Option<&Vec<u8>> {
+        match self.selected_application {
+            Selected::Passport => {}
+            Selected::Lds2(application) => return self.other_files.get(&(application, file_id)),
+            Selected::MasterFile => {
+                let contents = self.other_files.get(&(0, file_id));
+                if contents.is_some() || file_id != 0x2F00 {
+                    return contents;
+                }
+            }
+        }
+        return self.files.get(&file_id);
+    }
+
+    /// Check a certificate and take over the key in it. Everything is ECDSA with SHA-256.
+    fn verify_certificate(&mut self, data: &[u8]) -> (Vec<u8>, u16) {
+        let parts = helpers::parse_tlvs(data);
+        let signature = helpers::get_tlv_value_bytes(&parts[1]);
+        let digest = DocumentHashAlgorithm::Sha256.hash(&parts[0].to_vec());
+        let ops = ecdh::ops_for(EcCurve::BrainpoolP256r1);
+        if !ops.verify_ecdsa(&self.trusted[&self.key_reference], &digest, &signature) {
+            return (vec![], 0x6300);
+        }
+        let fields = helpers::get_tlv_constructed_value(&parts[0]);
+        let holder = helpers::get_tlv_by_tag(&fields, 0x5F20).unwrap();
+        let key = helpers::get_tlv_by_tag(&fields, 0x7F49).unwrap();
+        let key = helpers::get_tlv_constructed_value(key);
+        let point = helpers::get_tlv_by_tag(&key, 0x86).unwrap();
+        self.trusted.insert(
+            helpers::get_tlv_value_bytes(holder),
+            helpers::get_tlv_value_bytes(point),
+        );
+        return (vec![], 0x9000);
+    }
+
+    fn prove_terminal(&mut self, signature: &[u8]) -> (Vec<u8>, u16) {
+        // Nothing ties the terminal to the session before Chip Authentication.
+        if self.terminal_key.is_empty() || self.terminal_accepted {
+            return (vec![], 0x6982);
+        }
+        let message = [&self.chip_identifier[..], &RND_IC, &self.terminal_key].concat();
+        let digest = DocumentHashAlgorithm::Sha256.hash(&message);
+        let ops = ecdh::ops_for(EcCurve::BrainpoolP256r1);
+        if !ops.verify_ecdsa(&self.trusted[&self.key_reference], &digest, signature) {
+            return (vec![], 0x6300);
+        }
+        self.terminal_accepted = true;
+        return (vec![], 0x9000);
+    }
+
     fn external_authenticate(&mut self, data: &[u8]) -> (Vec<u8>, u16) {
         // Only the keys are wanted here, and those depend on nothing but the MRZ.
         let (k_enc, k_mac, _, _) = icao9303::calculate_bac_eifd_and_mifd(
@@ -512,6 +646,9 @@ impl Document {
             kdf(SmAlgorithm::Tdes, &seed, 2),
             icao9303::calculate_initial_ssc_bac(&RND_IC, rnd_ifd),
         ));
+        self.authenticated = true;
+        self.chip_identifier =
+            icao9303::append_check_digit(&DOCUMENT_NUMBER.to_string()).into_bytes();
         return ([encrypted, mac].concat(), 0x9000);
     }
 
@@ -521,6 +658,7 @@ impl Document {
         // Section 9.4.1: no leading zeros on a DH key.
         assert!(matches!(key.group, Group::Ec(_)) || ephemeral[0] != 0);
         let shared = agreement.shared_secret(&key.secret, ephemeral).unwrap();
+        self.terminal_key = agreement.compress(ephemeral);
         self.sm = Some(SecureMessaging::new(
             cipher,
             kdf(cipher, &shared, 1),

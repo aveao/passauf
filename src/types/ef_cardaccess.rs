@@ -224,8 +224,8 @@ impl ChipAuthenticationPublicKeyInfo {
 
 /// A TerminalAuthenticationInfo entry (ICAO 9303 p11 section 9.2.8).
 ///
-/// Its presence says the document protects DG3 and DG4 with Extended Access
-/// Control, which passauf does not perform.
+/// Its presence says that the document only gives some of its files, such as DG3 and DG4,
+/// to readers that pass Terminal Authentication.
 #[derive(Debug, Clone)]
 pub struct TerminalAuthenticationInfo {
     pub version: u64,

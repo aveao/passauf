@@ -17,11 +17,8 @@ use crate::pace::oids::KeyAgreement;
 use crate::pace::{dh, Agreement};
 use crate::secure_messaging::{kdf, SecureMessaging, SmAlgorithm};
 use crate::smartcard_abstractions::Smartcard;
-use crate::types::{
-    self,
-    ef_cardaccess::{
-        ChipAuthenticationPublicKeyInfo, DhParameters, SecurityInfo, SecurityInfoContent,
-    },
+use crate::types::ef_cardaccess::{
+    ChipAuthenticationPublicKeyInfo, DhParameters, SecurityInfo, SecurityInfoContent,
 };
 
 /// id-CA, `0.4.0.127.0.7.2.2.3`. The key agreement and the cipher each add an arc.
@@ -258,11 +255,15 @@ fn send(
 ///
 /// On success the session has moved to the new keys, which `sm` then holds. Run this once
 /// everything worth having has been read: a failure can cost the session.
+///
+/// `known_file` is one the chip has under the application selected, to ask for under the
+/// new keys. Returns our key, compressed, for Terminal Authentication to sign.
 pub fn run(
     smartcard: &mut Box<impl Smartcard + ?Sized>,
     sm: &mut SecureMessaging,
     variant: &Variant,
-) -> Result<(), Failure> {
+    known_file: u16,
+) -> Result<Vec<u8>, Failure> {
     let agreement = variant
         .group
         .agreement()
@@ -326,10 +327,7 @@ pub fn run(
 
     // Nothing so far depended on the chip's private key. An answer with a MAC under the
     // new keys does, and a 9000 is only believed when it has one.
-    // DG14 is the one file certain to be there, since the key came out of it.
-    let mut select = iso7816::apdu_select_file_by_ef(
-        types::DATA_GROUPS[types::DataGroupEnum::EFDg14 as usize].file_id,
-    );
+    let mut select = iso7816::apdu_select_file_by_ef(known_file);
     match select.secure_exchange(smartcard, false, Some(&mut new_sm)) {
         Ok((_, status)) if status == iso7816::StatusCode::Ok as u16 => {}
         Ok((_, status)) => {
@@ -347,7 +345,7 @@ pub fn run(
         Err(error) => return Err(Failure::Interrupted(error)),
     }
     *sm = new_sm;
-    return Ok(());
+    return Ok(agreement.compress(&ephemeral_public_key));
 }
 
 #[cfg(test)]
