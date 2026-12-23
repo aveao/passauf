@@ -738,6 +738,18 @@ fn dg11_display_name(dg11: &types::EFDG11) -> Option<String> {
     );
 }
 
+/// A field whose parts the document separates with `<`, such as the lines of an address,
+/// with commas instead.
+fn separated(text: &Option<String>) -> Option<String> {
+    return text.as_ref().map(|text| {
+        text.split('<')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+}
+
 fn personal_details(dg11: &types::EFDG11) -> Vec<Detail> {
     let mut details = vec![];
     details.extend(Detail::optional("Full name", &dg11_full_name(dg11)));
@@ -752,15 +764,21 @@ fn personal_details(dg11: &types::EFDG11) -> Vec<Detail> {
             .as_ref()
             .and_then(date_from_data_group),
     ));
-    details.extend(Detail::optional("Place of birth", &dg11.place_of_birth));
-    details.extend(Detail::optional("Address", &dg11.permanent_address));
+    details.extend(Detail::optional(
+        "Place of birth",
+        &separated(&dg11.place_of_birth),
+    ));
+    details.extend(Detail::optional(
+        "Address",
+        &separated(&dg11.permanent_address),
+    ));
     details.extend(Detail::optional("Telephone", &dg11.telephone));
     details.extend(Detail::optional("Profession", &dg11.profession));
     details.extend(Detail::optional("Title", &dg11.title));
     details.extend(Detail::optional("Personal summary", &dg11.personal_summary));
     details.extend(Detail::optional(
         "Other valid document numbers",
-        &dg11.other_valid_td_numbers,
+        &separated(&dg11.other_valid_td_numbers),
     ));
     details.extend(Detail::optional(
         "Custody information",
@@ -979,7 +997,10 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
                 let date = person.date_recorded.as_ref().and_then(date_from_data_group);
                 details.extend(Detail::optional(&label("name"), &name));
                 details.extend(Detail::optional(&label("telephone"), &person.telephone));
-                details.extend(Detail::optional(&label("address"), &person.address));
+                details.extend(Detail::optional(
+                    &label("address"),
+                    &separated(&person.address),
+                ));
                 details.extend(Detail::optional(&label("recorded on"), &date));
             }
         }
@@ -1097,6 +1118,18 @@ fn iso_date_from_data_group(date: &String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_parts_of_an_address_are_separated_by_commas() {
+        let written = |text: &str| separated(&Some(text.to_string())).unwrap();
+        assert_eq!(
+            written("123 MAPLE RD<ANYTOWN<MN"),
+            "123 MAPLE RD, ANYTOWN, MN"
+        );
+        assert_eq!(written("ZENITH<<UTOPIA<<<"), "ZENITH, UTOPIA");
+        assert_eq!(written("ZENITH"), "ZENITH");
+        assert_eq!(separated(&None), None);
+    }
 
     /// The exact key names the Android app decodes. A rename on this side
     /// without one on that side leaves the app silently reading defaults,
