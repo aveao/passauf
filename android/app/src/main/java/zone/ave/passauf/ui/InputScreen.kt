@@ -44,9 +44,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -229,8 +231,12 @@ private fun CodeField(
     modifier: Modifier = Modifier,
     checkDigit: Char? = null,
     isError: Boolean = false,
-    trailing: @Composable () -> Unit = {},
+    /** What else goes at the end, given a way to type at the end of the field. */
+    trailing: @Composable (type: (String) -> Unit) -> Unit = {},
 ) {
+    // Where the cursor is, which has to follow what the field's own buttons type.
+    var typed by remember { mutableStateOf(TextFieldValue(value)) }
+    val shown = typed.copy(text = value)
     Column {
         Text(
             label,
@@ -241,8 +247,13 @@ private fun CodeField(
                 .clearAndSetSemantics {},
         )
         OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = shown,
+            onValueChange = { latest ->
+                typed = latest
+                if (latest.text != value) {
+                    onValueChange(latest.text)
+                }
+            },
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontFamily = OcrB,
                 fontSize = 18.sp,
@@ -255,7 +266,11 @@ private fun CodeField(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    trailing()
+                    trailing { more ->
+                        val longer = value + more
+                        typed = TextFieldValue(longer, TextRange(longer.length))
+                        onValueChange(longer)
+                    }
                     if (checkDigit != null) {
                         Text(
                             checkDigit.toString(),
@@ -312,8 +327,14 @@ private fun MrzDateField(
         value = value,
         // Not isDigit, which lets through the digits of every other script. Those would
         // go into the key as they are, and the document would refuse it.
-        onValueChange = { typed -> onValueChange(typed.filter { it in '0'..'9' }.take(6)) },
+        onValueChange = { typed ->
+            onValueChange(typed.filter { it in '0'..'9' || (isBirth && it == '<') }.take(6))
+        },
         note = when {
+            // The key is made from what is printed, and 00 makes another one than << does,
+            // with the same check digit.
+            date != null && isBirth && '<' !in value && date.day == null ->
+                "${date.inWords()}. If it is printed with <, type that instead of 0."
             date != null -> date.inWords()
             wrong -> "Not a valid date. Use YYMMDD, with two digits each for year, month and day."
             else -> "YYMMDD"
@@ -324,7 +345,21 @@ private fun MrzDateField(
             keyboardType = KeyboardType.NumberPassword,
             imeAction = ImeAction.Next,
         ),
-        trailing = {
+        trailing = { type ->
+            // The number keyboard does not have one.
+            if (isBirth) {
+                IconButton(onClick = { type("<") }) {
+                    Text(
+                        "<",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = OcrB,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Type <, for a part that is not known"
+                        },
+                    )
+                }
+            }
             IconButton(onClick = { pickerOpen = true }) {
                 Icon(
                     Icons.Outlined.CalendarMonth,
