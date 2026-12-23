@@ -183,6 +183,18 @@ fun ResultScreen(
             item { IdentityCard(document, report.portraits, report) }
         }
 
+        // Straight after what the document says, because it is what to make of it: each
+        // file below carries its own hash result, and this says what all of them
+        // together do and do not establish.
+        if (report.ok) {
+            item { ValidationCard(report) }
+        }
+
+        // Next to the checks, which send people here for the reasons.
+        if (report.warnings.isNotEmpty()) {
+            item { WarningsCard(report.warnings) }
+        }
+
         report.document?.let { document ->
             if (document.personalDetails.isNotEmpty()) {
                 item { DetailsCard("Additional personal details", document.personalDetails) }
@@ -190,18 +202,6 @@ fun ResultScreen(
             if (document.documentDetails.isNotEmpty()) {
                 item { DetailsCard("Additional document details", document.documentDetails) }
             }
-        }
-
-        if (report.warnings.isNotEmpty()) {
-            item { WarningsCard(report.warnings) }
-        }
-
-        // Last thing before the files, because it is what the files add up to: each one
-        // carries its own hash result, and this says what all of them together do and
-        // do not establish. The summary at the top of the identity card covers the same
-        // ground in two lines for anyone not scrolling this far.
-        if (report.ok) {
-            item { ValidationCard(report) }
         }
 
         if (report.cryptography.isNotEmpty()) {
@@ -445,12 +445,6 @@ private fun IdentityCard(
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
 
-            // How the chip was opened, at a glance. The checks card below says
-            // what it means; this is so it can be read without scrolling.
-            DetailRow("Read with", accessSummary(report))
-            DetailRow("Chip Authentication", chipAuthenticationSummary(report))
-            DetailRow("Active Authentication", activeAuthenticationSummary(report))
-
             // Only when the name above came out of DG11, in which case the zone's copy
             // of it is worth having too: it is truncated to fit and transliterated into
             // A-Z, and whether the two agree is the sort of thing someone reading a
@@ -472,6 +466,14 @@ private fun IdentityCard(
                     if (valid) "All valid" else "Mismatches found",
                 )
             }
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+            // How the chip was opened, at a glance. The checks card below says
+            // what it means; this is so it can be read without scrolling.
+            DetailRow("Read with", accessSummary(report))
+            DetailRow("Chip Authentication", chipAuthenticationSummary(report))
+            DetailRow("Active Authentication", activeAuthenticationSummary(report))
         }
     }
 }
@@ -567,7 +569,7 @@ private fun ValidationCard(report: DocumentReport) {
                         ?: if (authentication.paceOffered) {
                             "Basic Access Control, the older scheme, with a session key derived " +
                                 "from the MRZ alone. The document also offers PACE, which could " +
-                                "not be used. The warnings above say why."
+                                "not be used. The warnings below say why."
                         } else {
                             "Basic Access Control, the older scheme. The document offered " +
                                 "nothing better, so the session key is derived from the MRZ alone."
@@ -604,14 +606,14 @@ private fun ValidationCard(report: DocumentReport) {
                     tint = StatusColors.unknown,
                     title = "Chip Authentication incomplete",
                     detail = "There was no usable key to check the chip against. The " +
-                        "warnings above say why.",
+                        "warnings below say why.",
                 )
                 "incomplete" -> CheckRow(
                     icon = Icons.AutoMirrored.Filled.Help,
                     tint = StatusColors.unknown,
                     title = "Chip Authentication incomplete",
                     detail = "The check could not be carried out, so it says nothing about " +
-                        "the chip either way. The warnings above say why.",
+                        "the chip either way. The warnings below say why.",
                 )
                 else -> if (report.authentication == null) {
                     CheckRow(
@@ -778,7 +780,7 @@ private fun ActiveAuthenticationRow(active: ActiveAuthenticationReport?) {
             tint = StatusColors.unknown,
             title = "Active Authentication incomplete",
             detail = "The check could not be carried out, so it says nothing about the chip " +
-                "either way. The warnings above say why.",
+                "either way. The warnings below say why.",
         )
         else -> CheckRow(
             icon = Icons.AutoMirrored.Filled.Help,
