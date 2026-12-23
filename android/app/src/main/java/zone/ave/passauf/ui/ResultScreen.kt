@@ -83,8 +83,15 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
+/** The form's style too, with the month as a word so it cannot be taken for the day. */
 private val LOCAL_DATE: DateTimeFormatter =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+    DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
+
+private val ISO_DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
+
+/** A detail from the library, which writes any date it could read as YYYY-MM-DD. */
+private fun detailText(value: String): String =
+    if (ISO_DATE.matches(value)) formatDate(value) ?: value else value
 
 @Composable
 fun ResultScreen(
@@ -924,7 +931,7 @@ private fun DetailsCard(title: String, details: List<Detail>) {
         Column(Modifier.padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
-            details.forEach { DetailRow(it.label, it.value) }
+            details.forEach { DetailRow(it.label, detailText(it.value)) }
         }
     }
 }
@@ -1023,7 +1030,9 @@ private fun FileRow(
 
         Spacer(Modifier.height(8.dp))
         DetailRow("File ID", file.fileId, monospaceValue = true)
-        file.details.forEach { DetailRow(it.label, it.value, monospaceValue = true) }
+        file.details.forEach {
+            DetailRow(it.label, detailText(it.value), monospaceValue = true)
+        }
 
         if (dumped.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
