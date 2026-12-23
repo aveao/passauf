@@ -1260,12 +1260,15 @@ private fun DetailRow(
         return
     }
 
-    Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
+    // Lined up on the first line of text, since the label is set smaller than the value.
+    Row(Modifier.padding(vertical = 3.dp)) {
         Text(
             label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(140.dp),
+            modifier = Modifier
+                .width(140.dp)
+                .alignByBaseline(),
         )
         // The values one at a time, so that copying one does not take its label along.
         if (failed) {
@@ -1277,7 +1280,11 @@ private fun DetailRow(
             )
             Spacer(Modifier.width(6.dp))
         }
-        SelectionContainer(Modifier.weight(1f)) {
+        SelectionContainer(
+            Modifier
+                .weight(1f)
+                .alignByBaseline()
+        ) {
             Text(
                 value,
                 style = MaterialTheme.typography.bodyMedium,
