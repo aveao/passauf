@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,12 +45,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import zone.ave.passauf.ui.FailureScreen
+import zone.ave.passauf.ui.FileScreen
 import zone.ave.passauf.ui.InputScreen
 import zone.ave.passauf.ui.LicencesScreen
 import zone.ave.passauf.ui.LogScreen
@@ -248,12 +251,16 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     // Somewhere further in than the result: the log, or one file by name. Up here
     // because the bar has to know, and forgotten along with the result.
     var page by rememberSaveable { mutableStateOf<String?>(null) }
+    // The tab and how far down it the result was, for coming back to from there.
+    val results = rememberSaveableStateHolder()
     LaunchedEffect(finished == null) {
         if (finished == null) {
             page = null
+            results.removeState("result")
         }
     }
     val showingLog = finished != null && page == LOG_PAGE
+    val file = finished?.report?.files?.find { it.name == page }
     // Always here, rather than only with a result on screen, so that the picker's answer
     // has somewhere to land when the activity was recreated behind it.
     val export = rememberExporter(
@@ -272,6 +279,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                             settings -> "Settings"
                             scanning -> "Scan with camera"
                             showingLog -> "Log"
+                            file != null -> file.name
                             else -> title(state)
                         },
                     )
@@ -342,6 +350,15 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                             },
                         ) { Icon(Icons.Filled.Save, contentDescription = "Save the log") }
                     }
+                    // The file itself. What was taken out of it can be saved from its page.
+                    file?.takeIf { finished.filesOnDisk }
+                        ?.let { it.dumped - it.images.toSet() }
+                        ?.map(::File)?.firstOrNull { it.exists() }
+                        ?.let { whole ->
+                            IconButton(onClick = { export(PendingExport.One(whole)) }) {
+                                Icon(Icons.Filled.Save, contentDescription = "Save this file")
+                            }
+                        }
                     finished?.takeIf { page == null }?.let { result ->
                         val files = remember(result) {
                             savedFiles(result.report, result.filesOnDisk)
@@ -404,6 +421,11 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             return@Scaffold
         }
 
+        if (file != null) {
+            FileScreen(file, finished.filesOnDisk, onExport = export, modifier = modifier)
+            return@Scaffold
+        }
+
         if (finished != null && !finished.report.ok) {
             FailureScreen(
                 report = finished.report,
@@ -446,14 +468,17 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 onCancel = viewModel::backToForm,
                 modifier = modifier,
             )
-            is ReadState.Finished -> ResultScreen(
-                report = current.report,
-                filesOnDisk = current.filesOnDisk,
-                onDiscardFiles = viewModel::discardFiles,
-                onExport = export,
-                onShowLog = { page = LOG_PAGE },
-                modifier = modifier,
-            )
+            is ReadState.Finished -> results.SaveableStateProvider("result") {
+                ResultScreen(
+                    report = current.report,
+                    filesOnDisk = current.filesOnDisk,
+                    onDiscardFiles = viewModel::discardFiles,
+                    onExport = export,
+                    onOpenFile = { page = it.name },
+                    onShowLog = { page = LOG_PAGE },
+                    modifier = modifier,
+                )
+            }
         }
     }
 }

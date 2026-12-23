@@ -69,6 +69,8 @@ fun GroupRow(
     title: String,
     modifier: Modifier = Modifier,
     note: String? = null,
+    /** Something wrong with what this row is about. */
+    problem: String? = null,
     onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {
         if (onClick != null) {
@@ -95,6 +97,13 @@ fun GroupRow(
                     note,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (problem != null) {
+                Text(
+                    problem,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = StatusColors.bad,
                 )
             }
         }

@@ -9,44 +9,32 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Help
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.util.Locale
@@ -56,122 +44,121 @@ import zone.ave.passauf.FileReport
 import zone.ave.passauf.PassaufNative
 import zone.ave.passauf.PendingExport
 
-/**
- * Every file that was read, a row each, opening to what it says.
- *
- * One card rather than a card per file: there can be a dozen and more, and most people
- * scroll past them.
- */
+/** Every file that was read, each opening a page of its own. */
 @Composable
-fun FilesCard(
-    files: List<FileReport>,
+fun FileList(files: List<FileReport>, onOpen: (FileReport) -> Unit) {
+    Group {
+        files.forEachIndexed { index, file ->
+            if (index > 0) {
+                GroupDivider()
+            }
+            GroupRow(
+                file.name,
+                note = "${file.description} · ${sizeInWords(file.size)}",
+                // Only the trouble. That the rest match is for the checks to say.
+                problem = when (file.hashStatus) {
+                    "mismatch" -> "Does not match its hash"
+                    "notCovered" -> "Has no hash in EF.SOD"
+                    else -> null
+                },
+                onClick = { onOpen(file) },
+            )
+        }
+    }
+}
+
+/** What one file says, the pictures in it, and what can be saved of it. */
+@Composable
+fun FileScreen(
+    file: FileReport,
     filesOnDisk: Boolean,
     onExport: (PendingExport) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp)) {
-            Text("Files", style = MaterialTheme.typography.titleMedium)
-            files.forEachIndexed { index, file ->
-                key(file.name) {
-                    if (index > 0) {
-                        HorizontalDivider()
+    val saved = remember(file, filesOnDisk) { onDisk(file.dumped, filesOnDisk) }
+    // Which of the dumped files are pictures is the library's call, not something to
+    // infer from a file extension here: a face image whose format the document failed to
+    // name is dumped as .image_bin, and guessing by extension hid it.
+    val images = remember(file, filesOnDisk) { onDisk(file.images, filesOnDisk) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = PAGE, top = 16.dp, end = PAGE, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        if (images.isNotEmpty()) {
+            ImageStrip(images, onExport)
+        }
+
+        Column {
+            DetailRow("Contents", file.description)
+            DetailRow("Size", sizeInWords(file.size))
+            DetailRow("File ID", file.fileId)
+            DetailRow("Hash", hashStatusText(file))
+            if (file.hashStatus == "mismatch") {
+                Hash("In EF.SOD", file.expectedHash)
+                Hash("Of this file", file.actualHash)
+            }
+            file.details.forEach { DetailRow(it.label, detailText(it.value)) }
+        }
+
+        if (saved.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Saved from this file",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Group {
+                    saved.forEachIndexed { index, one ->
+                        if (index > 0) {
+                            GroupDivider()
+                        }
+                        GroupRow(
+                            one.name,
+                            note = if (one in images) "A picture" else null,
+                            onClick = { onExport(PendingExport.One(one)) },
+                            trailing = {
+                                Icon(
+                                    Icons.Outlined.FileDownload,
+                                    contentDescription = "Save",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                        )
                     }
-                    FileRow(file, filesOnDisk, onExport)
                 }
             }
         }
     }
 }
 
-@Composable
-private fun FileRow(
-    file: FileReport,
-    filesOnDisk: Boolean,
-    onExport: (PendingExport) -> Unit,
-) {
-    // Saved, because the list throws away whatever scrolls off it, and a file someone
-    // opened should still be open when they come back to it.
-    var isOpen by rememberSaveable { mutableStateOf(false) }
+private fun onDisk(paths: List<String>, filesOnDisk: Boolean): List<File> =
+    if (filesOnDisk) paths.map(::File).filter { it.exists() } else emptyList()
 
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { isOpen = !isOpen }
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HashIcon(file.hashStatus)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(file.name, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "${file.description} · ${sizeInWords(file.size)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                if (isOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (isOpen) "Collapse" else "Expand",
+/** A hash over the full width, since it is only of use when all of it can be compared. */
+@Composable
+private fun Hash(label: String, hash: String?) {
+    if (hash.isNullOrBlank()) {
+        return
+    }
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SelectionContainer {
+            Text(
+                hash,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
             )
         }
-
-        if (!isOpen) {
-            return@Column
-        }
-
-        hashStatusText(file)?.let { status ->
-            Spacer(Modifier.height(12.dp))
-            SelectionContainer { Text(status, style = MaterialTheme.typography.bodySmall) }
-        }
-
-        val dumped = if (!filesOnDisk) {
-            emptyList()
-        } else {
-            file.dumped.map(::File).filter { it.exists() }
-        }
-
-        // Which of the dumped files are pictures is the library's call,
-        // not something to infer from a file extension here: a face image
-        // whose format the document failed to name is dumped as
-        // .image_bin, and guessing by extension hid it.
-        val images = remember(file, filesOnDisk) {
-            if (!filesOnDisk) {
-                emptyList()
-            } else {
-                file.images.map(::File).filter { it.exists() }
-            }
-        }
-        if (images.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            ImageStrip(images, onExport)
-        }
-
-        Spacer(Modifier.height(8.dp))
-        DetailRow("File ID", file.fileId)
-        file.details.forEach {
-            DetailRow(it.label, detailText(it.value))
-        }
-
-        if (dumped.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            dumped.forEach { saved ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClickLabel = "Save") { onExport(PendingExport.One(saved)) }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Save, contentDescription = null)
-                    Spacer(Modifier.width(12.dp))
-                    Text(saved.name, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-        // Clear of the line under it.
-        Spacer(Modifier.height(12.dp))
     }
 }
 
@@ -201,13 +188,9 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
     }
 
     if (decoded.isEmpty()) {
-        Text(
-            // Which is what a JPEG 2000 that even our own decoder choked on
-            // looks like. The file is still there to be exported.
-            "The image could not be decoded, but it was saved.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // Which is what a JPEG 2000 that even our own decoder choked on looks like. The
+        // file is still there to be exported.
+        Note("The image could not be decoded, but it was saved.")
         return
     }
 
@@ -222,11 +205,11 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
                 contentDescription = "Image ${index + 1} from this data group",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .height(220.dp)
+                    .height(190.dp)
                     // Keep the document's own proportions: a face image is
                     // portrait, a signature is a wide strip.
                     .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable(onClickLabel = "View full screen") { viewing = image },
             )
@@ -259,51 +242,6 @@ internal fun decodedImages(files: List<File>): List<DecodedImage> {
     return decoded
 }
 
-
-@Composable
-private fun HashIcon(status: String) {
-    when (status) {
-        "matches" -> Icon(
-            Icons.Default.CheckCircle,
-            contentDescription = "Matches EF.SOD",
-            tint = StatusColors.good,
-        )
-        "mismatch" -> Icon(
-            Icons.Default.Cancel,
-            contentDescription = "Does not match EF.SOD",
-            tint = StatusColors.bad,
-        )
-        // Not a question mark: nothing about this file is in question. EF.SOD hashes
-        // the data groups and none of these is one, so there is no result missing.
-        "notApplicable" -> Icon(
-            Icons.Default.Description,
-            contentDescription = "Not a file EF.SOD covers",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        else -> Icon(
-            Icons.AutoMirrored.Filled.Help,
-            contentDescription = "Not covered by EF.SOD",
-            tint = StatusColors.unknown,
-        )
-    }
-}
-
-/**
- * What the hash check made of this file, or null when there was never one to make.
- *
- * EF.SOD covers the LDS1 data groups; EF.COM, EF.CardAccess, EF.CardSecurity, EF.DIR
- * and EF.SOD itself are outside it by construction. Telling someone nothing was checked
- * there reads as a check that went missing, and sends them looking for a fault that the
- * format says should not exist.
- */
-private fun hashStatusText(file: FileReport): String? = when (file.hashStatus) {
-    "matches" -> "Matches its hash in EF.SOD."
-    "mismatch" -> "Does NOT match EF.SOD.\nExpected ${file.expectedHash}\nGot      ${file.actualHash}"
-    "notApplicable" -> null
-    "notCovered" -> "EF.SOD has no hash for this file, so it was not checked."
-    else -> "EF.SOD was not read, so this file was not checked."
-}
-
 /**
  * Decode an image a document carried, whatever it was encoded as.
  *
@@ -320,49 +258,17 @@ private fun decodeImage(file: File): Bitmap? {
 }
 
 /**
- * Where this read's files are, and how to be rid of them.
+ * What the hash check made of this file, or null when there was never one to make.
  *
- * A document's data groups carry the holder's name, date of birth and face,
- * and a face is biometric data. Somebody who has read a document and moved on
- * should not have to guess whether a copy is still sitting on the phone, so
- * the app says plainly what it kept and offers to delete it now.
+ * EF.SOD covers the LDS1 data groups; EF.COM, EF.CardAccess, EF.CardSecurity, EF.DIR
+ * and EF.SOD itself are outside it by construction. Telling someone nothing was checked
+ * there reads as a check that went missing, and sends them looking for a fault that the
+ * format says should not exist.
  */
-@Composable
-fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Files on this phone", style = MaterialTheme.typography.titleMedium)
-
-            if (!filesOnDisk) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = StatusColors.good,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        "Deleted. What is still on screen is only in memory, and is gone once you " +
-                            "leave.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                return@Column
-            }
-
-            Text(
-                "$fileCount files are in this app's cache so that you can save them. They are " +
-                    "deleted when you read another document or reopen the app. They are never " +
-                    "backed up, and they only leave the phone if you save them somewhere else.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedButton(onClick = onDiscard, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.DeleteForever, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Delete them now")
-            }
-        }
-    }
+private fun hashStatusText(file: FileReport): String? = when (file.hashStatus) {
+    "matches" -> "Matches its hash in EF.SOD"
+    "mismatch" -> "Does not match its hash in EF.SOD"
+    "notApplicable" -> null
+    "notCovered" -> "EF.SOD has no hash for this file, so it was not checked"
+    else -> "EF.SOD was not read, so this file was not checked"
 }
-

@@ -65,6 +65,7 @@ import java.time.format.FormatStyle
 import kotlinx.coroutines.launch
 import zone.ave.passauf.CryptographyEntry
 import zone.ave.passauf.DocumentReport
+import zone.ave.passauf.FileReport
 import zone.ave.passauf.PendingExport
 
 /** The form's style too, with the month as a word so it cannot be taken for the day. */
@@ -85,6 +86,7 @@ fun ResultScreen(
     filesOnDisk: Boolean,
     onDiscardFiles: () -> Unit,
     onExport: (PendingExport) -> Unit,
+    onOpenFile: (FileReport) -> Unit,
     onShowLog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -92,6 +94,7 @@ fun ResultScreen(
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val checks = remember(report) { checks(report) }
+    val saved = remember(report, filesOnDisk) { savedFiles(report, filesOnDisk) }
     val show = { chosen: Tab ->
         tab = chosen
         // The new tab from its beginning, with the holder's details still out of sight if
@@ -100,19 +103,24 @@ fun ResultScreen(
         Unit
     }
 
-    LazyColumn(
-        state = list,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 20.dp),
-    ) {
-        item(key = "holder") { Holder(report, onExport) }
-        stickyHeader(key = "tabs") {
-            Tabs(tab, failures = checks.count { it.outcome == Outcome.Failed }, onSelect = show)
+    Column(modifier.fillMaxSize()) {
+        LazyColumn(
+            state = list,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 20.dp),
+        ) {
+            item(key = "holder") { Holder(report, onExport) }
+            stickyHeader(key = "tabs") {
+                Tabs(tab, failures = checks.count { it.outcome == Outcome.Failed }, onSelect = show)
+            }
+            when (tab) {
+                Tab.Details -> details(report, onShowChecks = { show(Tab.Checks) })
+                Tab.Checks -> checks(report, checks)
+                Tab.Files -> files(report, filesOnDisk, onOpenFile, onShowLog)
+            }
         }
-        when (tab) {
-            Tab.Details -> details(report, onShowChecks = { show(Tab.Checks) })
-            Tab.Checks -> checks(report, checks)
-            Tab.Files -> files(report, filesOnDisk, onDiscardFiles, onExport, onShowLog)
+        if (tab == Tab.Files && saved.isNotEmpty()) {
+            FileActions(onDiscardFiles, onSaveAll = { onExport(everythingIn(report, saved)) })
         }
     }
 }
@@ -494,19 +502,52 @@ private fun Cryptography(entries: List<CryptographyEntry>) {
 private fun LazyListScope.files(
     report: DocumentReport,
     filesOnDisk: Boolean,
-    onDiscardFiles: () -> Unit,
-    onExport: (PendingExport) -> Unit,
+    onOpenFile: (FileReport) -> Unit,
     onShowLog: () -> Unit,
 ) {
-    part("files") { FilesCard(report.files.filter { it.present }, filesOnDisk, onExport) }
+    val present = report.files.filter { it.present }
+    if (present.isNotEmpty()) {
+        part("files") { FileList(present, onOpenFile) }
+    }
     if (report.log.isNotEmpty()) {
         part("log") {
             Group { GroupRow("Log", note = lineCount(report.log.size), onClick = onShowLog) }
         }
     }
-    val dumped = savedFiles(report, filesOnDisk)
-    if (!filesOnDisk || dumped.isNotEmpty()) {
-        part("storage") { StorageCard(filesOnDisk, dumped.size, onDiscardFiles) }
+    // A read that wrote nothing has nothing to say here. It still says so once files have
+    // been deleted, because that is worth confirming.
+    if (!filesOnDisk || savedFiles(report, filesOnDisk).isNotEmpty()) {
+        part("storage") {
+            Note(
+                if (filesOnDisk) {
+                    "These files are only in this app's cache, and are never backed up. They " +
+                        "are deleted when you read another document or reopen the app."
+                } else {
+                    "The files were deleted. What is still on screen is only in memory, and is " +
+                        "gone once you leave."
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Deleting or saving the files, always in reach while looking at them.
+ *
+ * They carry the holder's name, date of birth and face. Somebody who has read a document
+ * and moved on should not have to guess whether a copy is still sitting on the phone.
+ */
+@Composable
+private fun FileActions(onDiscard: () -> Unit, onSaveAll: () -> Unit) {
+    Column {
+        GroupDivider()
+        Row(
+            modifier = Modifier.padding(start = PAGE, top = 12.dp, end = PAGE, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            QuietButton("Delete now", onDiscard, Modifier.weight(1f))
+            MainButton("Save all", onSaveAll, Modifier.weight(1f))
+        }
     }
 }
 
