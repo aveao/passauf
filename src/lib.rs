@@ -10,6 +10,7 @@
 //! - [`icao9303`] and [`pace`] establish that session, with BAC and PACE.
 //! - [`chip_authentication`] and [`active_authentication`] check that the chip is not a
 //!   copy, once it has been read.
+//! - [`terminal_authentication`] shows a chip the certificates that restricted files need.
 //! - [`dg_parsers`] turns the files that come back into the types in [`types`].
 //! - [`session`] drives all of the above and hands back a [`session::DocumentRead`].
 //!
@@ -35,6 +36,8 @@ pub mod proxmark;
 pub mod secure_messaging;
 pub mod session;
 pub mod smartcard_abstractions;
+#[cfg(feature = "pace")]
+pub mod terminal_authentication;
 pub mod types;
 
 #[cfg(all(test, feature = "pace"))]

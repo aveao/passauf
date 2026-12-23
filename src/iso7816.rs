@@ -47,6 +47,8 @@ pub enum Command {
     ManageSecurityEnvironment = 0x22,
     #[cfg(feature = "pace")]
     GeneralAuthenticate = 0x86,
+    #[cfg(feature = "pace")]
+    PerformSecurityOperation = 0x2A,
 }
 
 /// The longest response an extended length command can ask for, written as Le 0000.
@@ -1086,6 +1088,52 @@ pub fn apdu_internal_authenticate(challenge: &[u8], extended: bool) -> ApduComma
         p2: 0,
         data: challenge.to_vec(),
         max_resp_len: if extended { MAX_EXTENDED_RESPONSE } else { 256 },
+    };
+}
+
+/// MSE:Set DST, naming the key to check the next certificate with (ICAO 9303 p11 section
+/// 7.1.5.1)
+#[cfg(feature = "pace")]
+pub fn apdu_mse_set_dst(key_reference: &[u8]) -> ApduCommand {
+    return ApduCommand {
+        cla: 0,
+        ins: Command::ManageSecurityEnvironment as u8,
+        p1: 0x81,
+        p2: 0xB6,
+        data: helpers::encode_ber(&[0x83], key_reference),
+        max_resp_len: 0,
+    };
+}
+
+/// PSO:Verify Certificate (section 7.1.5.2)
+#[cfg(feature = "pace")]
+pub fn apdu_verify_certificate(body_and_signature: Vec<u8>) -> ApduCommand {
+    return ApduCommand {
+        cla: 0,
+        ins: Command::PerformSecurityOperation as u8,
+        p1: 0x00,
+        p2: 0xBE,
+        data: body_and_signature,
+        max_resp_len: 0,
+    };
+}
+
+/// MSE:Set AT for Terminal Authentication, naming the terminal's key (section 7.1.5.3)
+#[cfg(feature = "pace")]
+pub fn apdu_mse_set_at_external(key_reference: &[u8]) -> ApduCommand {
+    return ApduCommand {
+        p2: 0xA4,
+        ..apdu_mse_set_dst(key_reference)
+    };
+}
+
+/// EXTERNAL AUTHENTICATE with the terminal's signature, which has no answer to wait for
+/// (section 7.1.5.5)
+#[cfg(feature = "pace")]
+pub fn apdu_prove_terminal(signature: Vec<u8>) -> ApduCommand {
+    return ApduCommand {
+        max_resp_len: 0,
+        ..apdu_external_authentication(signature)
     };
 }
 

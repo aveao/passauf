@@ -8,14 +8,14 @@
 //! that PACE puts on the wire, and scalars as big-endian bytes, which keeps the
 //! trait free of curve-specific types.
 
-use ecdsa::hazmat::verify_prehashed;
+use ecdsa::hazmat::{sign_prehashed, verify_prehashed};
 use ecdsa::{EcdsaCurve, Signature, SignatureSize};
 use elliptic_curve::array::{Array, ArraySize};
 use elliptic_curve::ff::Field;
 use elliptic_curve::group::Group;
 use elliptic_curve::ops::Reduce;
 use elliptic_curve::point::AffineCoordinates;
-use elliptic_curve::{CurveArithmetic, FieldBytes, Generate};
+use elliptic_curve::{CurveArithmetic, FieldBytes, Generate, NonZeroScalar};
 use std::marker::PhantomData;
 
 use crate::pace::brainpool;
@@ -61,6 +61,9 @@ pub trait EcCurveOps {
 
     /// Check an ECDSA signature, r and s side by side, over a digest.
     fn verify_ecdsa(&self, point: &[u8], digest: &[u8], signature: &[u8]) -> bool;
+
+    /// Make one, over a digest.
+    fn sign_ecdsa(&self, secret: &[u8], digest: &[u8]) -> Option<Vec<u8>>;
 }
 
 /// Carries a curve type so it can be handed around as a trait object.
@@ -211,6 +214,14 @@ where
             return false;
         };
         return verify_prehashed::<C>(&point, digest, &signature).is_ok();
+    }
+
+    fn sign_ecdsa(&self, secret: &[u8], digest: &[u8]) -> Option<Vec<u8>> {
+        let secret = Option::from(NonZeroScalar::<C>::new(Self::to_scalar(secret)?))?;
+        // Fresh for every signature: using one twice would give the key away.
+        let nonce = NonZeroScalar::<C>::generate_from_rng(&mut rand::rng());
+        let (signature, _) = sign_prehashed::<C>(&secret, &nonce, digest).ok()?;
+        return Some(AsRef::<[u8]>::as_ref(&signature.to_bytes()).to_vec());
     }
 }
 

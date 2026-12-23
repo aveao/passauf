@@ -152,7 +152,7 @@ impl Key {
 
 /// `base ^ exponent mod modulus`, as wide as the modulus. None when the base is too large
 /// to be a residue.
-fn power(base: &[u8], exponent: &[u8], modulus: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn power(base: &[u8], exponent: &[u8], modulus: &[u8]) -> Option<Vec<u8>> {
     if base.len() > modulus.len() {
         return None;
     }

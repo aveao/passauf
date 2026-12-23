@@ -191,6 +191,91 @@ pub fn dg14(security_infos: &[Vec<u8>]) -> Vec<u8> {
     return encode_ber(&[0x6E], &encode_ber(&[0x31], &security_infos.concat()));
 }
 
+/// Someone who issues card verifiable certificates, for testing Terminal Authentication.
+pub struct Issuer {
+    pub name: &'static str,
+    pub curve: EcCurve,
+    pub secret: Vec<u8>,
+    pub public: Vec<u8>,
+}
+
+impl Issuer {
+    pub fn new(name: &'static str) -> Issuer {
+        let curve = EcCurve::BrainpoolP256r1;
+        let (secret, public) = key_pair(curve);
+        return Issuer {
+            name,
+            curve,
+            secret,
+            public,
+        };
+    }
+
+    /// A certificate for another key. `rights` is its authorization, role included, and it
+    /// may read every LDS2 application.
+    pub fn certify(&self, holder: &Issuer, rights: u8) -> Vec<u8> {
+        // id-TA-ECDSA-SHA-256
+        let oid = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x02, 0x02, 0x03];
+        let key = [
+            encode_ber(&[0x06], &oid),
+            encode_ber(&[0x86], &holder.public),
+        ]
+        .concat();
+        return self.certify_key(holder.name, &key, rights);
+    }
+
+    pub fn certify_key(&self, holder: &str, key: &[u8], rights: u8) -> Vec<u8> {
+        let inspection_system = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x03, 0x01, 0x02, 0x01];
+        let extension = |application: u8, rights: &[u8]| {
+            let oid = [0x67, 0x81, 0x08, 0x01, 0x01, 0x09, application, 0x03];
+            let fields = [encode_ber(&[0x06], &oid), encode_ber(&[0x53], rights)].concat();
+            return encode_ber(&[0x73], &fields);
+        };
+        let extensions = [
+            extension(1, &[0x05]),
+            extension(2, &[0x05]),
+            extension(3, &[&[0x01][..], &[0x55; 16]].concat()),
+        ]
+        .concat();
+        let authorization = [
+            encode_ber(&[0x06], &inspection_system),
+            encode_ber(&[0x53], &[rights]),
+        ]
+        .concat();
+        let body = [
+            encode_ber(&[0x5F, 0x29], &[0x00]),
+            encode_ber(&[0x42], self.name.as_bytes()),
+            encode_ber(&[0x7F, 0x49], key),
+            encode_ber(&[0x5F, 0x20], holder.as_bytes()),
+            encode_ber(&[0x7F, 0x4C], &authorization),
+            encode_ber(&[0x5F, 0x25], &[2, 6, 0, 1, 0, 2]),
+            encode_ber(&[0x5F, 0x24], &[2, 7, 1, 2, 3, 1]),
+            encode_ber(&[0x65], &extensions),
+        ]
+        .concat();
+        let body = encode_ber(&[0x7F, 0x4E], &body);
+        let digest = DocumentHashAlgorithm::Sha256.hash(&body);
+        let signature = ecdh::ops_for(self.curve)
+            .sign_ecdsa(&self.secret, &digest)
+            .unwrap();
+        let signature = encode_ber(&[0x5F, 0x37], &signature);
+        return encode_ber(&[0x7F, 0x21], &[body, signature].concat());
+    }
+
+    /// The private key, as an ECPrivateKey with the curve named.
+    pub fn key_file(&self) -> Vec<u8> {
+        // brainpoolP256r1
+        let curve = [0x2B, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, 0x07];
+        let fields = [
+            vec![0x02, 0x01, 0x01],
+            encode_ber(&[0x04], &self.secret),
+            encode_ber(&[0xA0], &encode_ber(&[0x06], &curve)),
+        ]
+        .concat();
+        return encode_ber(&[0x30], &fields);
+    }
+}
+
 /// An Le field as a number: the most the reader has room for.
 fn le_field(bytes: &[u8]) -> usize {
     return match bytes {
