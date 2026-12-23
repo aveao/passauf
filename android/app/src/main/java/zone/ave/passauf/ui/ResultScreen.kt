@@ -73,6 +73,7 @@ import zone.ave.passauf.DocumentDetails
 import zone.ave.passauf.ActiveAuthenticationReport
 import zone.ave.passauf.DocumentReport
 import zone.ave.passauf.FileReport
+import zone.ave.passauf.IntegrityReport
 import zone.ave.passauf.KeyKind
 import zone.ave.passauf.PassaufNative
 import kotlinx.coroutines.Dispatchers
@@ -422,6 +423,7 @@ private fun IdentityCard(
             // How the chip was opened, at a glance. The checks card below says
             // what it means; this is so it can be read without scrolling.
             DetailRow("Read with", accessSummary(report))
+            DetailRow("Data groups", integrityProblem(report.integrity), failed = true)
             DetailRow(
                 "Chip Authentication",
                 chipAuthenticationSummary(report),
@@ -1349,6 +1351,25 @@ private fun decodeImage(file: File): Bitmap? {
 private fun accessSummary(report: DocumentReport): String {
     val authentication = report.authentication ?: return "Not kept in a saved read"
     return listOfNotNull(authentication.method, authentication.algorithm).joinToString(" · ")
+}
+
+/**
+ * What is wrong between the files and EF.SOD, or null when nothing is.
+ *
+ * Only the trouble: that the rest agree is for the checks card, which has the room to
+ * say what agreeing does and does not mean.
+ */
+internal fun integrityProblem(integrity: IntegrityReport?): String? {
+    if (integrity == null || !integrity.securityObjectRead) {
+        return null
+    }
+    val names = { numbers: List<Long> -> numbers.joinToString(", ") { "DG$it" } }
+    return listOfNotNull(
+        integrity.mismatched.takeIf { it.isNotEmpty() }
+            ?.let { "${names(it)} ${if (it.size == 1) "does" else "do"} not match EF.SOD" },
+        integrity.uncovered.takeIf { it.isNotEmpty() }
+            ?.let { "${names(it)} not covered by EF.SOD" },
+    ).joinToString("; ").ifEmpty { null }
 }
 
 /** How Chip Authentication went, in a word or two. The checks card has the rest. */
