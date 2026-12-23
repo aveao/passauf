@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import zone.ave.passauf.ReadState
@@ -109,7 +110,19 @@ fun ReadingScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 32.dp),
         )
-        if (reading.files > 0) {
+        // Laid out from the start and only drawn once there is something to count, so that
+        // nothing moves when it appears.
+        val counting = reading.files > 0
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = if (counting) {
+                Modifier
+            } else {
+                Modifier
+                    .alpha(0f)
+                    .clearAndSetSemantics {}
+            },
+        ) {
             Text(
                 "File ${reading.file} of ${reading.files}" + sizeNote(reading),
                 style = MaterialTheme.typography.bodyMedium,
