@@ -45,9 +45,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import android.util.Log
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import android.net.Uri
 import zone.ave.passauf.Exporting
 import zone.ave.passauf.PendingExport
 import androidx.compose.runtime.Composable
@@ -102,66 +99,10 @@ fun ResultScreen(
     onDone: () -> Unit,
     onRetry: () -> Unit,
     onDiscardFiles: () -> Unit,
-    onBeginExport: (PendingExport) -> Unit,
-    onFinishExport: (Uri?) -> Unit,
+    onExport: (PendingExport) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-
-    // The export itself waits in the view model while the picker is open; this is only
-    // the question of whether to show the warning first.
-    var asking by remember { mutableStateOf<PendingExport?>(null) }
-
-    val saver = rememberLauncherForActivityResult(
-        // One mime type for every kind of export here; the name carries the extension,
-        // and asking for a tree instead would hand over a whole directory.
-        ActivityResultContracts.CreateDocument("*/*"),
-        onFinishExport,
-    )
-
-    // What the picker suggests. Worked out here rather than where a file is tapped,
-    // because a single file's name depends on the document, not only on the file.
-    val suggestedName: (PendingExport) -> String = { job ->
-        when (job) {
-            is PendingExport.Everything -> job.name
-            is PendingExport.Log -> job.name
-            is PendingExport.One -> Exporting.singleFileName(
-                job.file,
-                report.document?.documentNumber,
-                LocalDate.now(),
-            )
-        }
-    }
-
-    // Every export goes through here, so the warning cannot be routed around.
-    val export: (PendingExport) -> Unit = { job ->
-        if (oweExportWarning(context)) {
-            asking = job
-        } else {
-            onBeginExport(job)
-            saver.launch(suggestedName(job))
-        }
-    }
-
-    asking?.let { job ->
-        ExportWarning(
-            onConfirm = {
-                asking = null
-                rememberExportWarningShown(context)
-                onBeginExport(job)
-                saver.launch(suggestedName(job))
-            },
-            onDismiss = { asking = null },
-        )
-    }
-
-    val dumped = remember(report, filesOnDisk) {
-        if (!filesOnDisk) {
-            emptyList()
-        } else {
-            report.files.flatMap { it.dumped }.map(::File).filter { it.exists() }
-        }
-    }
+    val dumped = remember(report, filesOnDisk) { savedFiles(report, filesOnDisk) }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -218,7 +159,7 @@ fun ResultScreen(
                 )
             }
             items(report.files.filter { it.present }, key = { it.name }) { file ->
-                FileCard(file, filesOnDisk, export)
+                FileCard(file, filesOnDisk, onExport)
             }
         }
 
@@ -235,12 +176,7 @@ fun ResultScreen(
                 if (dumped.isNotEmpty()) {
                     Button(
                         onClick = {
-                            export(
-                                PendingExport.Everything(
-                                    Exporting.exportName(report.document?.documentNumber, LocalDate.now()),
-                                    dumped,
-                                )
-                            )
+                            onExport(everythingIn(report, dumped))
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -249,10 +185,11 @@ fun ResultScreen(
                         Text("Save ${dumped.size} files")
                     }
                 }
-                if (report.log.isNotEmpty() && filesOnDisk) {
+                // Held in memory rather than on disk, so deleting the files leaves it.
+                if (report.log.isNotEmpty()) {
                     OutlinedButton(
                         onClick = {
-                            export(
+                            onExport(
                                 PendingExport.Log(
                                     Exporting.logName(LocalDate.now()),
                                     report.log.joinToString("\n"),

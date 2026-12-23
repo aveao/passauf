@@ -46,8 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import zone.ave.passauf.ui.SettingsScreen
@@ -58,6 +60,9 @@ import zone.ave.passauf.ui.ReadHaptics
 import zone.ave.passauf.ui.ReadingScreen
 import zone.ave.passauf.ui.ResultScreen
 import zone.ave.passauf.ui.WaitingScreen
+import zone.ave.passauf.ui.everythingIn
+import zone.ave.passauf.ui.rememberExporter
+import zone.ave.passauf.ui.savedFiles
 
 /**
  * The whole app.
@@ -236,6 +241,15 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     // under the camera recreates the activity, and that should not be a way out of it.
     var scanning by rememberSaveable { mutableStateOf(false) }
 
+    val finished = state as? ReadState.Finished
+    // Always here, rather than only with a result on screen, so that the picker's answer
+    // has somewhere to land when the activity was recreated behind it.
+    val export = rememberExporter(
+        documentNumber = finished?.report?.document?.documentNumber,
+        onBegin = viewModel::beginExport,
+        onFinish = viewModel::finishExport,
+    )
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -287,6 +301,16 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                     if (!settings && !scanning && state is ReadState.Editing) {
                         IconButton(onClick = { settings = true }) {
                             Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                        }
+                    }
+                    finished?.let { result ->
+                        val files = remember(result) {
+                            savedFiles(result.report, result.filesOnDisk)
+                        }
+                        if (files.isNotEmpty()) {
+                            IconButton(onClick = { export(everythingIn(result.report, files)) }) {
+                                Icon(Icons.Filled.Save, contentDescription = "Save all files")
+                            }
                         }
                     }
                 },
@@ -364,8 +388,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 // already entered: a lost connection needs no re-typing.
                 onRetry = viewModel::armScanner,
                 onDiscardFiles = viewModel::discardFiles,
-                onBeginExport = viewModel::beginExport,
-                onFinishExport = viewModel::finishExport,
+                onExport = export,
                 modifier = modifier,
             )
         }
