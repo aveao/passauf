@@ -2,7 +2,7 @@
 
 Passauf is a Rust tool that lets you read eMRTDs¹ using a standard contactless reader (\<todo) or using a Proxmark 3. It supports BAC¹ and PACE¹.
 
-It is also a library, and there is an Android app built on it under [`android/`](android/) that reads documents over the phone's own NFC radio.
+It can also be used as a library, and there's an Android app in [`android/`](android/) that uses it to read documents with the phone's NFC.
 
 ![](https://elixi.re/i/7vim01so3o.png)
 
@@ -56,7 +56,7 @@ Here's a relatively complete example showing all main flags in use:
 passauf -n A123B234 -b 030201 -e 350212 --export /tmp --backend proxmark --reader /dev/ttyACM0
 ```
 
-PACE is used automatically when the document offers a variant passauf supports, falling back to BAC otherwise. `--can` uses the Card Access Number instead of the MRZ, which only works on documents that offer PACE.
+PACE is used automatically if the document offers a variant that passauf supports, otherwise BAC is used. With `--can` you can use the Card Access Number instead of the MRZ, but that only works on documents that offer PACE.
 
 See [Supported PACE algorithms](#supported-pace-algorithms) for what is and isn't implemented.
 
@@ -94,7 +94,7 @@ So far I only plan to support LDS1, but if I find any eMRTDs supporting LDS2 I m
 
 ## Supported PACE algorithms
 
-A PACE variant is a combination of a key agreement, a mapping, a cipher and a set of domain parameters. The document lists the combinations it accepts in `EF.CardAccess`, and passauf picks the first one it can run. If none of them are supported, it says which ones it saw and why each was rejected, then falls back to BAC where that is possible.
+A PACE variant is a combination of a key agreement, a mapping, a cipher and a set of domain parameters. The document lists the combinations it accepts in `EF.CardAccess`, and passauf picks the first one it can run. If it supports none of them, it lists the ones it saw with the reason each was rejected, then falls back to BAC if possible.
 
 ### Mappings
 
@@ -102,7 +102,7 @@ A PACE variant is a combination of a key agreement, a mapping, a cipher and a se
 | --- | --- | --- |
 | Generic Mapping (GM) | Yes | |
 | Integrated Mapping (IM) | Yes | |
-| Chip Authentication Mapping (CAM) | Yes | Folds Chip Authentication into PACE. See [Chip Authentication Mapping](#chip-authentication-mapping) for what its result does and does not prove. |
+| Chip Authentication Mapping (CAM) | Yes | Does Chip Authentication as part of PACE. See [Chip Authentication Mapping](#chip-authentication-mapping) for what a pass means. |
 
 ### Key agreement and ciphers
 
@@ -144,66 +144,70 @@ Most curves come from the RustCrypto crates. `p192` and `p224` are release candi
 
 ### Chip Authentication Mapping
 
-PACE-CAM proves the chip holds the private key belonging to the Chip Authentication key it presents, which a chip that merely copies another's files cannot do. The chip returns `CA_IC = SK_IC⁻¹ · SK_Map,IC` encrypted under the session key, and passauf checks that `CA_IC · PK_IC` reproduces the mapping key the chip used during PACE.
+PACE-CAM proves that the chip has the private key for the Chip Authentication key it presents. A chip that just has another chip's files copied onto it can't do that. The chip returns `CA_IC = SK_IC⁻¹ · SK_Map,IC` encrypted under the session key, and passauf checks that `CA_IC · PK_IC` gives the mapping key the chip used during PACE.
 
-`PK_IC` is read from **EF.CardSecurity**, which is where ICAO 9303 part 11 Appendix I takes it from, falling back to **DG14** for documents that publish it only there. This matters in practice: a German Reiseausweis für Ausländer publishes only its *Chip Authentication* key in DG14 and keeps the PACE-CAM key in EF.CardSecurity alone, so checking DG14 first finds nothing to match.
+`PK_IC` is read from **EF.CardSecurity**, as in ICAO 9303 part 11 Appendix I, and from **DG14** on documents that only publish it there. For example, a German Reiseausweis für Ausländer only has its *Chip Authentication* key in DG14, and its PACE-CAM key is only in EF.CardSecurity.
 
-EF.CardSecurity needs PACE and lives at the master file, so PACE runs **before** the LDS1 applet is selected — the order ICAO 9303 part 11 Appendix J gives anyway — and the applet is then selected over secure messaging. BAC still selects the applet first, since it authenticates against it. EF.CardSecurity is a CMS `SignedData`; its `SecurityInfos` are reached through the eContent, and **its signature is not verified**, which again is Passive Authentication's job.
+EF.CardSecurity is in the master file and needs PACE, so PACE runs **before** the LDS1 applet is selected, which is also the order in ICAO 9303 part 11 Appendix J. The applet is then selected over secure messaging. With BAC the applet is selected first, since BAC authenticates against it. EF.CardSecurity is a CMS `SignedData` with the `SecurityInfos` in its eContent, and **its signature is not verified**.
 
-**A CAM pass is not proof the document is genuine.** It only proves the chip holds the private key for the key *it gave us*. Nothing yet establishes that key belongs to a real issuing authority — that is Passive Authentication's job, and ICAO 9303 part 11 section 4.4.3.5.2 requires PA alongside CAM for exactly this reason. `EF.SOD`'s hashes are checked (see below) but its signature is not, so treat a pass as "this chip is not a naive clone" rather than "this document is real".
+**A CAM pass does not prove that the document is genuine.** It only proves that the chip has the private key for the key *it gave us*. Checking that the key came from a real issuing authority takes Passive Authentication, and ICAO 9303 part 11 section 4.4.3.5.2 requires PA alongside CAM for this reason. passauf checks the hashes in `EF.SOD` (see below) but not its signature, so a pass tells you that the chip isn't a simple clone, not that the document is real.
 
 ### Chip Authentication
 
-A document that does not offer PACE-CAM can still support Chip Authentication on its own (ICAO 9303 part 11, section 6.2), and older ones that only do BAC often do. passauf runs it whenever CAM did not, with the key in **DG14**: it sends the chip a fresh public key, both sides derive new session keys, and the chip passes if it can answer under them. A pass means exactly what a CAM pass means, no more.
+Documents without PACE-CAM can still support Chip Authentication separately (ICAO 9303 part 11, section 6.2), and older ones that only do BAC often do. passauf runs it if CAM didn't run, using the key in **DG14**. It sends the chip a fresh public key, both sides derive new session keys, and the chip passes if it can answer using them. A pass means the same as a CAM pass.
 
-- It runs after every file has been read. A chip that does not follow to the new keys ends the session, and by then that costs nothing.
-- The key is only used when DG14 matches its hash in `EF.SOD`. Otherwise a forged chip could publish a key of its own.
-- 3DES, AES-128, AES-192 and AES-256 are supported, preferring AES. So are ECDH, on the curves listed above, and DH.
-- A DH key can be in one of the MODP groups listed above or in one of the document's own, from 1024 to 4096 bits, written as PKCS #3 or X9.42. PKCS #3 leaves out the order of the subgroup, so a key from it is only checked for being in range. One over about 1800 bits needs a reader that supports extended length.
-- A chip that refuses to take part is reported as inconclusive rather than failed. It may be a quirk of the chip, but a copy could do the same.
+- It runs after all files have been read, because a failure ends the session.
+- The key is only used if DG14 matches its hash in `EF.SOD`. Otherwise a forged chip could supply its own key.
+- 3DES, AES-128, AES-192 and AES-256 are supported, and AES is preferred. The key can be ECDH, on the curves listed above, or DH.
+- A DH key can use one of the MODP groups listed above or the document's own group, from 1024 to 4096 bits, in PKCS #3 or X9.42 format. PKCS #3 leaves out the order of the subgroup, so for those keys passauf only checks that the key is in range. Keys over about 1800 bits need a reader that supports extended length.
+- If the chip refuses to take part, the result is inconclusive and not a failure. Some chips may just do this, but a copy could too.
 
 ### Active Authentication
 
-Documents with a key in **DG15** are also asked to sign a random challenge with it (ICAO 9303 part 11, section 6.1). This runs as well as CAM or Chip Authentication, since it is a different key and a different protocol, and the same rules apply: the key is only used when DG15 matches its hash in `EF.SOD`, a refusal is inconclusive, and a pass does not show that the key was ever issued to a real document.
+If the document has a key in **DG15**, passauf also asks the chip to sign a random challenge with it (ICAO 9303 part 11, section 6.1). It does this even if CAM or Chip Authentication ran, since this is a different key and protocol. The same rules apply: the key is only used if DG15 matches its hash in `EF.SOD`, a refusal is inconclusive, and a pass doesn't show that the key was issued to a real document.
 
-RSA (ISO/IEC 9796-2 scheme 1, with SHA-1 or SHA-2) and ECDSA on the curves listed above are supported. An RSA key over about 1800 bits has a signature too long for a short APDU, so it is asked for with an extended length one, which the reader has to support too.
+RSA (ISO/IEC 9796-2 scheme 1, with SHA-1 or SHA-2) and ECDSA on the curves listed above are supported. The signature of an RSA key over about 1800 bits is too long for a short APDU, so passauf asks for it with an extended length one, which the reader has to support too.
 
-### Also not implemented
+### Not implemented
 
-- Explicit (non-standardized) domain parameters carried in a `PACEDomainParameterInfo`. Documents that use these are rejected with an explanation rather than guessed at.
-- The trust half of Passive Authentication: verifying `EF.SOD`'s signature and building a certificate path to a Country Signing CA. See below for what *is* done.
-- Terminal Authentication, and with it the `0x7F4C` Certificate Holder Authorization Template in MSE:Set AT. This is what would be needed to read EAC-protected data groups such as DG3 (fingerprints) and DG4 (irises). Both are parsed when a document hands them over without it. Fingerprints are usually compressed with WSQ, which passauf saves but does not decode.
+- Explicit (non-standardized) domain parameters in a `PACEDomainParameterInfo`. passauf rejects these and says why.
+- The other half of Passive Authentication, which is verifying `EF.SOD`'s signature and building a certificate path to a Country Signing CA. The next section covers the half that is done.
+- Terminal Authentication, including the `0x7F4C` Certificate Holder Authorization Template in MSE:Set AT. This is needed to read data groups protected by EAC, such as DG3 (fingerprints) and DG4 (irises). passauf parses both if a document hands them over without it. Fingerprints are usually compressed with WSQ, which passauf saves but does not decode.
 
 ### Data group hashes (half of Passive Authentication)
 
-`EF.SOD`, the Document Security Object, records a hash of every data group and is signed by the issuing country. passauf reads it, parses the `LDSSecurityObject` out of its CMS eContent, and checks each data group it read against the hash recorded for it. The hash algorithm is taken from the document rather than assumed; one we cannot compute is refused rather than guessed at.
+`EF.SOD`, the Document Security Object, has a hash of every data group and is signed by the issuing country. passauf parses the `LDSSecurityObject` out of its CMS eContent and checks each data group it read against its hash there. The document says which hash algorithm it uses, and passauf refuses to check the hashes if it doesn't support that one.
 
-It also reports data groups that `EF.SOD` covers but `EF.COM` omits. `EF.COM` is the file list the read loop follows (or, if it cannot be read, the list in `EF.SOD`), and it is *not* covered by `EF.SOD`'s signature — so an entry removed from it cannot be detected by that signature, and is worth flagging.
+It also reports data groups that are in `EF.SOD` but missing from `EF.COM`. `EF.COM` is the list of files that passauf reads (if it can't be read, passauf uses the list in `EF.SOD`). `EF.SOD`'s signature does *not* cover `EF.COM`, so it can't show whether an entry was removed.
 
-**This is only half of Passive Authentication.** `EF.SOD`'s own signature is not verified and no certificate path is built, so what a pass shows is that the data groups match what `EF.SOD` says they should be — internal consistency. It does not show that `EF.SOD` came from a real issuing authority: anyone able to re-sign the whole document produces a set that agrees with itself perfectly.
+**This is only half of Passive Authentication.** passauf doesn't verify `EF.SOD`'s signature or build a certificate path, so a pass only shows that the data groups match `EF.SOD`. It doesn't show that `EF.SOD` came from a real issuing authority. Someone who re-signs a whole forged document would pass this check too.
 
-Closing that gap means verifying `EF.SOD`'s CMS signature against the Document Signer certificate it embeds, then building a path from that certificate to a Country Signing CA certificate held as a trust anchor. Part 12 is explicit that CSCA certificates arrive **out of band** — the ICAO PKD, national Master Lists, or bilateral exchange — so the hard part is distribution rather than cryptography. Until then the tool reports what it actually established, and says so on every run.
+The missing half would verify `EF.SOD`'s CMS signature against the Document Signer certificate inside it, then build a path from that certificate to a trusted Country Signing CA certificate. According to part 12, CSCA certificates are distributed **out of band**, through the ICAO PKD, national Master Lists or bilateral exchange. Getting hold of those is harder than the cryptography. Until this is implemented, passauf says on every run that the signature isn't verified.
 
 ### Testing
 
-The PACE and Active Authentication implementations are checked against the worked examples in ICAO 9303 part 11: Appendix F (Active Authentication with RSA, from the decrypted signature on, as it gives no public key), G.1 (ECDH Generic Mapping on BrainpoolP256r1 with AES-128), G.2 (DH Generic Mapping in the 1024-bit MODP group), H.1 (Integrated Mapping) and I (Chip Authentication Mapping). Every intermediate value the appendices publish is asserted, including the mapped generators, shared secrets, session keys and authentication tokens, so `cargo test` covers the cryptography without needing a document or a reader. ICAO has no worked example for Chip Authentication, so that is tested by reading a document in software that plays the chip's part, both genuine and as a copy without the private key. PACE runs the same way, over every parameter set in the table above with every cipher, and each curve is checked against keys, shared secrets and signatures made with OpenSSL. **None of this shows how a real chip behaves**: the parameter sets and keys that real documents rarely use have only been tried in software.
+`cargo test` covers the cryptography without a document or a reader. PACE and Active Authentication are checked against the worked examples in ICAO 9303 part 11, including every intermediate value they publish (mapped generators, shared secrets, session keys and authentication tokens):
 
-Two things in those appendices are worth knowing if you compare against them yourself:
+- Appendix F: Active Authentication with RSA. It gives no public key, so the test starts from the decrypted signature.
+- Appendix G.1: ECDH Generic Mapping on BrainpoolP256r1 with AES-128.
+- Appendix G.2: DH Generic Mapping in the 1024-bit MODP group.
+- Appendix H.1: Integrated Mapping.
+- Appendix I: Chip Authentication Mapping.
 
-- Appendix D quotes the BAC keys with DES parity bits adjusted. The key derivation function itself does not adjust them, since ICAO 9303 makes that step optional and the `des` crate ignores those bits, so the raw output differs in the low bit of most bytes.
-- Appendix H says it reuses the MRZ-derived key from Appendix G, but the Kπ it lists is derived from the CAN `123456`. The text is wrong; the value is what an implementation has to reproduce.
+ICAO has no worked example for Chip Authentication, so the tests read a simulated document, once as a genuine chip and once as a copy without the private key. PACE is also run against the simulated document with every parameter set in the table above and every cipher. Each curve is checked against keys, shared secrets and signatures made with OpenSSL.
+
+**None of this shows how a real chip behaves.** The parameter sets and keys that are rare on real documents have only been tried in software.
+
+If you compare against those appendices yourself, watch out for two things:
+
+- Appendix D gives the BAC keys with DES parity bits adjusted. ICAO 9303 makes that step optional and the `des` crate ignores those bits, so passauf's key derivation doesn't do it, and its output differs in the low bit of most bytes.
+- Appendix H says it reuses the MRZ-derived key from Appendix G, but the Kπ it lists is derived from the CAN `123456`. The text is wrong, and the listed value is the one to reproduce.
 
 ## Using passauf as a library
 
-The crate is split into a library (`src/lib.rs`) and the CLI binary that uses
-it. `session::read_document` is the whole flow in one call: hand it something
-that can exchange APDUs and what unlocks the document, and it authenticates,
-reads every file, checks the data groups against EF.SOD and hands back a
-`session::DocumentRead`.
+The crate is split into a library (`src/lib.rs`) and the CLI binary that uses it. `session::read_document` does a whole read in one call: it authenticates, reads every file, checks the data groups against EF.SOD and returns a `session::DocumentRead`.
 
-The transport is yours to supply. `smartcard_abstractions::CallbackSmartcard`
-takes a closure that gets a command APDU and returns the response, which is all
-a reader has to do:
+You supply the connection to the document. `smartcard_abstractions::CallbackSmartcard` takes a closure that gets a command APDU and returns the response:
 
 ```rust
 use passauf::session::{self, AccessKey, ReadOptions};
@@ -222,26 +226,17 @@ let options = ReadOptions {
 let document = session::read_document(&mut smartcard, &options, &mut |_| {})?;
 ```
 
-The PC/SC and Proxmark backends, the CLI and PACE are all features, so a build
-that only needs the library can leave out whatever it does not use:
+The PC/SC and Proxmark backends, the CLI and PACE are all features, so you can leave out the ones you don't need:
 
 ```bash
 cargo build --no-default-features --features pace
 ```
 
-The `android` feature adds JNI entry points for the app under `android/`; see
-[its README](android/README.md) for how the two halves fit together. The
-`jpeg2000` feature it pulls in adds a decoder for the images a document can
-carry in DG2, DG5 and DG7, which is a display convenience and is never used
-while reading or checking one.
+The `android` feature adds JNI entry points for the app in `android/`, see [its README](android/README.md) for how the two fit together. It also turns on the `jpeg2000` feature, which adds a decoder for the images in DG2, DG5 and DG7. That decoder is only used to display images, not to read or check a document.
 
 ### Dependency cooldown
 
-New dependency versions wait a week before this project will take them. That is
-the window a compromised publish lives in: the account gets taken over, the
-world's lockfiles pick the release up within hours, and the yank comes later.
-The policy is in [`cooldown.toml`](cooldown.toml) and is enforced by
-[cargo-cooldown](https://crates.io/crates/cargo-cooldown):
+This project only takes dependency versions that are at least a week old. If a maintainer's account gets taken over, a malicious release can end up in lockfiles within hours, while it takes longer for it to be noticed and yanked. The policy is in [`cooldown.toml`](cooldown.toml) and is enforced by [cargo-cooldown](https://crates.io/crates/cargo-cooldown):
 
 ```bash
 cargo install --locked cargo-cooldown
@@ -249,9 +244,7 @@ cargo cooldown check          # or build / test / run
 cargo cooldown update         # refresh Cargo.lock under the policy
 ```
 
-Run those in place of the bare cargo command whenever the dependency graph
-changes. A version that is too fresh fails the run and leaves `Cargo.lock`
-alone rather than being quietly accepted.
+Use these instead of the plain cargo commands whenever dependencies change. If a version is too new, the command fails and leaves `Cargo.lock` alone.
 
 ## Proxmark3 support
 
