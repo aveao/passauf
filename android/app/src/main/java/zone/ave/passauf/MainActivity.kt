@@ -375,6 +375,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 modifier = modifier,
             )
             is ReadState.WaitingForTag -> WaitingScreen(
+                kind = form.looksLike,
+                isCard = form.isSurelyCard,
                 onCancel = viewModel::backToForm,
                 modifier = modifier,
             )

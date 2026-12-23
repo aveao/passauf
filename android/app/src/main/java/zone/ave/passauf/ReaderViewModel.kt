@@ -27,6 +27,18 @@ private const val TAG = "passauf"
 /** Which of the two things printed on the document we are going to use. */
 enum class KeyKind { MRZ, CAN }
 
+/** The two kinds of document the app has a picture of. */
+enum class DocumentKind {
+    Passport,
+    Card;
+
+    companion object {
+        /** From the code a machine readable zone starts with, which is P for a passport. */
+        fun of(documentCode: String): DocumentKind =
+            if (documentCode.startsWith("P")) Passport else Card
+    }
+}
+
 /**
  * What the user typed in.
  *
@@ -52,7 +64,25 @@ data class AccessForm(
      * should not still be recording everything a month later.
      */
     val detailedLog: Boolean = false,
+    /** What the camera saw, if the details came from there. */
+    val scanned: DocumentKind? = null,
 ) {
+    /**
+     * Which picture to show while waiting for the document.
+     *
+     * Only sure of itself when [scanned] is set. Otherwise a guess: most documents with a
+     * CAN on them are cards, and the details of an MRZ look the same on either.
+     */
+    val looksLike: DocumentKind
+        get() = when (kind) {
+            KeyKind.MRZ -> scanned ?: DocumentKind.Passport
+            KeyKind.CAN -> DocumentKind.Card
+        }
+
+    /** Whether it is known to be a card, rather than only likely. */
+    val isSurelyCard: Boolean
+        get() = kind == KeyKind.MRZ && scanned == DocumentKind.Card
+
     val isComplete: Boolean
         get() = when (kind) {
             KeyKind.MRZ ->
@@ -69,7 +99,13 @@ data class AccessForm(
 
     /** The same choices, with nothing left of the last document. */
     fun withoutDetails(): AccessForm =
-        copy(documentNumber = "", dateOfBirth = "", dateOfExpiry = "", cardAccessNumber = "")
+        copy(
+            documentNumber = "",
+            dateOfBirth = "",
+            dateOfExpiry = "",
+            cardAccessNumber = "",
+            scanned = null,
+        )
 
     fun toAccessKey(): AccessKey = when (kind) {
         KeyKind.MRZ -> AccessKey.Mrz(
@@ -274,6 +310,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 documentNumber = scanned.documentNumber,
                 dateOfBirth = scanned.dateOfBirth,
                 dateOfExpiry = scanned.dateOfExpiry,
+                scanned = DocumentKind.of(scanned.documentCode),
             )
         }
         armScanner()

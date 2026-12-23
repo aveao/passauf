@@ -1,21 +1,14 @@
 package zone.ave.passauf.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Contactless
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,56 +21,55 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import zone.ave.passauf.DocumentKind
 import zone.ave.passauf.ReadState
 
 /** Waiting for a document to come into range. */
 @Composable
-fun WaitingScreen(onCancel: () -> Unit, modifier: Modifier = Modifier) {
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val alpha by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "alpha",
-    )
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            Icons.Default.Contactless,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+fun WaitingScreen(
+    kind: DocumentKind,
+    /** Whether it is known to be a card, so that the text can say so. */
+    isCard: Boolean,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxSize().padding(horizontal = PAGE)) {
+        Column(
             modifier = Modifier
-                .size(96.dp)
-                .alpha(alpha),
-        )
-        Text(
-            "Hold the document against the back of your phone",
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 32.dp),
-        )
-        Text(
-            "The chip is usually in the cover of a passport or the middle of an ID card. " +
-                "Keep it still until the read finishes.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        TextButton(onClick = onCancel, modifier = Modifier.padding(top = 24.dp)) {
-            Text("Change details")
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            DocumentPicture(
+                kind,
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(vertical = 28.dp),
+            )
+            Text(
+                if (isCard) {
+                    "Hold the card against the back of your phone"
+                } else {
+                    "Hold the document against the back of your phone"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
+            )
+            Note(
+                if (isCard) {
+                    "The chip is inside the card. Keep it still until the read finishes."
+                } else {
+                    "The chip is usually in the cover of a passport or the middle of an ID " +
+                        "card. Keep it still until the read finishes."
+                },
+            )
         }
+        QuietButton("Change details", onCancel, Modifier.padding(bottom = 18.dp))
     }
 }
 

@@ -158,7 +158,10 @@ private fun MrzFields(form: AccessForm, onChange: ((AccessForm) -> AccessForm) -
         CodeField(
             label = "Document number",
             value = form.documentNumber,
-            onValueChange = { value -> onChange { it.copy(documentNumber = value.uppercase()) } },
+            onValueChange = { value ->
+                // Another number is another document, so what the camera saw is no guide.
+                onChange { it.copy(documentNumber = value.uppercase(), scanned = null) }
+            },
             note = if (digit == null) {
                 "As printed, without the check digit"
             } else {
