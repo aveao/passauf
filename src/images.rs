@@ -1,8 +1,9 @@
 //! Decoding the images a document carries, for showing them.
 //!
 //! This is not part of reading or checking a document, and nothing in
-//! [`crate::session`] calls it. A file written out is always the bytes the chip
-//! holds; this only exists so a frontend can put a face on screen.
+//! [`crate::session`] calls it. An image written out is the bytes the chip holds
+//! (uncompressed samples get a header, see [`crate::types::Biometric`]); this only
+//! exists so a frontend can put a face on screen.
 //!
 //! It is here rather than in the frontend because the frontend in question is
 //! Android, which has no JPEG 2000 decoder and no safe way to get one.

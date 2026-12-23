@@ -912,14 +912,25 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
             }
         }
         ParsedDataGroup::EFDG2_3_4(biometrics) => {
+            if biometrics.biometrics.is_empty() {
+                let contents = match biometrics.stated_count {
+                    Some(0) => "The document says none are stored",
+                    _ => "No image could be read",
+                };
+                details.push(Detail::new("Contents", contents));
+            }
             for (index, biometric) in biometrics.biometrics.iter().enumerate() {
                 details.push(Detail::new(
                     &format!("Biometric {}", index + 1),
-                    format!(
-                        "{}, {} bytes",
-                        biometric.image_format.get_extension(),
-                        biometric.data.len()
-                    ),
+                    [
+                        biometric.position.clone(),
+                        Some(biometric.image_format.get_extension()),
+                        Some(format!("{} bytes", biometric.data.len())),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 ));
             }
         }

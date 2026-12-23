@@ -54,11 +54,16 @@ pub(crate) fn parse_biometric_info_template_group_template(
         };
         let biometric_header_tlvs = helpers::sort_tlvs_by_tag(&biometric_header_template);
 
+        let biometric_type = tlv_get_bytes(&biometric_header_tlvs, &0x81);
+        let biometric_sub_type = tlv_get_byte(&biometric_header_tlvs, &0x82);
         for image in images {
             biometrics.push(types::Biometric {
+                position: image.position.or_else(|| {
+                    position_from_sub_type(biometric_type.as_deref(), biometric_sub_type?)
+                }),
                 header_version: tlv_get_bytes(&biometric_header_tlvs, &0x80),
-                biometric_type: tlv_get_bytes(&biometric_header_tlvs, &0x81),
-                biometric_sub_type: tlv_get_byte(&biometric_header_tlvs, &0x82),
+                biometric_type: biometric_type.clone(),
+                biometric_sub_type,
                 creation_timestamp: tlv_get_bytes(&biometric_header_tlvs, &0x83),
                 validity_period_from_through: tlv_get_bytes(&biometric_header_tlvs, &0x85),
                 creator_of_biometric_data: tlv_get_bytes(&biometric_header_tlvs, &0x86),
@@ -80,14 +85,245 @@ struct RecordImage {
     data: Vec<u8>,
     /// What the record says the image is, when it says something passauf knows.
     declared: Option<BiometricImageFormat>,
+    /// Which finger or eye it is of, when the record says.
+    position: Option<String>,
 }
 
 /// The images in a record of the older kind, ISO/IEC 19794.
+///
+/// Each part of the standard opens its records with a name of its own.
 fn parse_iso_19794(record: &[u8]) -> Vec<RecordImage> {
-    return parse_iso_19794_5(record)
-        .map(|(data, declared)| RecordImage { data, declared })
-        .into_iter()
-        .collect();
+    return match record.get(..4) {
+        Some(b"FIR\0") => parse_iso_19794_4(record),
+        Some(b"IIR\0") => parse_iso_19794_6(record),
+        // A face, or something that parser will refuse.
+        _ => parse_iso_19794_5(record)
+            .map(|(data, declared)| RecordImage {
+                data,
+                declared,
+                position: None,
+            })
+            .into_iter()
+            .collect(),
+    };
+}
+
+/// Takes fields off the front of a record, or None where it ends too early.
+struct Fields<'a>(&'a [u8]);
+
+impl<'a> Fields<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let (taken, rest) = self.0.split_at_checked(count)?;
+        self.0 = rest;
+        return Some(taken);
+    }
+
+    /// A big-endian number of up to four bytes.
+    fn number(&mut self, bytes: usize) -> Option<usize> {
+        let value = self
+            .take(bytes)?
+            .iter()
+            .fold(0u32, |value, byte| (value << 8) | u32::from(*byte));
+        return usize::try_from(value).ok();
+    }
+}
+
+/// The version every ISO/IEC 19794 record ICAO 9303 allows gives after its name.
+const ISO_19794_VERSION: &[u8] = b"010\0";
+
+/// The fingerprints in an ISO/IEC 19794-4:2005 record.
+///
+/// A header for the whole record, then a shorter one ahead of each image. ICAO 9303 p10
+/// allows one image per record, but the format holds more, and reading them costs nothing.
+/// Whatever came before a record breaks off is kept.
+fn parse_iso_19794_4(record: &[u8]) -> Vec<RecordImage> {
+    let mut images = vec![];
+    if read_iso_19794_4(record, &mut images).is_none() {
+        warn!("A fingerprint record is malformed or cut short.");
+    }
+    return images;
+}
+
+fn read_iso_19794_4(record: &[u8], images: &mut Vec<RecordImage>) -> Option<()> {
+    let mut fields = Fields(record.get(4..)?);
+    if fields.take(4)? != ISO_19794_VERSION {
+        return None;
+    }
+    // Record length, capture device, acquisition level.
+    fields.take(6 + 2 + 2)?;
+    let count = fields.number(1)?;
+    // Scale units, then the scan's and the image's resolutions.
+    fields.take(1 + 4 * 2)?;
+    let depth = fields.number(1)?;
+    let compression = fields.number(1)?;
+    fields.take(2)?;
+
+    for _ in 0..count {
+        // Counts itself and the rest of this header.
+        let length = fields.number(4)?;
+        let position = fields.number(1)? as u64;
+        // View count and number, quality, impression type.
+        fields.take(4)?;
+        let width = fields.number(2)?;
+        let height = fields.number(2)?;
+        fields.take(1)?;
+        let data = fields.take(length.checked_sub(14)?)?;
+        if data.is_empty() {
+            continue;
+        }
+        let (data, declared) = match compression {
+            0 => with_netpbm_header(data, width, height, depth, 1),
+            2 => (data.to_vec(), Some(BiometricImageFormat::Wsq)),
+            3 => (data.to_vec(), Some(BiometricImageFormat::Jpeg)),
+            4 => (data.to_vec(), Some(BiometricImageFormat::Jpeg2000)),
+            5 => (data.to_vec(), Some(BiometricImageFormat::Png)),
+            // 1 is samples packed across byte boundaries.
+            _ => (data.to_vec(), None),
+        };
+        images.push(RecordImage {
+            data,
+            declared,
+            position: finger_position(position),
+        });
+    }
+    return Some(());
+}
+
+/// The irises in an ISO/IEC 19794-6:2005 record.
+///
+/// A header, then a group per eye, then the images of that eye.
+fn parse_iso_19794_6(record: &[u8]) -> Vec<RecordImage> {
+    let mut images = vec![];
+    if read_iso_19794_6(record, &mut images).is_none() {
+        warn!("An iris record is malformed or cut short.");
+    }
+    return images;
+}
+
+fn read_iso_19794_6(record: &[u8], images: &mut Vec<RecordImage>) -> Option<()> {
+    let mut fields = Fields(record.get(4..)?);
+    if fields.take(4)? != ISO_19794_VERSION {
+        return None;
+    }
+    // Record length, capture device.
+    fields.take(4 + 2)?;
+    let eyes = fields.number(1)?;
+    // Header length, image properties, iris diameter.
+    fields.take(3 * 2)?;
+    let format = fields.number(2)?;
+    let width = fields.number(2)?;
+    let height = fields.number(2)?;
+    let depth = fields.number(1)?;
+    // Image transformation, device ID.
+    fields.take(1 + 16)?;
+
+    for _ in 0..eyes {
+        let eye = fields.number(1)? as u64;
+        let count = fields.number(2)?;
+        for _ in 0..count {
+            // Image number, quality, rotation angle and its uncertainty.
+            fields.take(2 + 1 + 2 + 2)?;
+            let length = fields.number(4)?;
+            let data = fields.take(length)?;
+            if data.is_empty() {
+                continue;
+            }
+            let (data, declared) = match format {
+                0x02 => with_netpbm_header(data, width, height, depth, 1),
+                // The depth of a colour image counts all three channels.
+                0x04 => with_netpbm_header(data, width, height, depth / 3, 3),
+                0x06 | 0x08 => (data.to_vec(), Some(BiometricImageFormat::Jpeg)),
+                0x0A | 0x0C => (data.to_vec(), Some(BiometricImageFormat::JpegLs)),
+                0x0E | 0x10 => (data.to_vec(), Some(BiometricImageFormat::Jpeg2000)),
+                _ => (data.to_vec(), None),
+            };
+            images.push(RecordImage {
+                data,
+                declared,
+                position: eye_position(eye),
+            });
+        }
+    }
+    return Some(());
+}
+
+/// Give bare samples the header that makes them a PGM or PPM file.
+///
+/// Uncompressed samples are no use to anyone without the size, which only the record
+/// has. Anything but one byte per sample, or a size that does not fit the data, is left
+/// as it is rather than guessed at.
+fn with_netpbm_header(
+    samples: &[u8],
+    width: usize,
+    height: usize,
+    depth: usize,
+    channels: usize,
+) -> (Vec<u8>, Option<BiometricImageFormat>) {
+    // Two 16-bit numbers and a 3 cannot overflow the 64 bits this is done in.
+    let expected = width as u64 * height as u64 * channels as u64;
+    if depth != 8 || expected != samples.len() as u64 {
+        return (samples.to_vec(), None);
+    }
+    let (magic, format) = match channels {
+        1 => ("P5", BiometricImageFormat::Pgm),
+        _ => ("P6", BiometricImageFormat::Ppm),
+    };
+    let header = format!("{}\n{} {}\n255\n", magic, width, height);
+    return ([header.as_bytes(), samples].concat(), Some(format));
+}
+
+/// The finger a position code stands for, which both families of standards number alike.
+fn finger_position(code: u64) -> Option<String> {
+    let name = match code {
+        // Unknown, by its own account.
+        0 => return None,
+        1 => "Right thumb",
+        2 => "Right index finger",
+        3 => "Right middle finger",
+        4 => "Right ring finger",
+        5 => "Right little finger",
+        6 => "Left thumb",
+        7 => "Left index finger",
+        8 => "Left middle finger",
+        9 => "Left ring finger",
+        10 => "Left little finger",
+        13 => "Right four fingers",
+        14 => "Left four fingers",
+        15 => "Both thumbs",
+        other => return Some(format!("Finger or palm position {}", other)),
+    };
+    return Some(name.to_string());
+}
+
+/// The eye a code stands for, again the same in both.
+fn eye_position(code: u64) -> Option<String> {
+    return match code {
+        1 => Some("Right eye".to_string()),
+        2 => Some("Left eye".to_string()),
+        _ => None,
+    };
+}
+
+/// The position the template's own header gives, as ICAO 9303 p10 table 49 encodes it.
+///
+/// Only asked when the record does not say, and only of fingers and eyes: the scheme has
+/// no face in it.
+fn position_from_sub_type(biometric_type: Option<&[u8]>, sub_type: u8) -> Option<String> {
+    let side = sub_type & 0b11;
+    return match biometric_type {
+        // Fingerprint
+        Some([0x08]) => {
+            let finger = u64::from((sub_type >> 2) & 0b111);
+            match (side, finger) {
+                (1, 1..=5) => finger_position(finger),
+                (2, 1..=5) => finger_position(finger + 5),
+                _ => None,
+            }
+        }
+        // Iris
+        Some([0x10]) => eye_position(side.into()),
+        _ => None,
+    };
 }
 
 /// The children of a constructed TLV, borrowed, since an image is among them.
@@ -123,7 +359,9 @@ fn parse_iso_39794(record: &ber::Tlv) -> Vec<RecordImage> {
     let mut images = vec![];
     for block in blocks {
         let parse = match helpers::get_tlv_tag(block) {
+            0x64 => finger_image,
             0x65 => face_image,
+            0x66 => iris_image,
             tag => {
                 warn!("Skipping an ISO/IEC 39794 block of unknown kind {:X}.", tag);
                 continue;
@@ -163,6 +401,47 @@ fn face_image(representation: &ber::Tlv) -> Option<RecordImage> {
     return Some(RecordImage {
         data: helpers::get_tlv_value_bytes(child(block, 0x80)?),
         declared,
+        position: None,
+    });
+}
+
+/// The image in an ISO/IEC 39794-4 RepresentationBlock.
+fn finger_image(representation: &ber::Tlv) -> Option<RecordImage> {
+    let declared = child(representation, 0xA2)
+        .and_then(enumerated)
+        .and_then(|code| match code {
+            0 => Some(BiometricImageFormat::Pgm),
+            1 => Some(BiometricImageFormat::Wsq),
+            2 | 3 => Some(BiometricImageFormat::Jpeg2000),
+            4 => Some(BiometricImageFormat::Png),
+            _ => None,
+        });
+    return Some(RecordImage {
+        data: helpers::get_tlv_value_bytes(child(representation, 0x83)?),
+        declared,
+        position: child(representation, 0xA0)
+            .and_then(enumerated)
+            .and_then(finger_position),
+    });
+}
+
+/// The image in an ISO/IEC 39794-6 RepresentationBlock.
+fn iris_image(representation: &ber::Tlv) -> Option<RecordImage> {
+    let declared = child(representation, 0xA3)
+        .and_then(enumerated)
+        .and_then(|code| match code {
+            0 => Some(BiometricImageFormat::Pgm),
+            1 => Some(BiometricImageFormat::Ppm),
+            2 => Some(BiometricImageFormat::Png),
+            3 | 4 => Some(BiometricImageFormat::Jpeg2000),
+            _ => None,
+        });
+    return Some(RecordImage {
+        data: helpers::get_tlv_value_bytes(child(representation, 0x88)?),
+        declared,
+        position: child(representation, 0x80)
+            .and_then(helpers::parse_unsigned_integer)
+            .and_then(eye_position),
     });
 }
 
@@ -267,6 +546,12 @@ fn resolve_image_format(
 ) -> types::BiometricImageFormat {
     let sniffed = if crate::images::looks_like_jpeg2000(data) {
         Some(types::BiometricImageFormat::Jpeg2000)
+    } else if data.starts_with(&[0xFF, 0xA0]) {
+        // The marker WSQ opens with, which is laid out much like a JPEG otherwise.
+        Some(types::BiometricImageFormat::Wsq)
+    } else if declared == Some(types::BiometricImageFormat::JpegLs) {
+        // Opens with the same marker as a JPEG, so the bytes would not tell them apart.
+        declared
     } else if crate::images::looks_like_jpeg(data) {
         Some(types::BiometricImageFormat::Jpeg)
     } else if data.starts_with(b"\x89PNG\r\n\x1A\n") {
@@ -484,6 +769,186 @@ mod tests {
             assert_eq!(biometrics[0].image_format, expected);
             assert_eq!(biometrics[0].format_type, vec![0x00, 0x2A]);
         }
+    }
+
+    /// An ISO/IEC 19794-4:2005 record.
+    fn finger_record(compression: u8, fingers: &[(u8, &[u8])], width: u16, height: u16) -> Vec<u8> {
+        let mut body = vec![];
+        for (position, image) in fingers {
+            body.extend(((image.len() + 14) as u32).to_be_bytes());
+            body.extend([*position, 1, 1, 90, 0]);
+            body.extend(width.to_be_bytes());
+            body.extend(height.to_be_bytes());
+            body.push(0);
+            body.extend(*image);
+        }
+        let mut record = b"FIR\0010\0".to_vec();
+        record.extend(&(32 + body.len() as u64).to_be_bytes()[2..]);
+        record.extend([0, 0, 0, 31, fingers.len() as u8, 1]);
+        record.extend([0x01, 0xF4].repeat(4));
+        record.extend([8, compression, 0, 0]);
+        assert_eq!(record.len(), 32);
+        return [record, body].concat();
+    }
+
+    /// An ISO/IEC 19794-6:2005 record.
+    fn iris_record(format: u16, depth: u8, eyes: &[(u8, &[u8])], size: (u16, u16)) -> Vec<u8> {
+        let mut record = b"IIR\0010\0".to_vec();
+        record.extend([0; 4]);
+        record.extend([0, 0, eyes.len() as u8, 0, 45, 0, 0, 0, 0]);
+        record.extend(format.to_be_bytes());
+        record.extend(size.0.to_be_bytes());
+        record.extend(size.1.to_be_bytes());
+        record.extend([depth, 0]);
+        record.extend([0; 16]);
+        assert_eq!(record.len(), 45);
+        for (eye, image) in eyes {
+            record.extend([*eye, 0, 1, 0, 1, 80, 0, 0, 0, 0]);
+            record.extend((image.len() as u32).to_be_bytes());
+            record.extend(*image);
+        }
+        return record;
+    }
+
+    const WSQ: &[u8] = &[0xFF, 0xA0, 0xFF, 0xA4, 0x00, 0x3A];
+
+    fn summary(record: Vec<u8>) -> Vec<(Option<String>, BiometricImageFormat, Vec<u8>)> {
+        return parse_biometric_info_template_group_template(&group(record))
+            .into_iter()
+            .map(|biometric| (biometric.position, biometric.image_format, biometric.data))
+            .collect();
+    }
+
+    #[test]
+    fn reads_fingerprints_in_iso_19794() {
+        let record = finger_record(2, &[(2, WSQ), (7, WSQ)], 300, 400);
+        assert_eq!(
+            summary(tlv(&[0x5F, 0x2E], &record)),
+            vec![
+                (
+                    Some("Right index finger".to_string()),
+                    BiometricImageFormat::Wsq,
+                    WSQ.to_vec()
+                ),
+                (
+                    Some("Left index finger".to_string()),
+                    BiometricImageFormat::Wsq,
+                    WSQ.to_vec()
+                ),
+            ]
+        );
+    }
+
+    /// Bare samples become a file something can open, but only when the sizes agree.
+    #[test]
+    fn uncompressed_samples_get_a_header() {
+        let record = finger_record(0, &[(0, &[1, 2, 3, 4, 5, 6])], 3, 2);
+        assert_eq!(
+            summary(tlv(&[0x5F, 0x2E], &record)),
+            vec![(
+                None,
+                BiometricImageFormat::Pgm,
+                b"P5\n3 2\n255\n\x01\x02\x03\x04\x05\x06".to_vec()
+            )]
+        );
+        let record = finger_record(0, &[(0, &[1, 2, 3, 4, 5])], 3, 2);
+        assert_eq!(
+            summary(tlv(&[0x5F, 0x2E], &record)),
+            vec![(None, BiometricImageFormat::Reserved, vec![1, 2, 3, 4, 5])]
+        );
+        let record = iris_record(0x04, 24, &[(2, &[1, 2, 3, 4, 5, 6])], (2, 1));
+        assert_eq!(
+            summary(tlv(&[0x5F, 0x2E], &record)),
+            vec![(
+                Some("Left eye".to_string()),
+                BiometricImageFormat::Ppm,
+                b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06".to_vec()
+            )]
+        );
+    }
+
+    #[test]
+    fn reads_irises_in_iso_19794() {
+        let jpeg_ls = [0xFF, 0xD8, 0xFF, 0xF7, 0x00];
+        let record = iris_record(0x0A, 8, &[(1, &jpeg_ls), (2, &jpeg_ls)], (640, 480));
+        let images = summary(tlv(&[0x5F, 0x2E], &record));
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].0.as_deref(), Some("Right eye"));
+        assert_eq!(images[1].0.as_deref(), Some("Left eye"));
+        assert_eq!(images[1].1, BiometricImageFormat::JpegLs);
+        assert_eq!(images[1].2, jpeg_ls);
+    }
+
+    /// Cut anywhere, a record gives up the images before the cut and nothing else.
+    #[test]
+    fn truncated_finger_and_iris_records_are_not_fatal() {
+        for record in [
+            finger_record(2, &[(2, WSQ), (7, WSQ)], 300, 400),
+            iris_record(0x0E, 8, &[(1, WSQ), (2, WSQ)], (640, 480)),
+        ] {
+            for length in 0..record.len() {
+                let images = parse_iso_19794(&record[..length]);
+                assert!(images.len() < 2);
+                assert!(images.iter().all(|image| image.data == WSQ));
+            }
+            assert_eq!(parse_iso_19794(&record).len(), 2);
+        }
+        // An image that claims to be shorter than its own header, or endless.
+        for length in [[0, 0, 0, 13], [0xFF; 4]] {
+            let mut record = finger_record(2, &[(2, WSQ)], 300, 400);
+            record[32..36].copy_from_slice(&length);
+            assert!(parse_iso_19794(&record).is_empty());
+        }
+    }
+
+    #[test]
+    fn reads_fingerprints_and_irises_in_iso_39794() {
+        let finger = |position: u8| {
+            [
+                tlv(&[0xA0], &[0x80, 0x01, position]),
+                tlv(&[0xA1], &[0x80, 0x01, 0x00]),
+                tlv(&[0xA2], &[0x80, 0x01, 0x01]),
+                tlv(&[0x83], WSQ),
+            ]
+            .concat()
+        };
+        let images = summary(iso_39794(0x64, &[finger(6), finger(0)]));
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].0.as_deref(), Some("Left thumb"));
+        assert_eq!(images[1].0, None);
+        assert!(images
+            .iter()
+            .all(|image| image.1 == BiometricImageFormat::Wsq && image.2 == WSQ));
+
+        let iris = [
+            vec![0x80, 0x01, 0x01],
+            tlv(&[0xA1], &[0x80, 0x01, 0x02]),
+            vec![0x82, 0x01, 0x08],
+            tlv(&[0xA3], &[0x80, 0x01, 0x03]),
+            tlv(&[0x88], JP2),
+        ]
+        .concat();
+        assert_eq!(
+            summary(iso_39794(0x66, &[iris])),
+            vec![(
+                Some("Right eye".to_string()),
+                BiometricImageFormat::Jpeg2000,
+                JP2.to_vec()
+            )]
+        );
+    }
+
+    /// The examples of ICAO 9303 p10 table 52: 0A is a left pointer finger, 09 a right.
+    #[test]
+    fn falls_back_on_the_position_in_the_header() {
+        let position = |kind: u8, sub_type| position_from_sub_type(Some(&[kind]), sub_type);
+        assert_eq!(position(0x08, 0x0A).as_deref(), Some("Left index finger"));
+        assert_eq!(position(0x08, 0x09).as_deref(), Some("Right index finger"));
+        assert_eq!(position(0x08, 0x16).as_deref(), Some("Left little finger"));
+        assert_eq!(position(0x08, 0x01), None);
+        assert_eq!(position(0x10, 0x01).as_deref(), Some("Right eye"));
+        assert_eq!(position(0x02, 0x01), None);
+        assert_eq!(position_from_sub_type(None, 0x0A), None);
     }
 
     /// A 3D shape, and a representation with nothing in it.

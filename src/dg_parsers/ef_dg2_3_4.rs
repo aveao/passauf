@@ -14,6 +14,9 @@ impl types::EFDG2_3_4 {
     #[cfg(feature = "cli")]
     pub fn fancy_print(&self, data_group: &types::DataGroup) {
         dg_helpers::print_section_intro(data_group);
+        if self.stated_count == Some(0) {
+            info!("<d>The document says none are stored.</>");
+        }
         for (i, biometric) in self.biometrics.iter().enumerate() {
             info!(
                 "{:^pad_len$}",
@@ -22,6 +25,7 @@ impl types::EFDG2_3_4 {
                 pad_len = dg_helpers::SECTION_TITLE_PAD_TO_LEN + 9
             );
 
+            dg_helpers::print_option_string_element("Position", &biometric.position);
             dg_helpers::print_option_binary_element("Header version", &biometric.header_version);
             dg_helpers::print_option_binary_element("Biometric type", &biometric.biometric_type);
             dg_helpers::print_option_debug_element(
@@ -79,7 +83,12 @@ pub fn parser(
 
     // Deserialize the file from the given TLV data.
     let result = types::EFDG2_3_4 {
-        biometrics: biometrics,
+        stated_count: helpers::get_tlv_by_tag(
+            &helpers::get_tlv_constructed_value(biometric_info_template_group_template_tlv),
+            0x02,
+        )
+        .and_then(|count| helpers::get_tlv_value_bytes(count).first().copied()),
+        biometrics,
     };
     if print_data {
         #[cfg(feature = "cli")]

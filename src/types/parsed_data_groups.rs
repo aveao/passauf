@@ -26,6 +26,9 @@ pub enum BiometricImageFormat {
     Pgm,
     /// The same in colour.
     Ppm,
+    /// What fingerprints are usually compressed with.
+    Wsq,
+    JpegLs,
     /// Nothing passauf can put a name to.
     Reserved,
 }
@@ -38,6 +41,8 @@ impl BiometricImageFormat {
             BiometricImageFormat::Png => "png",
             BiometricImageFormat::Pgm => "pgm",
             BiometricImageFormat::Ppm => "ppm",
+            BiometricImageFormat::Wsq => "wsq",
+            BiometricImageFormat::JpegLs => "jls",
             BiometricImageFormat::Reserved => "image_bin",
         }
         .to_string()
@@ -56,6 +61,10 @@ pub struct Biometric {
     pub creator_of_biometric_data: Option<Vec<u8>>,
     pub format_owner: Vec<u8>,
     pub format_type: Vec<u8>,
+    /// Which finger or eye this is, when the record or the header says.
+    pub position: Option<String>,
+    /// The image as the record holds it, except that uncompressed samples are given
+    /// the header of a PGM or PPM file.
     pub data: Vec<u8>,
     pub image_format: BiometricImageFormat,
 }
@@ -63,6 +72,9 @@ pub struct Biometric {
 #[derive(Debug)]
 pub struct EFDG2_3_4 {
     // ICAO 9303 part 10, edition 8, 4.7.2/3/4
+    /// How many biometrics the file says it holds. A document made for fingerprints but
+    /// issued without any has a DG3 that says 0 (section 4.7.3.2.2).
+    pub stated_count: Option<u8>,
     pub biometrics: Vec<Biometric>,
 }
 
