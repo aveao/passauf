@@ -224,8 +224,7 @@ impl fmt::Display for SessionError {
             ),
             SessionError::InvalidCan => write!(
                 f,
-                "A CAN is the digits 0 to 9 and nothing else, so that one was not tried on \
-                 the document."
+                "A CAN can only contain digits, so this one was not tried on the document."
             ),
             SessionError::BacFailed(detail) => {
                 write!(f, "Basic Access Control failed: {}.", detail)
@@ -241,14 +240,14 @@ impl fmt::Display for SessionError {
             ),
             SessionError::UnexpectedStatus(status_code) => write!(
                 f,
-                "The document refused a step the read cannot go on without (status {:04X}, {}).",
+                "The document refused a step that the read needs (status {:04X}, {}).",
                 status_code,
                 iso7816::status_text(*status_code)
             ),
             SessionError::PaceFailed(detail) => write!(
                 f,
-                "The document offers PACE and PACE failed, so the read stopped instead of \
-                 falling back to BAC: {}",
+                "The document offers PACE but it failed, so the read stopped without falling \
+                 back to BAC: {}",
                 detail
             ),
             SessionError::SecureMessaging(error) => write!(
@@ -459,8 +458,8 @@ impl Integrity {
             HashCheck::NotCovered => {
                 self.uncovered.push(number);
                 let warning = format!(
-                    "{} was read, but EF.SOD has no hash for it, so nothing vouches for its \
-                     contents. EF.SOD is meant to cover every data group a document holds.",
+                    "{} was read, but EF.SOD has no hash for it, so its contents could not be \
+                     checked. EF.SOD is meant to cover every data group in the document.",
                     dg_info.name
                 );
                 warn!("{}", warning);
@@ -627,9 +626,9 @@ where
             // EF.CardAccess exists purely to carry PACE parameters, so a
             // document that has one almost certainly supports PACE. Blaming the
             // document here would send the user looking in the wrong place.
-            "This build of passauf has no PACE support, but this eMRTD has an EF.CardAccess, \
-             so it almost certainly does support PACE. Falling back to BAC, which will fail \
-             outright if this document is PACE-only."
+            "This build of passauf has no PACE support, but this eMRTD has an EF.CardAccess, so \
+             it almost certainly supports PACE. Falling back to BAC, which will fail if the \
+             document is PACE-only."
         } else {
             "PACE isn't available on this eMRTD, authenticating with BAC."
         };
@@ -932,8 +931,8 @@ where
                 // at all when EF.SOD could not be read.
                 Some(ParsedDataGroup::EFDG14(_)) if file.hash != HashCheck::Matches => {
                     let warning = format!(
-                        "{}, so its Chip Authentication key was not used and the chip's \
-                         genuineness is unverified.",
+                        "{}, so its Chip Authentication key was not used and the chip could not \
+                         be checked.",
                         not_vouched_for("DG14", &file.hash)
                     );
                     warn!("{}", warning);
@@ -951,8 +950,8 @@ where
                     // Both files have had their turn, and neither had a key to try.
                     if chip_authentication == ChipAuthentication::NoKeyAvailable {
                         let warning = "Chip Authentication Mapping was used, but neither \
-                                       EF.CardSecurity nor DG14 gave a usable key to check it \
-                                       against, so the chip's genuineness is unverified."
+                                       EF.CardSecurity nor DG14 has a usable key to check it \
+                                       against, so the chip could not be checked."
                             .to_string();
                         warn!("{}", warning);
                         warnings.push(warning);
@@ -969,7 +968,7 @@ where
     #[cfg(feature = "pace")]
     if pending_chip_authentication.is_some() {
         let warning = "Chip Authentication Mapping was used, but the document has no readable \
-                       DG14 to check it against, so the chip's genuineness is unverified."
+                       DG14 to check it against, so the chip could not be checked."
             .to_string();
         warn!("{}", warning);
         warnings.push(warning);
@@ -1331,9 +1330,9 @@ fn check_card_access(files: &[FileRead], warnings: &mut Vec<String>) -> CardAcce
             }
             for entry in missing_from_card_access.iter() {
                 let warning = format!(
-                    "EF.CardAccess leaves out {}, which a file meant to be signed lists. EF.CardAccess is not \
-                     signed, so this is what removing a PACE option from it would look like, \
-                     though it can also be the issuer's mistake.",
+                    "EF.CardAccess does not list {}, but a file that is meant to be signed does. \
+                     EF.CardAccess is not signed, so someone may have removed a PACE option from \
+                     it. It can also be a mistake by the issuer.",
                     entry
                 );
                 warn!("{}", warning);
@@ -1498,8 +1497,8 @@ where
     // As with CAM: a key nobody vouches for is one a forged chip could have put there.
     if *hash != HashCheck::Matches {
         warn_that(format!(
-            "{}, so Chip Authentication was not run with its key and the chip's genuineness \
-             is unverified.",
+            "{}, so Chip Authentication was not run with its key and the chip could not be \
+             checked.",
             not_vouched_for("DG14", hash)
         ));
         return (ChipAuthentication::Incomplete, true);
@@ -1514,8 +1513,8 @@ where
                 variant.group
             );
             info!(
-                "<d>Note: without Passive Authentication that key itself is unverified, so this \
-                 does not prove the document is genuine.</>"
+                "<d>Note: passauf cannot tell who issued that key without Passive \
+                 Authentication, so this does not prove that the document is genuine.</>"
             );
             let passed = ChipAuthentication::Passed {
                 method: ChipAuthenticationMethod::Standalone,
@@ -1536,9 +1535,9 @@ where
         }
         Err(Failure::Refused(status)) => {
             warn_that(format!(
-                "The document publishes a Chip Authentication key, but its chip refused to run \
-                 Chip Authentication ({:04X}, {}). That can be a quirk of the chip, but a copy \
-                 without the private key could do the same.",
+                "The document has a Chip Authentication key, but its chip refused to run Chip \
+                 Authentication ({:04X}, {}). Some chips may just do this, but a copy without \
+                 the private key could do the same.",
                 status,
                 iso7816::status_text(status)
             ));
@@ -1546,7 +1545,7 @@ where
         }
         Err(Failure::Interrupted(error)) => {
             let mut warning = format!(
-                "Chip Authentication was cut short, so the chip's genuineness is unverified. {}",
+                "Chip Authentication was cut short, so the chip could not be checked. {}",
                 error
             );
             if variant.needs_extended_length() {
@@ -1605,8 +1604,7 @@ where
     };
     if *hash != HashCheck::Matches {
         return incomplete(format!(
-            "{}, so Active Authentication was not run with its key and shows nothing about \
-             the chip.",
+            "{}, so Active Authentication was not run with its key.",
             not_vouched_for("DG15", hash)
         ));
     }
@@ -1628,8 +1626,8 @@ where
                 helpers::for_terminal(&description)
             );
             info!(
-                "<d>Note: without Passive Authentication that key itself is unverified, so this \
-                 does not prove the document is genuine.</>"
+                "<d>Note: passauf cannot tell who issued that key without Passive \
+                 Authentication, so this does not prove that the document is genuine.</>"
             );
             return ActiveAuthentication::Passed {
                 key: description,
@@ -1646,9 +1644,9 @@ where
         }
         Err(Failure::Refused(status)) => {
             return incomplete(format!(
-                "The document publishes an Active Authentication key, but its chip refused to \
-                 sign ({:04X}, {}). That can be a quirk of the chip, but a copy without the \
-                 private key could do the same.",
+                "The document has an Active Authentication key, but its chip refused to sign \
+                 ({:04X}, {}). Some chips may just do this, but a copy without the private key \
+                 could do the same.",
                 status,
                 iso7816::status_text(status)
             ))
@@ -1698,8 +1696,8 @@ fn verify_chip_authentication(
                 pending.curve()
             );
             info!(
-                "<d>Note: without Passive Authentication that key itself is unverified, so this \
-                 does not prove the document is genuine.</>"
+                "<d>Note: passauf cannot tell who issued that key without Passive \
+                 Authentication, so this does not prove that the document is genuine.</>"
             );
             return ChipAuthentication::Passed {
                 method: ChipAuthenticationMethod::Mapping,
@@ -1819,8 +1817,8 @@ fn data_groups_missing_from_ef_com(
 fn warn_missing_from_ef_com(missing: &[u64], consequence: &str, warnings: &mut Vec<String>) {
     for data_group_number in missing.iter() {
         let warning = format!(
-            "EF.SOD covers DG{} but EF.COM does not list it{}. EF.COM is not covered by \
-             EF.SOD, so an entry removed from it cannot be detected by EF.SOD's signature.",
+            "EF.SOD covers DG{} but EF.COM does not list it{}. EF.SOD does not cover EF.COM, so \
+             its signature cannot show whether an entry was removed from EF.COM.",
             data_group_number, consequence
         );
         warn!("{}", warning);
@@ -1951,7 +1949,7 @@ mod tests {
     fn the_pace_failed_message_reads_as_one_sentence() {
         assert_eq!(
             SessionError::PaceFailed("the chip said no".to_string()).to_string(),
-            "The document offers PACE and PACE failed, so the read stopped instead of \
+            "The document offers PACE but it failed, so the read stopped without \
              falling back to BAC: the chip said no"
         );
     }

@@ -53,7 +53,7 @@ pub fn parser(
 ) -> Option<types::ParsedDataGroup> {
     let objects = helpers::parse_tlvs(data);
     if objects.is_empty() {
-        warn!("EF.ATR/INFO holds nothing passauf can make out.");
+        warn!("EF.ATR/INFO has nothing in it that passauf can read.");
         return None;
     }
 

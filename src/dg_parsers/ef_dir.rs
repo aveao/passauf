@@ -80,7 +80,7 @@ pub fn parser(
         })
         .collect();
     if applications.is_empty() {
-        warn!("EF.DIR lists no applications passauf can make out.");
+        warn!("EF.DIR lists no applications that passauf can read.");
         return None;
     }
 

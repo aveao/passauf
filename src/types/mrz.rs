@@ -152,7 +152,7 @@ impl MrzScanFailure {
 impl fmt::Display for MrzScanFailure {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         return match self {
-            Self::NoCandidates => write!(f, "Nothing came back the length of an MRZ row."),
+            Self::NoCandidates => write!(f, "None of the rows read are as long as an MRZ row."),
             Self::NoLayout { lengths } => write!(
                 f,
                 "Rows of {} characters. A passport needs two of 44, an identity card three of 30.",
@@ -178,7 +178,7 @@ impl fmt::Display for MrzScanFailure {
             } => write!(
                 f,
                 "{}x{} read, but the {} check digit{} did not match. A character is being \
-                 misread; hold steadier or move closer.",
+                 misread. Hold the phone steadier or move closer.",
                 lines,
                 length,
                 failed.join(" and "),
@@ -190,8 +190,8 @@ impl fmt::Display for MrzScanFailure {
                 failed,
             } => write!(
                 f,
-                "{}x{} read, but the {} cannot be right. A character is being misread; \
-                 hold steadier or move closer.",
+                "{}x{} read, but the {} cannot be right. A character is being misread. Hold the \
+                 phone steadier or move closer.",
                 lines,
                 length,
                 failed.join(" and "),

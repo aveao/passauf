@@ -162,8 +162,8 @@ fn print_integrity_summary(integrity: &session::Integrity) {
         warn!("No data group hashes could be checked against EF.SOD.");
     } else if integrity.mismatched.is_empty() && !integrity.uncovered.is_empty() {
         warn!(
-            "{} data group hashes match EF.SOD, but EF.SOD has no hash for {}, so nothing \
-             vouches for {}.",
+            "{} data group hashes match EF.SOD, but EF.SOD has no hash for {}, so {} could not \
+             be checked.",
             integrity.checked.len(),
             integrity
                 .uncovered
@@ -174,7 +174,7 @@ fn print_integrity_summary(integrity: &session::Integrity) {
             if integrity.uncovered.len() == 1 {
                 "it"
             } else {
-                "them"
+                "they"
             }
         );
     } else if integrity.mismatched.is_empty() {
@@ -183,8 +183,8 @@ fn print_integrity_summary(integrity: &session::Integrity) {
             integrity.checked.len()
         );
         info!(
-            "<d>Note: EF.SOD's own signature is not verified, so this shows the document is \
-             internally consistent, not that it is genuine.</>"
+            "<d>Note: EF.SOD's signature is not verified, so this shows that the document's \
+             files match each other, not that it is genuine.</>"
         );
     } else {
         error!(
@@ -232,7 +232,7 @@ fn print_cryptography(read: &session::DocumentRead) {
             passauf::helpers::for_terminal(&entry.source)
         );
     }
-    info!("<d>Read, not verified: a forged document can describe itself however it likes.</>");
+    info!("<d>None of this is verified, and a forged document can say anything here.</>");
 }
 
 fn main() -> ExitCode {
