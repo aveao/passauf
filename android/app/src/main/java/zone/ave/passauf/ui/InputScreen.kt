@@ -40,7 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,27 +73,25 @@ fun InputScreen(
     onReady: () -> Unit,
     onScanned: (PassaufNative.ScannedMrz) -> Unit,
     onOpenSaved: (Uri) -> Unit,
+    /** Whether the camera is up, which the bar above this screen has to know too. */
+    scanning: Boolean,
+    onScanningChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val openSaved = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { source -> source?.let(onOpenSaved) }
-    // Local to this screen rather than a state in the ViewModel: scanning is a way of
-    // filling the form in, not a step of reading a document, and the back stack should
-    // treat it that way. Saved, because turning the phone to fit a document under the
-    // camera recreates the activity, and that should not be a way out of the scanner.
-    var scanning by rememberSaveable { mutableStateOf(false) }
 
     if (scanning) {
-        BackHandler { scanning = false }
+        BackHandler { onScanningChange(false) }
         ScanMrzScreen(
             // Straight on to the chip. The scanner does not report a zone until every
             // check digit in it has passed, so there is nothing left to confirm.
             onFound = { scanned ->
-                scanning = false
+                onScanningChange(false)
                 onScanned(scanned)
             },
-            onCancel = { scanning = false },
+            onCancel = { onScanningChange(false) },
             modifier = modifier,
         )
         return
@@ -136,7 +133,7 @@ fun InputScreen(
 
         if (form.kind == KeyKind.MRZ) {
             OutlinedButton(
-                onClick = { scanning = true },
+                onClick = { onScanningChange(true) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Filled.PhotoCamera, contentDescription = null)

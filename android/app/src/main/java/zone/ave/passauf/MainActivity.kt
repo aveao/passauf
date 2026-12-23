@@ -223,6 +223,10 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
     var settings by rememberSaveable { mutableStateOf(false) }
     // One step further aside, reached only from settings.
     var licences by rememberSaveable { mutableStateOf(false) }
+    // The camera is a way of filling the form in, not a step of reading a document, so
+    // it is not a ReadState either. Saved, because turning the phone to fit a document
+    // under the camera recreates the activity, and that should not be a way out of it.
+    var scanning by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -232,6 +236,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
                         when {
                             licences -> "Open-source licences"
                             settings -> "Settings"
+                            scanning -> "Scan with camera"
                             else -> "passauf"
                         },
                     )
@@ -252,6 +257,13 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
                                 contentDescription = "Back",
                             )
                         }
+                    } else if (scanning) {
+                        IconButton(onClick = { scanning = false }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to the details",
+                            )
+                        }
                     } else if (state !is ReadState.Editing) {
                         IconButton(onClick = viewModel::backToForm) {
                             Icon(
@@ -264,7 +276,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
                 actions = {
                     // Only from the form: opening settings mid-read would either
                     // interrupt it or pretend the change applied to it.
-                    if (!settings && state is ReadState.Editing) {
+                    if (!settings && !scanning && state is ReadState.Editing) {
                         IconButton(onClick = { settings = true }) {
                             Icon(Icons.Filled.Settings, contentDescription = "Settings")
                         }
@@ -318,6 +330,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
                 onReady = viewModel::armScanner,
                 onScanned = viewModel::useScannedMrz,
                 onOpenSaved = viewModel::openSavedRead,
+                scanning = scanning,
+                onScanningChange = { scanning = it },
                 modifier = modifier,
             )
             is ReadState.WaitingForTag -> WaitingScreen(
