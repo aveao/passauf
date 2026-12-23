@@ -88,7 +88,7 @@ Helpful links from my last implementation:
 - [I have a list of known quirks in eMRTD data](https://ave.zone/tech/emrtd-data-quirks), which implementations have to account for.
 - [Here's a list of eMRTDs that are known to work with my other implementation, I suspect they'd all work with this too](https://github.com/RfidResearchGroup/proxmark3/issues/1117).
 
-So far I only plan to support LDS1, but if I find any eMRTDs supporting LDS2 I may look into it.
+LDS1 is the passport data that every eMRTD has. passauf can also read [LDS2](#lds2), but I haven't found an eMRTD that has it.
 
 ¹: See Terminology section in infodump.md.
 
@@ -168,11 +168,35 @@ If the document has a key in **DG15**, passauf also asks the chip to sign a rand
 
 RSA (ISO/IEC 9796-2 scheme 1, with SHA-1 or SHA-2) and ECDSA on the curves listed above are supported. The signature of an RSA key over about 1800 bits is too long for a short APDU, so passauf asks for it with an extended length one, which the reader has to support too.
 
+### Terminal Authentication
+
+Some files are only for readers the issuing country has approved: fingerprints (DG3), irises (DG4) and everything in LDS2 (see below). Such a reader has to show the chip a chain of certificates and sign a challenge with its own key (ICAO 9303 part 11, section 7.1).
+
+**passauf comes with no certificates or keys, and can't get you any.** Issuing countries give them to border authorities, and to testers for specimen documents. If you have some, use them like this:
+```bash
+passauf -n A123B234 -b 030201 -e 350212 --export --terminal-cert dv.cvcert --terminal-cert terminal.cvcert --terminal-key terminal.pem
+```
+
+- Certificates are card verifiable certificates (`7F21`), in any order. A file can have more than one.
+- The key can be PEM or DER, as PKCS #8 or in the older format for EC or RSA keys. It can't be encrypted.
+- ECDSA and RSA-PSS are supported. The older RSA PKCS #1 v1.5 signatures are not.
+- It runs after the other files have been read and after CAM or Chip Authentication, which it needs. If it fails, you only miss the restricted files.
+- Fingerprints and irises are only read with `--export`. Fingerprints are usually compressed with WSQ, which passauf saves but does not decode.
+
+**This can change a chip for good.** A chip takes the dates in valid certificates as a sign of what day it is, and remembers them. After that it refuses certificates that had expired by then. A link certificate can also replace the key it trusts. Without `--terminal-cert`, passauf sends none of this.
+
+### LDS2
+
+LDS2 adds three optional applications to a document: travel records (entry and exit stamps), visa records and additional biometrics. `EF.DIR` lists the ones a document has, and passauf tells you about them on every read.
+
+Reading them needs PACE and Terminal Authentication with certificates that give access to them. passauf reads every record it is allowed to, shows it and saves it with `--export`. **It only reads them.** It has no command for adding stamps or visas.
+
+Each record is signed, and passauf checks the signature against the certificate stored next to it. That shows if a record was changed after it was signed. It doesn't show who signed it, as passauf doesn't check who issued the certificate.
+
 ### Not implemented
 
 - Explicit (non-standardized) domain parameters in a `PACEDomainParameterInfo`. passauf rejects these and says why.
 - The other half of Passive Authentication, which is verifying `EF.SOD`'s signature and building a certificate path to a Country Signing CA. The next section covers the half that is done.
-- Terminal Authentication, including the `0x7F4C` Certificate Holder Authorization Template in MSE:Set AT. This is needed to read data groups protected by EAC, such as DG3 (fingerprints) and DG4 (irises). passauf parses both if a document hands them over without it. Fingerprints are usually compressed with WSQ, which passauf saves but does not decode.
 
 ### Data group hashes (half of Passive Authentication)
 
@@ -194,9 +218,9 @@ The missing half would verify `EF.SOD`'s CMS signature against the Document Sign
 - Appendix H.1: Integrated Mapping.
 - Appendix I: Chip Authentication Mapping.
 
-ICAO has no worked example for Chip Authentication, so the tests read a simulated document, once as a genuine chip and once as a copy without the private key. PACE is also run against the simulated document with every parameter set in the table above and every cipher. Each curve is checked against keys, shared secrets and signatures made with OpenSSL.
+ICAO has no worked example for Chip Authentication, so the tests read a simulated document, once as a genuine chip and once as a copy without the private key. Terminal Authentication and LDS2 are tested against the same simulated document, with certificates made for the test, and RSA-PSS against a signature from OpenSSL. PACE is also run against the simulated document with every parameter set in the table above and every cipher. Each curve is checked against keys, shared secrets and signatures made with OpenSSL.
 
-**None of this shows how a real chip behaves.** The parameter sets and keys that are rare on real documents have only been tried in software.
+**None of this shows how a real chip behaves.** The parameter sets and keys that are rare on real documents have only been tried in software, and so have Terminal Authentication and LDS2.
 
 If you compare against those appendices yourself, watch out for two things:
 

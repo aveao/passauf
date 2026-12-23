@@ -186,9 +186,12 @@ What is **not** checked:
   revocation and validity dates. The app does none of this. ICAO 9303 p11 sections
   4.4.3.5.2 and 6.2.2 require Passive Authentication alongside Chip Authentication, so
   a Chip Authentication pass in this app does not show that the chip is genuine.
-- **Terminal Authentication.** Documents that protect fingerprints (DG3) and irises
-  (DG4) with Extended Access Control will not hand them over without it. The app reads
-  them if the document allows it, but cannot display fingerprints compressed with WSQ.
+- **Terminal Authentication.** The command-line tool can run it for those who have
+  certificates, but the app has no way to load any. Documents that restrict fingerprints
+  (DG3) and irises (DG4) will not hand them over without it. The app reads them if the
+  document allows it, but cannot display fingerprints compressed with WSQ. If a document
+  has LDS2 travel records, visas or more biometrics, the app only says so. It can
+  show them from a zip of the files the command-line tool saved.
 
 ## Privacy
 
