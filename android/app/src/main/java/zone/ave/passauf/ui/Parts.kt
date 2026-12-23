@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -100,6 +102,21 @@ fun GroupRow(
         trailing()
     }
 }
+
+/** One row of a [Group] that turns something on or off, tapped anywhere along it. */
+@Composable
+fun ToggleRow(
+    title: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    note: String? = null,
+) = GroupRow(
+    title = title,
+    note = note,
+    modifier = modifier.toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
+    trailing = { Checkbox(checked = checked, onCheckedChange = null) },
+)
 
 @Composable
 fun GroupDivider() = HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

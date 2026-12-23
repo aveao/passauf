@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -299,6 +300,13 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                     // Only from the form: opening settings mid-read would either
                     // interrupt it or pretend the change applied to it.
                     if (!settings && !scanning && state is ReadState.Editing) {
+                        // The details stay for the next read of the same document. This is
+                        // for when the next one belongs to somebody else.
+                        if (form.hasDetails) {
+                            TextButton(
+                                onClick = { viewModel.updateForm { it.withoutDetails() } },
+                            ) { Text("Clear") }
+                        }
                         IconButton(onClick = { settings = true }) {
                             Icon(Icons.Filled.Settings, contentDescription = "Settings")
                         }

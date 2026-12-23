@@ -1,27 +1,24 @@
 package zone.ave.passauf.ui
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,10 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -44,18 +38,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import zone.ave.passauf.AccessForm
-import zone.ave.passauf.KeyKind
-import zone.ave.passauf.MrzDate
-import zone.ave.passauf.PassaufNative
+import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import zone.ave.passauf.AccessForm
+import zone.ave.passauf.KeyKind
+import zone.ave.passauf.MrzDate
+import zone.ave.passauf.PassaufNative
+import zone.ave.passauf.checkDigit
 
 private val MRZ_DATE = DateTimeFormatter.ofPattern("yyMMdd").withZone(ZoneOffset.UTC)
 
@@ -97,156 +96,180 @@ fun InputScreen(
         return
     }
 
-    Column(
+    // At least as tall as the screen, so that what is at the bottom sits at the bottom
+    // where there is room, and scrolls with the rest where there is not.
+    BoxWithConstraints(
         modifier = modifier
             // The app draws edge to edge, so the keyboard would otherwise cover the
             // lower fields and leave nowhere to scroll them to.
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .imePadding(),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "What is printed on the document?",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-            )
-            // The details stay for the next read of the same document. This is for when
-            // the next one belongs to somebody else.
-            if (form.hasDetails) {
-                TextButton(onClick = { onChange { it.withoutDetails() } }) { Text("Clear") }
-            }
-        }
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .padding(start = PAGE, top = 6.dp, end = PAGE, bottom = 18.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Choice(
+                    options = KeyKind.entries,
+                    selected = form.kind,
+                    label = { if (it == KeyKind.MRZ) "MRZ" else "CAN" },
+                    onSelect = { kind -> onChange { it.copy(kind = kind) } },
+                )
 
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            KeyKind.entries.forEachIndexed { index, kind ->
-                SegmentedButton(
-                    selected = form.kind == kind,
-                    onClick = { onChange { it.copy(kind = kind) } },
-                    shape = SegmentedButtonDefaults.itemShape(index, KeyKind.entries.size),
-                ) {
-                    // Short enough to stay on one line with large text, where a second
-                    // one makes this half of the switch taller than the other.
-                    Text(if (kind == KeyKind.MRZ) "MRZ" else "CAN")
+                when (form.kind) {
+                    KeyKind.MRZ -> MrzFields(form, onChange)
+                    KeyKind.CAN -> CanField(form, onChange)
                 }
-            }
-        }
 
-        if (form.kind == KeyKind.MRZ) {
-            OutlinedButton(
-                onClick = { onScanningChange(true) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Filled.PhotoCamera, contentDescription = null)
-                Spacer(Modifier.padding(horizontal = 4.dp))
-                Text("Scan with camera")
-            }
-        }
-
-        when (form.kind) {
-            KeyKind.MRZ -> MrzFields(form, onChange)
-            KeyKind.CAN -> CanField(form, onChange)
-        }
-
-        Card {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Read images", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Includes the portrait and other pictures. They are much larger than the " +
-                            "other files, so the read is noticeably quicker without them.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MainButton("Read chip", onReady, enabled = form.isComplete)
+                    QuietButton(
+                        "Scan MRZ with camera",
+                        onClick = { onScanningChange(true) },
+                        icon = Icons.Outlined.PhotoCamera,
                     )
                 }
-                Spacer(Modifier.padding(horizontal = 8.dp))
-                Switch(
+            }
+
+            Group(Modifier.padding(top = 24.dp)) {
+                GroupRow(
+                    "Open a saved read",
+                    onClick = { openSaved.launch(arrayOf("application/zip", "*/*")) },
+                )
+                GroupDivider()
+                ToggleRow(
+                    "Read pictures",
+                    note = "The read is quicker without them",
                     checked = form.readImages,
-                    onCheckedChange = { checked -> onChange { it.copy(readImages = checked) } },
+                    onChange = { checked -> onChange { it.copy(readImages = checked) } },
                 )
             }
         }
-
-        Button(
-            onClick = onReady,
-            enabled = form.isComplete,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Read chip")
-        }
-
-        OutlinedButton(
-            onClick = { openSaved.launch(arrayOf("application/zip", "*/*")) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(Icons.Filled.FolderOpen, contentDescription = null)
-            Spacer(Modifier.padding(horizontal = 4.dp))
-            Text("Open a saved read")
-        }
-
-        Spacer(Modifier.height(24.dp))
     }
 }
 
 @Composable
 private fun MrzFields(form: AccessForm, onChange: ((AccessForm) -> AccessForm) -> Unit) {
-    OutlinedTextField(
-        value = form.documentNumber,
-        onValueChange = { value -> onChange { it.copy(documentNumber = value.uppercase()) } },
-        label = { Text("Document number") },
-        supportingText = { Text("As printed, without the check digit") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.Characters,
-            imeAction = ImeAction.Next,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    )
+    val digit = checkDigit(form.documentNumber.trim())
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        CodeField(
+            label = "Document number",
+            value = form.documentNumber,
+            onValueChange = { value -> onChange { it.copy(documentNumber = value.uppercase()) } },
+            note = if (digit == null) {
+                "As printed, without the check digit"
+            } else {
+                "The check digit is on the right"
+            },
+            checkDigit = digit,
+            keyboard = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                imeAction = ImeAction.Next,
+            ),
+        )
 
-    MrzDateField(
-        label = "Date of birth",
-        value = form.dateOfBirth,
-        isBirth = true,
-        onValueChange = { value -> onChange { it.copy(dateOfBirth = value) } },
-    )
+        MrzDateField(
+            label = "Date of birth",
+            value = form.dateOfBirth,
+            isBirth = true,
+            onValueChange = { value -> onChange { it.copy(dateOfBirth = value) } },
+        )
 
-    MrzDateField(
-        label = "Date of expiry",
-        value = form.dateOfExpiry,
-        isBirth = false,
-        onValueChange = { value -> onChange { it.copy(dateOfExpiry = value) } },
-    )
+        MrzDateField(
+            label = "Date of expiry",
+            value = form.dateOfExpiry,
+            isBirth = false,
+            onValueChange = { value -> onChange { it.copy(dateOfExpiry = value) } },
+        )
+    }
 }
 
 @Composable
 private fun CanField(form: AccessForm, onChange: ((AccessForm) -> AccessForm) -> Unit) {
-    OutlinedTextField(
+    CodeField(
+        label = "Card Access Number",
         value = form.cardAccessNumber,
         onValueChange = { value ->
             // '0'..'9' rather than isDigit, which also takes other scripts' digits.
             onChange { it.copy(cardAccessNumber = value.filter { char -> char in '0'..'9' }) }
         },
-        label = { Text("Card Access Number") },
-        supportingText = {
-            Text(
-                "Usually six digits. On the identity page, on the back of a card, or " +
-                    "sometimes on the page after. It only works on documents that offer " +
-                    "PACE; for an older one, use the MRZ details instead."
-            )
-        },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
+        note = "Usually six digits, on the identity page or on the front or back of a card. It " +
+            "only works on documents that offer PACE.",
+        keyboard = KeyboardOptions(
             keyboardType = KeyboardType.NumberPassword,
             imeAction = ImeAction.Done,
         ),
-        modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/**
+ * A field for something printed on the document, in the letters it is printed in.
+ *
+ * The check digit at the end is worked out from what has been typed. The document
+ * prints one too, so the two not matching is how a mistyped character shows.
+ */
+@Composable
+private fun CodeField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    note: String,
+    keyboard: KeyboardOptions,
+    modifier: Modifier = Modifier,
+    checkDigit: Char? = null,
+    isError: Boolean = false,
+    trailing: @Composable () -> Unit = {},
+) {
+    Column {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleSmall,
+            // The field below says it to a screen reader, along with what is in it.
+            modifier = Modifier
+                .padding(bottom = 5.dp)
+                .clearAndSetSemantics {},
+        )
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                fontFamily = OcrB,
+                fontSize = 18.sp,
+            ),
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    trailing()
+                    if (checkDigit != null) {
+                        Text(
+                            checkDigit.toString(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontFamily = OcrB,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(start = 4.dp, end = 16.dp)
+                                .semantics { contentDescription = "Check digit $checkDigit" },
+                        )
+                    }
+                }
+            },
+            supportingText = { Text(note, style = MaterialTheme.typography.labelMedium) },
+            isError = isError,
+            singleLine = true,
+            shape = MaterialTheme.shapes.small,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                errorContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+            keyboardOptions = keyboard,
+            modifier = modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = label },
+        )
+    }
 }
 
 /**
@@ -270,36 +293,34 @@ private fun MrzDateField(
     // Half a date is not wrong while it is still being typed.
     val wrong = date == null && (value.length == 6 || (value.isNotEmpty() && !focused))
 
-    OutlinedTextField(
+    CodeField(
+        label = label,
         value = value,
         // Not isDigit, which lets through the digits of every other script. Those would
         // go into the key as they are, and the document would refuse it.
         onValueChange = { typed -> onValueChange(typed.filter { it in '0'..'9' }.take(6)) },
-        label = { Text(label) },
-        supportingText = {
-            Text(
-                when {
-                    date != null -> date.inWords()
-                    wrong -> "Not a valid date. Use YYMMDD, with two digits each for year, month " +
-                        "and day."
-                    else -> "YYMMDD"
-                }
-            )
+        note = when {
+            date != null -> date.inWords()
+            wrong -> "Not a valid date. Use YYMMDD, with two digits each for year, month and day."
+            else -> "YYMMDD"
         },
         isError = wrong,
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
+        checkDigit = if (date != null) checkDigit(value) else null,
+        keyboard = KeyboardOptions(
             keyboardType = KeyboardType.NumberPassword,
             imeAction = ImeAction.Next,
         ),
-        trailingIcon = {
+        trailing = {
             IconButton(onClick = { pickerOpen = true }) {
-                Icon(Icons.Default.CalendarMonth, contentDescription = "Pick $label")
+                Icon(
+                    Icons.Outlined.CalendarMonth,
+                    contentDescription = "Pick $label",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         },
-        modifier = Modifier
-            .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused },
+        modifier = Modifier.onFocusChanged { focused = it.isFocused },
     )
 
     if (!pickerOpen) {
