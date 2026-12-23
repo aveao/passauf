@@ -23,6 +23,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -283,6 +284,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
         val modifier = Modifier
             .fillMaxSize()
             .padding(padding)
+            // So that what makes room for the keyboard does not add the bars again.
+            .consumeWindowInsets(padding)
 
         if (licences) {
             LicencesScreen(modifier)
