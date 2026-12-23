@@ -15,6 +15,7 @@ What goes in, and from where:
   cache keeps no POMs here, so licences come from LICENCES_BY_GROUP below, and any
   artifact it does not cover is an error rather than a guess. Licence and notice files
   inside the artifacts themselves are included as they are.
+- The two fonts, from android/licenses/ and tesseract-ocrb-passauf/fonts/.
 - Tesseract4Android's native libraries, the OCR model, and the full Apache-2.0 text,
   from android/licenses/, where they were copied from the sources named there.
 
@@ -34,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
 LICENSES = ANDROID / "licenses"
+OCR_B_LICENCE = ROOT / "tesseract-ocrb-passauf" / "fonts" / "OCR-B-LICENSE.txt"
 OUTPUT = ANDROID / "app" / "src" / "main" / "assets" / "third_party_notices.txt"
 GRADLE_CACHE = Path.home() / ".gradle" / "caches" / "modules-2" / "files-2.1"
 
@@ -216,6 +218,10 @@ def main():
         "Tesseract OCR authors, under the Apache License 2.0. The fine-tuning is\n"
         "described in tesseract-ocrb-passauf/ in passauf's source.\n"
     )
+
+    write(f"\n{RULE}\nFonts\n{RULE}\n")
+    write("\n--- Public Sans ---\n" + (LICENSES / "PublicSans-OFL.txt").read_text())
+    write("\n--- OCR-B ---\n" + OCR_B_LICENCE.read_text())
 
     artifacts = gradle_artifacts()
     tesseract4android, bundled = bundled_native_libraries(artifacts)
