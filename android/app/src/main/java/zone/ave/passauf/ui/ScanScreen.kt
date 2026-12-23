@@ -137,7 +137,7 @@ fun ReadingScreen(
                 FileProgress(reading)
                 Spacer(Modifier.height(26.dp))
                 StepRow("Connected", reading.step, ReadStep.Connecting)
-                StepRow("Signed in", reading.step, ReadStep.SigningIn, reading.method)
+                StepRow("Authenticating", reading.step, ReadStep.SigningIn, reading.method)
                 StepRow(
                     "Reading files",
                     reading.step,
