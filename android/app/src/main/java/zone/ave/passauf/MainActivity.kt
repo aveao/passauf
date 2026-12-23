@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,12 +44,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import zone.ave.passauf.ui.FailureScreen
 import zone.ave.passauf.ui.InputScreen
 import zone.ave.passauf.ui.LicencesScreen
+import zone.ave.passauf.ui.LogScreen
 import zone.ave.passauf.ui.MainButton
 import zone.ave.passauf.ui.MessagePage
 import zone.ave.passauf.ui.Note
@@ -241,6 +245,15 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     var scanning by rememberSaveable { mutableStateOf(false) }
 
     val finished = state as? ReadState.Finished
+    // Somewhere further in than the result: the log, or one file by name. Up here
+    // because the bar has to know, and forgotten along with the result.
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(finished == null) {
+        if (finished == null) {
+            page = null
+        }
+    }
+    val showingLog = finished != null && page == LOG_PAGE
     // Always here, rather than only with a result on screen, so that the picker's answer
     // has somewhere to land when the activity was recreated behind it.
     val export = rememberExporter(
@@ -258,6 +271,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                             licences -> "Open-source licences"
                             settings -> "Settings"
                             scanning -> "Scan with camera"
+                            showingLog -> "Log"
                             else -> title(state)
                         },
                     )
@@ -285,6 +299,13 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                                 contentDescription = "Back to the details",
                             )
                         }
+                    } else if (finished != null && page != null) {
+                        IconButton(onClick = { page = null }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to the result",
+                            )
+                        }
                     } else if (state !is ReadState.Editing) {
                         IconButton(onClick = viewModel::backToForm) {
                             Icon(
@@ -309,7 +330,19 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                             Icon(Icons.Filled.Settings, contentDescription = "Settings")
                         }
                     }
-                    finished?.let { result ->
+                    if (showingLog) {
+                        IconButton(
+                            onClick = {
+                                export(
+                                    PendingExport.Log(
+                                        Exporting.logName(LocalDate.now()),
+                                        finished.report.log.joinToString("\n"),
+                                    )
+                                )
+                            },
+                        ) { Icon(Icons.Filled.Save, contentDescription = "Save the log") }
+                    }
+                    finished?.takeIf { page == null }?.let { result ->
                         val files = remember(result) {
                             savedFiles(result.report, result.filesOnDisk)
                         }
@@ -327,6 +360,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
         // back goes. Without this the system handles it and closes the app,
         // which throws away a read the user is still looking at.
         BackHandler(enabled = state !is ReadState.Editing, onBack = viewModel::backToForm)
+        BackHandler(enabled = finished != null && page != null) { page = null }
         BackHandler(enabled = settings) { settings = false }
         // Registered last, so it is asked first.
         BackHandler(enabled = licences) { licences = false }
@@ -365,6 +399,31 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             return@Scaffold
         }
 
+        if (showingLog) {
+            LogScreen(finished.report.log, detailed = form.detailedLog, modifier = modifier)
+            return@Scaffold
+        }
+
+        if (finished != null && !finished.report.ok) {
+            FailureScreen(
+                report = finished.report,
+                form = form,
+                tagLost = finished.tagLost,
+                imported = finished.imported,
+                // Straight back to waiting for a tag, with the details the user already
+                // entered: a lost connection needs no re-typing.
+                onRetry = viewModel::armScanner,
+                onEdit = viewModel::backToForm,
+                onScan = {
+                    viewModel.backToForm()
+                    scanning = true
+                },
+                onShowLog = { page = LOG_PAGE },
+                modifier = modifier,
+            )
+            return@Scaffold
+        }
+
         when (val current = state) {
             is ReadState.Editing -> InputScreen(
                 form = form,
@@ -390,15 +449,10 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             is ReadState.Finished -> ResultScreen(
                 report = current.report,
                 directory = current.directory,
-                keyKind = current.keyKind,
-                tagLost = current.tagLost,
                 imported = current.imported,
                 filesOnDisk = current.filesOnDisk,
                 detailedLog = form.detailedLog,
                 onDone = viewModel::backToForm,
-                // Straight back to waiting for a tag, with the details the user
-                // already entered: a lost connection needs no re-typing.
-                onRetry = viewModel::armScanner,
                 onDiscardFiles = viewModel::discardFiles,
                 onExport = export,
                 modifier = modifier,
@@ -407,12 +461,19 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     }
 }
 
+/** The name of the log's page, which no file on a document has. */
+private const val LOG_PAGE = "log"
+
 /** What the bar calls the step the app is on. */
 private fun title(state: ReadState): String = when (state) {
     is ReadState.Editing -> "passauf"
     is ReadState.WaitingForTag -> "Read chip"
     is ReadState.Reading -> if (state.stage == "opening") "Saved read" else "Reading"
-    is ReadState.Finished -> if (state.imported) "Saved read" else "Result"
+    is ReadState.Finished -> when {
+        state.imported -> "Saved read"
+        state.report.ok -> "Result"
+        else -> "Read chip"
+    }
 }
 
 @Composable

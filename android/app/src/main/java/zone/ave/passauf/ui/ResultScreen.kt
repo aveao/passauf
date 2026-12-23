@@ -2,16 +2,17 @@ package zone.ave.passauf.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,28 +25,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import android.util.Log
-import zone.ave.passauf.Exporting
-import zone.ave.passauf.PendingExport
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -67,22 +62,23 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import zone.ave.passauf.CryptographyEntry
-import zone.ave.passauf.Detail
-import zone.ave.passauf.DocumentDetails
-import zone.ave.passauf.ActiveAuthenticationReport
-import zone.ave.passauf.DocumentReport
-import zone.ave.passauf.FileReport
-import zone.ave.passauf.IntegrityReport
-import zone.ave.passauf.KeyKind
-import zone.ave.passauf.PassaufNative
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import zone.ave.passauf.ActiveAuthenticationReport
+import zone.ave.passauf.CryptographyEntry
+import zone.ave.passauf.Detail
+import zone.ave.passauf.DocumentDetails
+import zone.ave.passauf.DocumentReport
+import zone.ave.passauf.Exporting
+import zone.ave.passauf.FileReport
+import zone.ave.passauf.IntegrityReport
+import zone.ave.passauf.PassaufNative
+import zone.ave.passauf.PendingExport
 
 /** The form's style too, with the month as a word so it cannot be taken for the day. */
 private val LOCAL_DATE: DateTimeFormatter =
@@ -98,16 +94,12 @@ private fun detailText(value: String): String =
 fun ResultScreen(
     report: DocumentReport,
     directory: File?,
-    keyKind: KeyKind,
-    /** Whether the document stopped answering part way through. */
-    tagLost: Boolean,
     /** Whether this came out of a saved file rather than off a chip. */
     imported: Boolean,
     filesOnDisk: Boolean,
     /** Whether this read was recorded in detail, which changes what the log holds. */
     detailedLog: Boolean,
     onDone: () -> Unit,
-    onRetry: () -> Unit,
     onDiscardFiles: () -> Unit,
     onExport: (PendingExport) -> Unit,
     modifier: Modifier = Modifier,
@@ -119,15 +111,7 @@ fun ResultScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (!report.ok) {
-            item {
-                if (imported) {
-                    ImportFailureCard(report, onDone)
-                } else {
-                    FailureCard(report, keyKind, tagLost, onRetry, onDone)
-                }
-            }
-        } else if (imported) {
+        if (imported) {
             item { ImportedCard() }
         }
 
@@ -225,135 +209,6 @@ fun ResultScreen(
                     Text("Read another document")
                 }
                 Spacer(Modifier.height(16.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun FailureCard(
-    report: DocumentReport,
-    keyKind: KeyKind,
-    tagLost: Boolean,
-    onRetry: () -> Unit,
-    onEdit: () -> Unit,
-) {
-    // Three different problems wearing the same words. Which one it was decides what
-    // there is to do about it, and offering the wrong thing wastes someone's time in a
-    // loop: retrying unchanged after a mistyped date fails again, identically.
-    val details = when (keyKind) {
-        KeyKind.MRZ -> "document number, date of birth and date of expiry"
-        KeyKind.CAN -> "CAN"
-    }
-    // The app knows when the tag threw. passauf knows when the document stopped
-    // answering in some way the app never saw, and either one is worth another go.
-    val lost = tagLost || report.errorKind == "cardLost"
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-        ),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                when {
-                    lost -> "The document moved away"
-                    report.errorKind == "authentication" -> "The document refused those details"
-                    else -> "Could not read the document"
-                },
-                style = MaterialTheme.typography.titleMedium,
-            )
-
-            when {
-                lost -> {
-                    Text(
-                        "It stopped answering part way through. Reading takes a few seconds, and " +
-                            "the document has to stay against the phone the whole time.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        "Lay the phone down, put the document flat on top of it, and leave both " +
-                            "alone until the read finishes. Phone cases, thick covers and holding " +
-                            "the document by hand all shorten the range.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Try again")
-                    }
-                    Text(
-                        "You will not have to enter the $details again.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-
-                report.errorKind == "authentication" -> {
-                    Text(
-                        "The chip did not accept the key made from the $details. It does not say " +
-                            "what was wrong with it.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        when (keyKind) {
-                            KeyKind.MRZ ->
-                                "Check them against the rows printed at the bottom of the " +
-                                    "document, not the text above those rows, and leave out the " +
-                                    "check digits."
-                            KeyKind.CAN ->
-                                "The CAN is the short number printed on the document itself, " +
-                                    "not the document number."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    // Deliberately no retry. The same details produce the same key and
-                    // the same refusal; the only way forward is to change them.
-                    Button(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Edit, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Check the details")
-                    }
-                }
-
-                else -> {
-                    Text(
-                        report.error ?: "No reason given.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Try again")
-                    }
-                    Text(
-                        "You will not have to enter the $details again. Hold the document flat " +
-                            "against the back of the phone and keep it still.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** A saved read that would not open, where there is no document to hold still. */
-@Composable
-private fun ImportFailureCard(report: DocumentReport, onBack: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-        ),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Could not open the saved read", style = MaterialTheme.typography.titleMedium)
-            Text(
-                report.error ?: "No reason given.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                Text("Go back")
             }
         }
     }
