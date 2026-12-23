@@ -105,10 +105,18 @@ fun InputScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            "What is printed on the document?",
-            style = MaterialTheme.typography.titleLarge,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "What is printed on the document?",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+            )
+            // The details stay for the next read of the same document. This is for when
+            // the next one belongs to somebody else.
+            if (form.hasDetails) {
+                TextButton(onClick = { onChange { it.withoutDetails() } }) { Text("Clear") }
+            }
+        }
 
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             KeyKind.entries.forEachIndexed { index, kind ->

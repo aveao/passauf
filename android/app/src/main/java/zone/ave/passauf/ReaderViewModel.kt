@@ -62,6 +62,15 @@ data class AccessForm(
             KeyKind.CAN -> cardAccessNumber.length >= 4
         }
 
+    /** Whether there is anything of a document's in here to clear. */
+    val hasDetails: Boolean
+        get() = documentNumber.isNotEmpty() || dateOfBirth.isNotEmpty() ||
+            dateOfExpiry.isNotEmpty() || cardAccessNumber.isNotEmpty()
+
+    /** The same choices, with nothing left of the last document. */
+    fun withoutDetails(): AccessForm =
+        copy(documentNumber = "", dateOfBirth = "", dateOfExpiry = "", cardAccessNumber = "")
+
     fun toAccessKey(): AccessKey = when (kind) {
         KeyKind.MRZ -> AccessKey.Mrz(
             documentNumber = documentNumber.trim().uppercase(),
