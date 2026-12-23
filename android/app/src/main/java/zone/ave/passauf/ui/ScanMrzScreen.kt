@@ -78,6 +78,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -751,9 +752,15 @@ private fun GuideOverlay(shape: DocumentShape, modifier: Modifier = Modifier) {
         // A row of filler at the size the real thing lands at. Measured once at an
         // arbitrary size and scaled, because what matters is that the characters span
         // the box, not what point size that turns out to be.
+        //
+        // Without the phone's text size, which enlarges small text more than large and so
+        // would put the scaling out. This is a drawing of the rows, not text to read.
+        val unscaled = Density(density, fontScale = 1f)
         val probe = measurer.measure(
             ghost,
             TextStyle(fontFamily = FontFamily.Monospace, fontSize = GHOST_PROBE_SIZE),
+            softWrap = false,
+            density = unscaled,
         )
         if (probe.size.width <= 0) {
             return@Canvas
@@ -763,17 +770,15 @@ private fun GuideOverlay(shape: DocumentShape, modifier: Modifier = Modifier) {
             fontSize = GHOST_PROBE_SIZE * (width * GHOST_ROW_FILL / probe.size.width),
             color = Color.White.copy(alpha = 0.30f),
         )
-        val laid = measurer.measure(ghost, style)
+        val laid = measurer.measure(ghost, style, softWrap = false, density = unscaled)
         val rowHeight = height / shape.rows
         for (row in 0 until shape.rows) {
             drawText(
-                textMeasurer = measurer,
-                text = ghost,
+                laid,
                 topLeft = Offset(
                     topLeft.x + (width - laid.size.width) / 2f,
                     topLeft.y + rowHeight * row + (rowHeight - laid.size.height) / 2f,
                 ),
-                style = style,
             )
         }
     }
