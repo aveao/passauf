@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
@@ -425,19 +426,23 @@ private fun IdentityCard(
                 Portrait(portraits)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        document.heading,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    SelectionContainer {
+                        Text(
+                            document.heading,
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    }
                     document.documentType?.let {
                         Text(it, style = MaterialTheme.typography.bodyMedium)
                     }
                     document.documentNumber?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                        SelectionContainer {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
                     }
                     ExpiryChip(document.dateOfExpiry)
                 }
@@ -850,7 +855,9 @@ private fun WarningsCard(warnings: List<String>) {
                         tint = StatusColors.unknown,
                     )
                     Spacer(Modifier.width(12.dp))
-                    Text(warning, style = MaterialTheme.typography.bodySmall)
+                    SelectionContainer {
+                        Text(warning, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
@@ -1008,7 +1015,7 @@ private fun FileCard(
 
             hashStatusText(file)?.let { status ->
                 Spacer(Modifier.height(12.dp))
-                Text(status, style = MaterialTheme.typography.bodySmall)
+                SelectionContainer { Text(status, style = MaterialTheme.typography.bodySmall) }
             }
 
             val dumped = if (!filesOnDisk) {
@@ -1244,18 +1251,20 @@ private fun DetailRow(label: String, value: String?, monospaceValue: Boolean = f
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(2.dp))
-            Text(
-                value,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                // Rows keep their own length; the row of characters is the unit here,
-                // and letting it fold would undo the point.
-                softWrap = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            )
+            SelectionContainer {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    // Rows keep their own length; the row of characters is the unit here,
+                    // and letting it fold would undo the point.
+                    softWrap = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                )
+            }
         }
         return
     }
@@ -1267,12 +1276,14 @@ private fun DetailRow(label: String, value: String?, monospaceValue: Boolean = f
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(140.dp),
         )
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontFamily = if (monospaceValue) FontFamily.Monospace else null,
-            modifier = Modifier.weight(1f),
-        )
+        // The values one at a time, so that copying one does not take its label along.
+        SelectionContainer(Modifier.weight(1f)) {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = if (monospaceValue) FontFamily.Monospace else null,
+            )
+        }
     }
 }
 
