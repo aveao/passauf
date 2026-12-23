@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,8 +62,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -917,7 +919,6 @@ private fun FileCard(
     filesOnDisk: Boolean,
     onExport: (PendingExport) -> Unit,
 ) {
-    val context = LocalContext.current
     // Saved, because the list throws away whatever scrolls off it, and a file someone
     // opened should still be open when they come back to it.
     var isOpen by rememberSaveable { mutableStateOf(false) }
@@ -1154,17 +1155,43 @@ private fun LogCard(log: List<String>) {
             }
             if (open) {
                 Spacer(Modifier.height(8.dp))
-                Column(Modifier.horizontalScroll(rememberScrollState())) {
-                    log.forEach { line ->
-                        Text(
-                            line,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                LogLines(log)
             }
+        }
+    }
+}
+
+/** How tall an open log gets before it scrolls on its own. */
+private val LOG_HEIGHT = 400.dp
+
+/** How much of one line is shown. The saved log has the rest. */
+private const val LOG_LINE_LENGTH = 1000
+
+/**
+ * The log, drawn only where it is being looked at.
+ *
+ * A detailed one runs to thousands of lines, and laying them all out at once stalls the
+ * screen. A list inside a list has to have a height of its own to be allowed that.
+ */
+@Composable
+private fun LogLines(log: List<String>) {
+    val style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    val lines = remember(log) {
+        log.map { if (it.length > LOG_LINE_LENGTH) it.take(LOG_LINE_LENGTH) + "…" else it }
+    }
+    // As wide as the longest line, measured up front. The list only knows the lines it
+    // has drawn, so its width would otherwise change while scrolling through it.
+    val measurer = rememberTextMeasurer()
+    val width = with(LocalDensity.current) {
+        remember(lines, style, this) {
+            val longest = lines.maxByOrNull { it.length }.orEmpty()
+            measurer.measure(longest, style, softWrap = false).size.width.toDp()
+        }
+    }
+
+    Box(Modifier.horizontalScroll(rememberScrollState())) {
+        LazyColumn(Modifier.width(width).heightIn(max = LOG_HEIGHT)) {
+            items(lines) { line -> Text(line, style = style, softWrap = false, maxLines = 1) }
         }
     }
 }
