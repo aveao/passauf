@@ -68,6 +68,7 @@ import zone.ave.passauf.ui.ReadHaptics
 import zone.ave.passauf.ui.ReadingScreen
 import zone.ave.passauf.ui.ResultScreen
 import zone.ave.passauf.ui.SettingsScreen
+import zone.ave.passauf.ui.TerminalScreen
 import zone.ave.passauf.ui.WaitingScreen
 import zone.ave.passauf.ui.everythingIn
 import zone.ave.passauf.ui.rememberExporter
@@ -236,6 +237,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     val state by viewModel.state.collectAsState()
     val form by viewModel.form.collectAsState()
     val blockScreenshots by viewModel.blockScreenshots.collectAsState()
+    val terminalFiles by viewModel.terminal.collectAsState()
 
     ReadHaptics(state)
 
@@ -245,6 +247,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     var settings by rememberSaveable { mutableStateOf(false) }
     // One step further aside, reached only from settings.
     var licences by rememberSaveable { mutableStateOf(false) }
+    // Likewise, by tapping the version five times.
+    var terminal by rememberSaveable { mutableStateOf(false) }
     // The camera is a way of filling the form in, not a step of reading a document, so
     // it is not a ReadState either. Saved, because turning the phone to fit a document
     // under the camera recreates the activity, and that should not be a way out of it.
@@ -281,6 +285,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                     Text(
                         when {
                             licences -> "Open-source licences"
+                            terminal -> "Terminal Authentication"
                             settings -> "Settings"
                             scanning -> "Scan with camera"
                             showingLog -> "Log"
@@ -293,6 +298,13 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                     // Only the screens that came from the form can go back to it.
                     if (licences) {
                         IconButton(onClick = { licences = false }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
+                    } else if (terminal) {
+                        IconButton(onClick = { terminal = false }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
@@ -386,6 +398,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
         BackHandler(enabled = settings) { settings = false }
         // Registered last, so it is asked first.
         BackHandler(enabled = licences) { licences = false }
+        BackHandler(enabled = terminal) { terminal = false }
 
         val modifier = Modifier
             .fillMaxSize()
@@ -398,6 +411,17 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             return@Scaffold
         }
 
+        if (terminal) {
+            TerminalScreen(
+                files = terminalFiles,
+                onAddCertificates = viewModel::addTerminalCertificates,
+                onKey = viewModel::setTerminalKey,
+                onForget = viewModel::forgetTerminal,
+                modifier = modifier,
+            )
+            return@Scaffold
+        }
+
         if (settings) {
             SettingsScreen(
                 onShowLicences = { licences = true },
@@ -405,6 +429,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 onBlockScreenshotsChange = viewModel::setBlockScreenshots,
                 detailedLog = form.detailedLog,
                 onDetailedLogChange = { on -> viewModel.updateForm { it.copy(detailedLog = on) } },
+                onShowTerminal = { terminal = true },
                 modifier = modifier,
             )
             return@Scaffold
@@ -468,6 +493,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             is ReadState.WaitingForTag -> WaitingScreen(
                 kind = form.looksLike,
                 isCard = form.isSurelyCard,
+                terminal = terminalFiles.holder,
                 onCancel = viewModel::backToForm,
                 modifier = modifier,
             )

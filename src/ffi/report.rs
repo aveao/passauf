@@ -12,7 +12,7 @@ use crate::dg_parsers::helpers as dg_helpers;
 use crate::dg_parsers::helpers::DateKind;
 use crate::session::{
     self, ActiveAuthentication, Authentication, CardAccessCheck, ChipAuthentication,
-    ChipAuthenticationMethod, DocumentRead, FileRead, HashCheck, Integrity,
+    ChipAuthenticationMethod, DocumentRead, FileRead, HashCheck, Integrity, TerminalAuthentication,
 };
 use crate::types::{self, ParsedDataGroup};
 
@@ -37,6 +37,9 @@ pub struct Report {
     pub chip_authentication: Option<ChipAuthenticationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_authentication: Option<ActiveAuthenticationReport>,
+    /// Absent when there were no certificates to run it with, which is nearly always.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_authentication: Option<TerminalAuthenticationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integrity: Option<IntegrityReport>,
     /// Every cryptographic mechanism the document uses, with algorithm and key
@@ -91,6 +94,16 @@ pub struct ActiveAuthenticationReport {
     /// The hash the chip signed with, e.g. "SHA-256". Only for a pass.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalAuthenticationReport {
+    /// "passed" or "incomplete".
+    pub status: String,
+    /// The name in the certificate the chip accepted. Only for a pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -287,6 +300,7 @@ pub fn build(read: &DocumentRead, log: Vec<String>) -> Report {
             .authentication
             .as_ref()
             .map(|_| active_authentication(&read.active_authentication)),
+        terminal_authentication: terminal_authentication(&read.terminal_authentication),
         integrity: Some(integrity(&read.integrity)),
         cryptography: cryptography(read),
         card_access_check: card_access_check(&read.card_access_check),
@@ -333,6 +347,20 @@ fn authentication(authentication: &Authentication, pace_offered: bool) -> Authen
             algorithm: None,
         },
     };
+}
+
+fn terminal_authentication(
+    terminal_authentication: &TerminalAuthentication,
+) -> Option<TerminalAuthenticationReport> {
+    let (status, terminal) = match terminal_authentication {
+        TerminalAuthentication::NotAttempted => return None,
+        TerminalAuthentication::Passed { terminal } => ("passed", Some(terminal.clone())),
+        TerminalAuthentication::Incomplete => ("incomplete", None),
+    };
+    return Some(TerminalAuthenticationReport {
+        status: status.to_string(),
+        terminal,
+    });
 }
 
 fn active_authentication(
@@ -1216,6 +1244,10 @@ mod tests {
                 key: Some("RSA, 1024-bit".to_string()),
                 hash: Some("SHA-256".to_string()),
             }),
+            terminal_authentication: Some(TerminalAuthenticationReport {
+                status: "passed".to_string(),
+                terminal: Some("UTIS00001".to_string()),
+            }),
             integrity: Some(IntegrityReport {
                 security_object_read: true,
                 hash_algorithm: Some("SHA-256".to_string()),
@@ -1271,6 +1303,7 @@ mod tests {
             "\"chipAuthentication\"",
             "\"offered\"",
             "\"activeAuthentication\":{\"status\":\"passed\",\"key\":\"RSA, 1024-bit\",\"hash\":\"SHA-256\"}",
+            "\"terminalAuthentication\":{\"status\":\"passed\",\"terminal\":\"UTIS00001\"}",
             "\"method\":\"mapping\"",
             "\"integrity\"",
             "\"securityObjectRead\"",

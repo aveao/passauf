@@ -83,6 +83,7 @@ class WireFormatTest {
         assertEquals("passed", report.activeAuthentication?.status)
         assertEquals("RSA, 1024-bit", report.activeAuthentication?.key)
         assertEquals("SHA-256", report.activeAuthentication?.hash)
+        assertEquals(TerminalAuthenticationReport("passed", "UTIS00001"), report.terminalAuthentication)
 
         assertEquals(true, report.integrity?.securityObjectRead)
         assertEquals("SHA-256", report.integrity?.hashAlgorithm)
@@ -179,6 +180,7 @@ class WireFormatTest {
              "chipAuthentication":{"status":"passed","method":"mapping","offered":true,"source":"EF.CardSecurity",
                                    "curve":"brainpoolP256r1"},
              "activeAuthentication":{"status":"passed","key":"RSA, 1024-bit","hash":"SHA-256"},
+             "terminalAuthentication":{"status":"passed","terminal":"UTIS00001"},
              "integrity":{"securityObjectRead":true,"hashAlgorithm":"SHA-256","consistent":true,
                           "checked":[1,2],"mismatched":[],"unchecked":[],"uncovered":[],"missingFromEfCom":[]},
              "cryptography":[{"mechanism":"PACE","description":"PACE-ECDH-Generic Mapping with AES-CBC-CMAC-128 on BrainpoolP256r1 (domain parameter 13)","source":"EF.CardAccess"}],

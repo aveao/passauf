@@ -4,7 +4,9 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,8 +19,11 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +50,7 @@ fun SettingsScreen(
     onBlockScreenshotsChange: (Boolean) -> Unit,
     detailedLog: Boolean,
     onDetailedLogChange: (Boolean) -> Unit,
+    onShowTerminal: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -96,9 +102,28 @@ fun SettingsScreen(
             "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().onFiveTaps(onShowTerminal),
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+/** Five taps, each within a second of the last. Nothing on screen gives it away. */
+@Composable
+private fun Modifier.onFiveTaps(action: () -> Unit): Modifier {
+    val current by rememberUpdatedState(action)
+    return pointerInput(Unit) {
+        var taps = 0
+        var last = 0L
+        detectTapGestures {
+            val now = SystemClock.uptimeMillis()
+            taps = if (now - last < 1_000) taps + 1 else 1
+            last = now
+            if (taps == 5) {
+                taps = 0
+                current()
+            }
+        }
     }
 }
 

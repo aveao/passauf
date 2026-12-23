@@ -4,12 +4,13 @@ import zone.ave.passauf.ActiveAuthenticationReport
 import zone.ave.passauf.CardAccessCheckReport
 import zone.ave.passauf.DocumentReport
 import zone.ave.passauf.IntegrityReport
+import zone.ave.passauf.TerminalAuthenticationReport
 
 /** How a check came out. [Unknown] is for one that has no result, for whatever reason. */
 enum class Outcome { Passed, Failed, Unknown }
 
 /** What a check is about, for telling them apart when summing up. */
-enum class Topic { Issuer, Files, MrzDigits, ChipKey, ActiveKey, CardAccess, SignIn, Saved }
+enum class Topic { Issuer, Files, MrzDigits, ChipKey, ActiveKey, CardAccess, SignIn, Terminal, Saved }
 
 /**
  * One thing the read established about the document, or could not.
@@ -61,6 +62,7 @@ fun checks(report: DocumentReport): List<Check> {
         if (report.authentication != null) activeKeyCheck(report.activeAuthentication) else null,
         cardAccessCheck(report.cardAccessCheck),
         signInCheck(report),
+        terminalCheck(report.terminalAuthentication),
     )
     return found.sortedBy {
         when {
@@ -396,5 +398,25 @@ private fun signInCheck(report: DocumentReport): Check? {
             authentication.paceOffered -> "$older The warnings below say why PACE was not used."
             else -> older
         },
+    )
+}
+
+/** Only there for a read that had certificates to run it with. */
+private fun terminalCheck(terminal: TerminalAuthenticationReport?): Check? = when (terminal?.status) {
+    null -> null
+    "passed" -> Check(
+        Topic.Terminal,
+        Outcome.Passed,
+        "The chip accepted this terminal",
+        "Terminal Authentication passed",
+        "It accepted the certificate of ${terminal.terminal ?: "this terminal"}. This is about " +
+            "what the reader may read, and says nothing about the document.",
+    )
+    else -> Check(
+        Topic.Terminal,
+        Outcome.Unknown,
+        "The chip did not accept this terminal",
+        "Terminal Authentication incomplete",
+        "Files that need it were not read. The warnings below say why.",
     )
 }

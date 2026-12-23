@@ -95,6 +95,19 @@ object PassaufNative {
 
     private external fun nativeParseMrz(text: String): String?
 
+    private external fun nativeCheckTerminal(terminalJson: String): String?
+
+    /** Whether these can be used for Terminal Authentication, and what they say. */
+    fun checkTerminal(terminal: TerminalOptions): TerminalCheck {
+        val json = nativeCheckTerminal(passaufJson.encodeToString(terminal))
+        return try {
+            passaufJson.decodeFromString<TerminalCheck>(json.orEmpty())
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not read the terminal's check: ${withoutInput(error)}")
+            TerminalCheck(problem = "passauf could not make sense of them")
+        }
+    }
+
     private external fun nativeReadFiles(pathsJson: String): String?
 
     /**
@@ -247,6 +260,40 @@ data class ReadOptions(
      * rather than trusting this side to not ask.
      */
     val logLevel: String = "info",
+    /** What to run Terminal Authentication with, if anything. */
+    val terminal: TerminalOptions? = null,
+)
+
+/**
+ * The contents of certificate files and of a private key's, in hex.
+ *
+ * Not a data class, so that printing one cannot show the key.
+ */
+@Serializable
+class TerminalOptions(val certificates: List<String>, val key: String)
+
+@Serializable
+data class TerminalCheck(
+    /** Finishes the sentence "These cannot be used, because ...". */
+    val problem: String? = null,
+    val certificates: List<TerminalCertificate> = emptyList(),
+) {
+    companion object {
+        /** The [TerminalCertificate.role] of the reader's own certificate. */
+        const val TERMINAL = "terminal"
+    }
+}
+
+@Serializable
+data class TerminalCertificate(
+    val holder: String,
+    /** CVCA, Document Verifier or terminal. */
+    val role: String,
+    val authority: String,
+    /** YYYY-MM-DD */
+    val validFrom: String? = null,
+    /** YYYY-MM-DD */
+    val validUntil: String? = null,
 )
 
 @Serializable
@@ -285,6 +332,8 @@ data class DocumentReport(
     val authentication: AuthenticationReport? = null,
     val chipAuthentication: ChipAuthenticationReport? = null,
     val activeAuthentication: ActiveAuthenticationReport? = null,
+    /** Absent unless there were certificates to run it with. */
+    val terminalAuthentication: TerminalAuthenticationReport? = null,
     val integrity: IntegrityReport? = null,
     /**
      * The cryptography the document uses, with algorithm and key size, gathered
@@ -308,6 +357,14 @@ data class AuthenticationReport(
     /** Whether the document offers PACE, whichever of the two was used in the end. */
     val paceOffered: Boolean = false,
     val algorithm: String? = null,
+)
+
+@Serializable
+data class TerminalAuthenticationReport(
+    /** passed or incomplete. */
+    val status: String,
+    /** For a pass: the name in the certificate the chip accepted. */
+    val terminal: String? = null,
 )
 
 @Serializable

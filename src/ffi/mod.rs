@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::session::{self, AccessKey, ReadOptions};
 use crate::smartcard_abstractions::CallbackSmartcard;
+use crate::terminal_authentication::TerminalCredentials;
 use crate::types::MRZ;
 
 mod logger;
@@ -70,6 +71,96 @@ struct Options {
     /// One of trace/debug/info/warn/error. Anything else means info.
     #[serde(default)]
     log_level: Option<String>,
+    /// What to run Terminal Authentication with. Left out for nearly every read.
+    #[serde(default)]
+    terminal: Option<JsonTerminal>,
+}
+
+/// Certificates and a private key, as the contents of the files they were in, in hex.
+///
+/// No `Debug`, and nothing here is ever logged: one of them is a private key.
+#[derive(Deserialize)]
+struct JsonTerminal {
+    certificates: Vec<String>,
+    key: String,
+}
+
+impl JsonTerminal {
+    /// The error finishes the sentence "These cannot be used, because ...".
+    fn credentials(&self) -> Result<TerminalCredentials, String> {
+        let decode = |text: &String| from_hex(text).ok_or("they did not arrive in one piece");
+        let certificates: Vec<Vec<u8>> = self
+            .certificates
+            .iter()
+            .map(decode)
+            .collect::<Result<_, _>>()?;
+        return TerminalCredentials::new(&certificates, &decode(&self.key)?);
+    }
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    return text
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let digit = |byte: u8| (byte as char).to_digit(16);
+            return Some((digit(pair[0])? * 16 + digit(pair[1])?) as u8);
+        })
+        .collect();
+}
+
+/// What the app shows about the certificates it was given, before using them.
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TerminalCheck {
+    /// Why they cannot be used. Finishes the sentence "These cannot be used, because ...".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    problem: Option<String>,
+    certificates: Vec<CertificateReport>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CertificateReport {
+    holder: String,
+    /// "CVCA", "Document Verifier" or "terminal".
+    role: String,
+    authority: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    valid_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    valid_until: Option<String>,
+}
+
+fn check_terminal(json: &str) -> TerminalCheck {
+    let failure = |problem: String| TerminalCheck {
+        problem: Some(problem),
+        ..Default::default()
+    };
+    // The error is not passed on, since it can quote its input.
+    let Ok(terminal) = serde_json::from_str::<JsonTerminal>(json) else {
+        return failure("they did not arrive in one piece".to_string());
+    };
+    return match terminal.credentials() {
+        Ok(credentials) => TerminalCheck {
+            problem: None,
+            certificates: credentials
+                .certificates()
+                .iter()
+                .map(|certificate| CertificateReport {
+                    holder: certificate.holder(),
+                    role: certificate.role.to_string(),
+                    authority: certificate.authority(),
+                    valid_from: certificate.valid_from.clone(),
+                    valid_until: certificate.valid_until.clone(),
+                })
+                .collect(),
+        },
+        Err(problem) => failure(problem),
+    };
 }
 
 #[derive(Deserialize)]
@@ -461,6 +552,31 @@ fn read_files<'local>(env: &mut Env<'local>, paths_json: &JString<'local>) -> js
     return to_java_string(env, &report);
 }
 
+/// Look at certificates and a key for Terminal Authentication, without using them.
+///
+/// Returns a [`TerminalCheck`] as JSON. Touches no card.
+#[no_mangle]
+pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeCheckTerminal<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    terminal_json: JString<'local>,
+) -> jstring {
+    return entry_point(&mut unowned_env, |env| {
+        let Ok(json) = terminal_json.try_to_string(env) else {
+            return JObject::null().into_raw();
+        };
+        let check = catch_unwind(|| check_terminal(&json)).unwrap_or_else(|_| TerminalCheck {
+            problem: Some("passauf could not make sense of them".to_string()),
+            ..Default::default()
+        });
+        let json = serde_json::to_string(&check).unwrap_or_default();
+        return match env.new_string(json) {
+            Ok(text) => text.into_raw(),
+            Err(_) => JObject::null().into_raw(),
+        };
+    });
+}
+
 /// Everything that happens between the two JNI conversions.
 fn read<'local>(
     env_cell: &RefCell<&mut Env<'local>>,
@@ -469,6 +585,15 @@ fn read<'local>(
     options: Options,
 ) -> Result<session::DocumentRead, (String, String)> {
     let access_key: AccessKey = options.access_key.into();
+    // The app has checked these already, so this is not where anyone finds out.
+    let terminal = options
+        .terminal
+        .map(|terminal| terminal.credentials())
+        .transpose()
+        .map_err(|problem| {
+            let error = format!("The certificates cannot be used, because {}.", problem);
+            return ("terminal".to_string(), error);
+        })?;
     let read_options = ReadOptions {
         file_prefix: options
             .file_prefix
@@ -479,8 +604,7 @@ fn read<'local>(
         // Nothing here has a terminal to print to.
         print: false,
         require_pace: false,
-        #[cfg(feature = "pace")]
-        terminal: None,
+        terminal,
     };
 
     let mut smartcard: Box<dyn crate::smartcard_abstractions::Smartcard> =
@@ -720,6 +844,7 @@ fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_document::Issuer;
 
     /// The app sends the access key as a tagged object, and getting either
     /// variant wrong means a read that cannot possibly succeed.
@@ -755,6 +880,43 @@ mod tests {
             AccessKey::Can(value) => assert_eq!(value, "123456"),
             _ => panic!("expected a CAN access key"),
         }
+    }
+
+    #[test]
+    fn checks_the_certificates_for_a_terminal() {
+        let root = Issuer::new("UTCVCA00001");
+        let terminal = Issuer::new("UTIS00001");
+        let certificate = session::hex(&root.certify(&terminal, 0x03));
+        let json = |key: &str| format!(r#"{{"certificates":["{certificate}"],"key":"{key}"}}"#);
+
+        let check = check_terminal(&json(&session::hex(&terminal.key_file())));
+        assert_eq!(
+            serde_json::to_string(&check).unwrap(),
+            r#"{"certificates":[{"holder":"UTIS00001","role":"terminal","authority":"UTCVCA00001","validFrom":"2026-01-02","validUntil":"2027-12-31"}]}"#
+        );
+
+        let check = check_terminal(&json(&session::hex(&root.key_file())));
+        assert_eq!(
+            check.problem.as_deref(),
+            Some("the key does not belong to any terminal certificate among them")
+        );
+        for damaged in ["0", "zz", "+1"] {
+            assert!(check_terminal(&json(damaged)).problem.is_some());
+        }
+        // The input is not repeated, since a private key can be in it.
+        let check = check_terminal(r#"{"certificates":"5EC2E7"}"#);
+        assert!(!check.problem.unwrap().contains("5EC2E7"));
+    }
+
+    #[test]
+    fn a_read_takes_certificates_only_when_given_some() {
+        let options = |rest: &str| -> Options {
+            let key = r#""accessKey":{"type":"can","value":"123456"}"#;
+            serde_json::from_str(&format!("{{{key}{rest}}}")).unwrap()
+        };
+        assert!(options("").terminal.is_none());
+        let terminal = options(r#","terminal":{"certificates":["7F21"],"key":"30"}"#).terminal;
+        assert_eq!(terminal.unwrap().certificates, ["7F21"]);
     }
 
     #[test]

@@ -44,6 +44,8 @@ fun WaitingScreen(
     kind: DocumentKind,
     /** Whether it is known to be a card, so that the text can say so. */
     isCard: Boolean,
+    /** Who Terminal Authentication will be run as, if it will be. */
+    terminal: String?,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -66,6 +68,10 @@ fun WaitingScreen(
                         "card. Keep it still until the read finishes."
                 },
             )
+            // Said every time, because it can change the chip for good.
+            if (terminal != null) {
+                Note("Terminal Authentication will run as $terminal.")
+            }
         }
     }
 

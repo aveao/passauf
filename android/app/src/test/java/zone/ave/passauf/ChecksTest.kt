@@ -119,4 +119,17 @@ class ChecksTest {
         )
         assertTrue(checks(saved).none { it.topic == Topic.ChipKey || it.topic == Topic.SignIn })
     }
+
+    @Test
+    fun terminal_authentication_is_only_mentioned_when_it_ran() {
+        fun of(report: DocumentReport) = checks(report).find { it.topic == Topic.Terminal }?.outcome
+
+        assertEquals(null, of(fine))
+        val passed = TerminalAuthenticationReport("passed", "UTIS00001")
+        assertEquals(Outcome.Passed, of(fine.copy(terminalAuthentication = passed)))
+        val refused = fine.copy(terminalAuthentication = TerminalAuthenticationReport("incomplete"))
+        assertEquals(Outcome.Unknown, of(refused))
+        // It says nothing about the document, so the overview leaves it out.
+        assertEquals(summary(fine), summary(refused))
+    }
 }

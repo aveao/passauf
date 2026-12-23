@@ -218,6 +218,46 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _blockScreenshots.value = block
     }
 
+    private val _terminal = MutableStateFlow(TerminalFiles())
+    val terminal: StateFlow<TerminalFiles> = _terminal.asStateFlow()
+
+    fun addTerminalCertificates(sources: List<Uri>) = pickForTerminal(sources) { files, picked ->
+        TerminalFiles(files.certificates + picked, files.key)
+    }
+
+    fun setTerminalKey(source: Uri) = pickForTerminal(listOf(source)) { files, picked ->
+        TerminalFiles(files.certificates, picked.single())
+    }
+
+    fun forgetTerminal() {
+        _terminal.value = TerminalFiles()
+    }
+
+    private fun pickForTerminal(
+        sources: List<Uri>,
+        add: (TerminalFiles, List<PickedFile>) -> TerminalFiles,
+    ) {
+        if (sources.isEmpty()) {
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val picked = try {
+                sources.map { TerminalFiles.pick(getApplication(), it) }
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not open a file for the terminal.", error)
+                withContext(Dispatchers.Main) {
+                    toast("Could not open that file: ${error.message ?: "it could not be read"}")
+                }
+                return@launch
+            }
+            _terminal.update { files ->
+                val all = add(files, picked)
+                val check = all.toOptions()?.let(PassaufNative::checkTerminal)
+                TerminalFiles(all.certificates, all.key, check)
+            }
+        }
+    }
+
     private val _state = MutableStateFlow<ReadState>(ReadState.Editing)
     val state: StateFlow<ReadState> = _state.asStateFlow()
 
@@ -484,6 +524,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         dumpPath = directory.absolutePath,
                         filePrefix = form.dumpName(),
                         logLevel = if (form.detailedLog) "debug" else "info",
+                        terminal = _terminal.value.forReading(),
                     ),
                     transceiver = { apdu ->
                         when {
