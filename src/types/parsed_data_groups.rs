@@ -247,6 +247,12 @@ pub struct EFDG16 {
 #[allow(dead_code)]
 #[derive(Debug)]
 pub enum ParsedDataGroup {
+    /// Travel records, visa records or additional biometrics (LDS2).
+    #[cfg(feature = "pace")]
+    SignedRecords(Vec<crate::dg_parsers::lds2::SignedRecord>),
+    /// The certificates of whoever signed those.
+    #[cfg(feature = "pace")]
+    SignerCertificates(Vec<crate::dg_parsers::lds2::SignerCertificate>),
     EFCom(EFCom),
     EFDir(EFDir),
     EFAtrInfo(EFAtrInfo),

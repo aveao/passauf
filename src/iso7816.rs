@@ -49,6 +49,8 @@ pub enum Command {
     GeneralAuthenticate = 0x86,
     #[cfg(feature = "pace")]
     PerformSecurityOperation = 0x2A,
+    #[cfg(feature = "pace")]
+    ReadRecord = 0xB2,
 }
 
 /// The longest response an extended length command can ask for, written as Le 0000.
@@ -924,6 +926,21 @@ pub fn apdu_select_file_by_ef(file_id: u16) -> ApduCommand {
         p2: P2_PROPRIETARY,
         data: file_id.to_be_bytes().to_vec(),
         max_resp_len: 0,
+    };
+}
+
+/// READ RECORD, for one record of the file selected (ICAO 9303 p10 section 3.7.2)
+#[cfg(feature = "pace")]
+pub fn apdu_read_record(number: u8) -> ApduCommand {
+    return ApduCommand {
+        cla: 0,
+        ins: Command::ReadRecord as u8,
+        p1: number,
+        // P1 is a record number, in the current file.
+        p2: 0x04,
+        data: vec![],
+        // A record is as long as it is, and nothing says how long beforehand.
+        max_resp_len: MAX_EXTENDED_RESPONSE,
     };
 }
 

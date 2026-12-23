@@ -102,17 +102,23 @@ pub fn parse_tlv(data: &[u8]) -> Option<ber::Tlv> {
     return ber::Tlv::parse(data).0.ok();
 }
 
+/// Parse the first of some BER-TLVs, and give back what comes after it. None at padding or
+/// anything malformed.
+pub fn parse_first_tlv(data: &[u8]) -> Option<(ber::Tlv, &[u8])> {
+    // 00 and FF are what the unused end of a file is filled with.
+    if matches!(data.first(), None | Some(0x00 | 0xFF)) || !tlv_depth_within_limit(data) {
+        return None;
+    }
+    let (tlv, after) = ber::Tlv::parse(data);
+    return tlv.ok().map(|tlv| (tlv, after));
+}
+
 /// Parse BER-TLVs that follow one another, up to padding or anything malformed.
 pub fn parse_tlvs(data: &[u8]) -> Vec<ber::Tlv> {
     let mut tlvs = vec![];
     let mut rest = data;
-    // 00 and FF are what the unused end of a file is filled with.
-    while !matches!(rest.first(), None | Some(0x00 | 0xFF)) && tlv_depth_within_limit(rest) {
-        let (tlv, after) = ber::Tlv::parse(rest);
-        match tlv {
-            Ok(tlv) => tlvs.push(tlv),
-            Err(_) => break,
-        }
+    while let Some((tlv, after)) = parse_first_tlv(rest) {
+        tlvs.push(tlv);
         rest = after;
     }
     return tlvs;

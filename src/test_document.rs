@@ -65,10 +65,14 @@ pub struct Document {
     /// Files outside the passport application: 0 for the master file, and the last byte of
     /// an LDS2 application's identifier for one of those.
     pub other_files: HashMap<(u8, u16), Vec<u8>>,
+    /// Record files, by the same.
+    pub records: HashMap<(u8, u16), Vec<Vec<u8>>>,
     /// The keys Terminal Authentication can start from, by name. Having any restricts the
     /// fingerprints, the irises and the LDS2 applications.
     pub trusted: HashMap<Vec<u8>, Vec<u8>>,
     pub terminal_accepted: bool,
+    /// Refuse the LDS2 applications to a terminal it otherwise accepts.
+    pub refuses_lds2: bool,
     /// Refuse to go back to the master file.
     pub refuses_master_file: bool,
     selected_application: Selected,
@@ -459,7 +463,7 @@ impl Document {
                 let application = *data.last().unwrap();
                 if data[5] == 0x10 {
                     self.selected_application = Selected::Passport;
-                } else if self.terminal_accepted {
+                } else if self.terminal_accepted && !self.refuses_lds2 {
                     self.selected_application = Selected::Lds2(application);
                 } else {
                     return (vec![], 0x6982);
@@ -479,7 +483,15 @@ impl Document {
                 // The data groups are only there once BAC has been through, while anyone
                 // may read EF.DIR.
                 let open = matches!(file_id, 0x2F00 | 0x011C);
-                if (!open && !self.authenticated) || self.contents(file_id).is_none() {
+                let there = match self.selected_application {
+                    Selected::Lds2(application)
+                        if self.records.contains_key(&(application, file_id)) =>
+                    {
+                        true
+                    }
+                    _ => self.contents(file_id).is_some(),
+                };
+                if (!open && !self.authenticated) || !there {
                     return (vec![], 0x6A82);
                 }
                 let restricted = self.selected_application == Selected::Passport
@@ -498,6 +510,20 @@ impl Document {
                 let start = usize::from(u16::from_be_bytes([high, low])).min(file.len());
                 let wanted = le.unwrap_or(256);
                 return (file[start..(start + wanted).min(file.len())].to_vec(), OK);
+            }
+            (0xB2, number, 0x04) => {
+                let (Selected::Lds2(application), Some(file_id)) =
+                    (self.selected_application, self.selected)
+                else {
+                    return (vec![], 0x6986);
+                };
+                // The standard has no READ RECORD with a short Le.
+                assert_eq!(le, Some(65_536));
+                let records = &self.records[&(application, file_id)];
+                return match records.get(usize::from(number) - 1) {
+                    Some(record) => (record.clone(), OK),
+                    None => (vec![], 0x6A83),
+                };
             }
             (0x84, _, _) => return (RND_IC.to_vec(), OK),
             (0x82, _, _) if self.authenticated => return self.prove_terminal(data),

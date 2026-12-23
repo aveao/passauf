@@ -24,6 +24,8 @@ pub mod ef_sod;
 pub mod generic;
 pub mod helpers;
 #[cfg(feature = "pace")]
+pub mod lds2;
+#[cfg(feature = "pace")]
 pub mod public_keys;
 #[cfg(feature = "pace")]
 pub mod security_infos;

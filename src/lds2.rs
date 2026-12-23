@@ -4,8 +4,13 @@
 //! They sit beside the passport data in applications of their own. Every file in them
 //! needs PACE and Terminal Authentication.
 
+#[cfg(feature = "pace")]
+use std::sync::OnceLock;
+
 use simplelog::warn;
 
+#[cfg(feature = "pace")]
+use crate::dg_parsers;
 use crate::session::FileRead;
 use crate::types::{self, ParsedDataGroup};
 
@@ -41,6 +46,108 @@ impl Lds2Application {
             Lds2Application::AdditionalBiometrics => "additional biometrics",
         };
     }
+}
+
+/// A file in one of the LDS2 applications.
+#[cfg(feature = "pace")]
+pub struct Lds2File {
+    pub application: Lds2Application,
+    /// Its name is passauf's own where the standard uses one in every application, since
+    /// files are saved and shown by name.
+    pub info: types::DataGroup,
+    /// Whether it is made of records, rather than being one run of bytes.
+    pub has_records: bool,
+}
+
+/// How many EF.Biometrics there can be.
+#[cfg(feature = "pace")]
+const BIOMETRICS_FILES: u16 = 64;
+
+/// Every file LDS2 has a place for.
+#[cfg(feature = "pace")]
+pub fn files() -> &'static [Lds2File] {
+    static FILES: OnceLock<Vec<Lds2File>> = OnceLock::new();
+    return FILES.get_or_init(|| {
+        use Lds2Application::*;
+        let file = |application, name, file_id, description, parser| Lds2File {
+            application,
+            info: types::DataGroup {
+                name,
+                // Nothing lists these by tag.
+                tag: 0xFF,
+                dg_num: 0,
+                file_id,
+                description,
+                pace_only: true,
+                eac_only: true,
+                in_lds1: false,
+                is_binary: false,
+                parser,
+                dumper: dg_parsers::generic::dumper,
+            },
+            has_records: true,
+        };
+        let certificates = dg_parsers::lds2::certificates;
+        let travel = dg_parsers::lds2::travel_records;
+        let mut files = vec![
+            file(
+                TravelRecords,
+                "EF.EntryRecords",
+                0x0101,
+                "Entry stamps",
+                travel,
+            ),
+            file(
+                TravelRecords,
+                "EF.ExitRecords",
+                0x0102,
+                "Exit stamps",
+                travel,
+            ),
+            file(
+                TravelRecords,
+                "EF.TravelCertificates",
+                0x011A,
+                "Certificates of who signed the stamps",
+                certificates,
+            ),
+            file(
+                VisaRecords,
+                "EF.VisaRecords",
+                0x0103,
+                "Visas",
+                dg_parsers::lds2::visa_records,
+            ),
+            file(
+                VisaRecords,
+                "EF.VisaCertificates",
+                0x011A,
+                "Certificates of who signed the visas",
+                certificates,
+            ),
+            file(
+                AdditionalBiometrics,
+                "EF.BiometricCertificates",
+                0x011A,
+                "Certificates of who signed the additional biometrics",
+                certificates,
+            ),
+        ];
+        files.extend((1..=BIOMETRICS_FILES).map(|number| {
+            let mut file = file(
+                AdditionalBiometrics,
+                // Leaked once each, and wanted for as long as passauf runs.
+                format!("EF.Biometrics{}", number).leak(),
+                0x0200 + number,
+                "Additional biometrics",
+                dg_parsers::lds2::biometrics,
+            );
+            file.has_records = false;
+            file.info.is_binary = true;
+            return file;
+        }));
+        return files;
+    });
 }
 
 /// The LDS2 applications EF.DIR lists. None when there is no EF.DIR to go by.

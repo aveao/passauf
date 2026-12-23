@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use crate::iso7816;
 #[cfg(feature = "pace")]
+use crate::lds2::Lds2Application;
+#[cfg(feature = "pace")]
 use crate::pace::ChipAuthenticationProof;
 use crate::secure_messaging::SecureMessaging;
 use crate::smartcard_abstractions::Smartcard;
@@ -674,11 +676,17 @@ where
         files.push(read_one_file(smartcard, dg_info, options, None)?);
     }
 
-    lds2::warn_unread(
-        &lds2::listed(&files).unwrap_or_default(),
-        lds2::NEEDS_TERMINAL_AUTHENTICATION,
-        &mut warnings,
-    );
+    #[cfg(feature = "pace")]
+    let has_credentials = options.terminal.is_some();
+    #[cfg(not(feature = "pace"))]
+    let has_credentials = false;
+    if !has_credentials {
+        lds2::warn_unread(
+            &lds2::listed(&files).unwrap_or_default(),
+            lds2::NEEDS_TERMINAL_AUTHENTICATION,
+            &mut warnings,
+        );
+    }
 
     // Authenticate, preferring PACE when the document offers a variant we can
     // run, and falling back to BAC otherwise.
@@ -1201,6 +1209,31 @@ where
             active_authentication =
                 run_active_authentication(smartcard, &mut sm, session, &files, &mut warnings);
         }
+        // Last of all, as it leaves the passport application.
+        if has_credentials {
+            let listed = lds2::listed(&files);
+            let accepted = matches!(
+                terminal_authentication,
+                TerminalAuthentication::Passed { .. }
+            );
+            if accepted && session != SessionAfter::Ended {
+                read_lds2(
+                    smartcard,
+                    &mut sm,
+                    options,
+                    listed.as_deref(),
+                    &mut files,
+                    &mut warnings,
+                    progress,
+                );
+            } else {
+                lds2::warn_unread(
+                    &listed.unwrap_or_default(),
+                    "were not read, as they need Terminal Authentication",
+                    &mut warnings,
+                );
+            }
+        }
     }
 
     // Anything EF.SOD covers that we never read stays unchecked.
@@ -1252,7 +1285,11 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
     let mut reads: Vec<FileRead> = vec![];
     let mut warnings: Vec<String> = vec![];
 
-    for dg_info in types::DATA_GROUPS.iter() {
+    #[cfg(feature = "pace")]
+    let lds2_files = lds2::files().iter().map(|file| &file.info);
+    #[cfg(not(feature = "pace"))]
+    let lds2_files = std::iter::empty();
+    for dg_info in types::DATA_GROUPS.iter().chain(lds2_files) {
         let wanted = dump_name(dg_info.name);
         let data = files
             .iter()
@@ -1433,11 +1470,21 @@ where
     S: Smartcard + ?Sized,
 {
     let data = iso7816::select_and_read_file_reporting(smartcard, dg_info, sm, on_bytes)?;
+    return Ok(finish_file(dg_info, data, options, options.print));
+}
+
+/// Parse and (if asked) dump what was read of a file.
+fn finish_file(
+    dg_info: &'static types::DataGroup,
+    data: Option<Vec<u8>>,
+    options: &ReadOptions,
+    print: bool,
+) -> FileRead {
     let mut parsed = None;
     let mut dumped = vec![];
 
     if let Some(ref file_data) = data {
-        parsed = (dg_info.parser)(file_data, dg_info, options.print);
+        parsed = (dg_info.parser)(file_data, dg_info, print);
 
         if let Some(ref dump_path) = options.dump_path {
             let filename = dump_name(&format!("{}-{}", options.file_prefix, dg_info.name));
@@ -1448,7 +1495,7 @@ where
         }
     }
 
-    return Ok(FileRead {
+    return FileRead {
         name: dg_info.name,
         description: dg_info.description,
         file_id: dg_info.file_id,
@@ -1456,7 +1503,149 @@ where
         parsed,
         hash: HashCheck::NoSecurityObject,
         dumped,
+    };
+}
+
+/// Read the LDS2 applications, over a session whose terminal the chip has accepted.
+///
+/// `listed` are the ones EF.DIR has, or None when there was no EF.DIR, and then each is
+/// tried. Never an error, as what goes wrong here takes nothing away from the rest.
+#[cfg(feature = "pace")]
+fn read_lds2<S>(
+    smartcard: &mut Box<S>,
+    sm: &mut SecureMessaging,
+    options: &ReadOptions,
+    listed: Option<&[Lds2Application]>,
+    files: &mut Vec<FileRead>,
+    warnings: &mut Vec<String>,
+    progress: &mut dyn FnMut(Progress),
+) where
+    S: Smartcard + ?Sized,
+{
+    let mut warn_that = |warning: String| {
+        warn!("{}", warning);
+        warnings.push(warning);
+    };
+    let before = files.len();
+    for application in listed.unwrap_or(&Lds2Application::ALL) {
+        let mut select = iso7816::apdu_select_file_by_name(application.identifier().to_vec());
+        match select.secure_exchange(smartcard, false, Some(sm)) {
+            Ok((_, status)) if status == iso7816::StatusCode::Ok as u16 => {}
+            // A chip refuses it when the certificates give no right to anything inside.
+            Ok((_, status)) if listed.is_some() => {
+                warn_that(format!(
+                    "The document has {} (LDS2), but refused to open them ({:04X}, {}). The \
+                     terminal's certificates have to give access to them.",
+                    application.contents(),
+                    status,
+                    iso7816::status_text(status)
+                ));
+                continue;
+            }
+            Ok(_) => continue,
+            Err(error) => {
+                warn_that(format!(
+                    "The document's {} (LDS2) could not be read. {}",
+                    application.contents(),
+                    error
+                ));
+                break;
+            }
+        }
+        let read = read_lds2_application(smartcard, sm, options, *application, files, progress);
+        if let Err(error) = read {
+            warn_that(format!(
+                "Reading the document's {} (LDS2) was cut short. {}",
+                application.contents(),
+                error
+            ));
+            break;
+        }
+    }
+    if files
+        .iter()
+        .any(|file| file.name == "EF.SOD" && file.present())
+    {
+        mark_files_read_before_the_security_object(&mut files[before..]);
+    }
+    #[cfg(feature = "cli")]
+    if options.print {
+        for file in files[before..].iter() {
+            let info = lds2::files()
+                .iter()
+                .find(|info| info.info.name == file.name);
+            if let (Some(info), Some(parsed)) = (info, &file.parsed) {
+                crate::dg_parsers::lds2::fancy_print(&info.info, parsed);
+            }
+        }
+    }
+}
+
+/// Read the files of the LDS2 application that is selected.
+#[cfg(feature = "pace")]
+fn read_lds2_application<S>(
+    smartcard: &mut Box<S>,
+    sm: &mut SecureMessaging,
+    options: &ReadOptions,
+    application: Lds2Application,
+    files: &mut Vec<FileRead>,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<(), iso7816::ExchangeError>
+where
+    S: Smartcard + ?Sized,
+{
+    let wanted = lds2::files().iter().filter(|file| {
+        file.application == application && (!file.info.is_binary || options.read_binary_files)
     });
+    for file in wanted {
+        let info = &file.info;
+        // Asked for on its own first. There can be 64 of these, most of them missing or
+        // out of bounds, and none of that is worth a word.
+        let (_, status) = iso7816::apdu_select_file_by_ef(info.file_id).secure_exchange(
+            smartcard,
+            false,
+            Some(sm),
+        )?;
+        if status != iso7816::StatusCode::Ok as u16 {
+            continue;
+        }
+        progress(Progress::ReadingFile(info.name, None));
+        let data = if file.has_records {
+            Some(read_records(smartcard, sm)?)
+        } else {
+            iso7816::select_and_read_file(smartcard, info, Some(sm))?
+        };
+        files.push(finish_file(info, data, options, false));
+    }
+    return Ok(());
+}
+
+/// Every record of the file selected, one after the other.
+#[cfg(feature = "pace")]
+fn read_records<S>(
+    smartcard: &mut Box<S>,
+    sm: &mut SecureMessaging,
+) -> Result<Vec<u8>, iso7816::ExchangeError>
+where
+    S: Smartcard + ?Sized,
+{
+    /// ICAO 9303 p10 sections 5.1 and 5.2 allow no more in a file.
+    const MOST_RECORDS: u8 = 254;
+    let mut records = vec![];
+    for number in 1..=MOST_RECORDS {
+        let (record, status) =
+            iso7816::apdu_read_record(number).secure_exchange(smartcard, false, Some(sm))?;
+        if status != iso7816::StatusCode::Ok as u16 {
+            // 6A83 is that there is no such record.
+            if status != 0x6A83 {
+                warn!("Reading record {} ended with {:04X}.", number, status);
+            }
+            break;
+        }
+        let length = crate::dg_parsers::lds2::record_length(&record);
+        records.extend(&record[..length]);
+    }
+    return Ok(records);
 }
 
 /// Hold EF.CardAccess against the signed files that repeat it, and warn about
@@ -3714,6 +3903,106 @@ mod chip_check_tests {
                 "EF.CardSecurity"
             };
             assert_eq!(source, expected);
+        }
+    }
+
+    /// A document with one entry stamp and one set of additional biometrics.
+    fn with_lds2(root: &Issuer) -> Document {
+        use crate::dg_parsers::lds2::tests::{travel_record, travel_template};
+        let mut document = with_master_file(root);
+        let application = |last| {
+            let aid = [0xA0, 0x00, 0x00, 0x02, 0x47, 0x20, last];
+            return encode_ber(&[0x61], &encode_ber(&[0x4F], &aid));
+        };
+        document
+            .files
+            .insert(0x2F00, [application(1), application(3)].concat());
+        let stamp = |date| travel_record(&travel_template(date), &[1; 64], 1);
+        document.records.insert(
+            (1, 0x0101),
+            vec![
+                stamp(b"20260102"),
+                // Longer than a short answer has room for.
+                [stamp(b"20260304"), vec![0; 300]].concat(),
+            ],
+        );
+        document.records.insert((1, 0x0102), vec![]);
+        let biometrics = encode_ber(&[0x5F, 0x2E], &[0xAB; 700]);
+        document
+            .other_files
+            .insert((3, 0x0207), encode_ber(&[0x7F, 0x2E], &biometrics));
+        return document;
+    }
+
+    #[test]
+    fn reads_the_lds2_applications() {
+        let (root, mut options) = issuer_and_terminal();
+        options.access_key = AccessKey::Can("123456".to_string());
+        let directory = std::env::temp_dir().join(format!("passauf-lds2-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        options.dump_path = Some(directory.clone());
+        let (live, _) = read_with(with_lds2(&root), &options);
+
+        // What was saved reads the same as what came from the chip.
+        let saved: Vec<(String, Vec<u8>)> = live
+            .files
+            .iter()
+            .flat_map(|file| &file.dumped)
+            .map(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                return (name, std::fs::read(path).unwrap());
+            })
+            .collect();
+        std::fs::remove_dir_all(&directory).unwrap();
+        let again = read_from_files(&saved, None);
+
+        for read in [&live, &again] {
+            let Some(ParsedDataGroup::SignedRecords(stamps)) =
+                &read.file("EF.EntryRecords").unwrap().parsed
+            else {
+                panic!("{:?}", read.warnings);
+            };
+            let dates: Vec<&str> = stamps
+                .iter()
+                .flat_map(|stamp| &stamp.fields)
+                .filter(|(label, _)| label == "Date")
+                .map(|(_, value)| value.as_str())
+                .collect();
+            assert_eq!(dates, ["2026-01-02", "2026-03-04"]);
+            let biometrics = read.file("EF.Biometrics7").unwrap();
+            assert!(biometrics.parsed.is_some());
+            assert_eq!(biometrics.hash, HashCheck::NotCovered);
+            assert!(read.file("EF.VisaRecords").is_none());
+        }
+        assert!(
+            !live.warnings.iter().any(|w| w.contains("LDS2")),
+            "{:?}",
+            live.warnings
+        );
+    }
+
+    #[test]
+    fn says_why_lds2_was_not_read() {
+        let (root, mut options) = issuer_and_terminal();
+        options.access_key = AccessKey::Can("123456".to_string());
+        // The rights are only good for the passport application.
+        let mut refused = with_lds2(&root);
+        refused.refuses_lds2 = true;
+        let untrusting = with_lds2(&Issuer::new("UTCVCA00002"));
+        let mut taken_away = with_lds2(&root);
+        taken_away.vanishes_at = Some(0xB2);
+        for (document, reason) in [
+            (refused, "refused to open them (6982"),
+            (untrusting, "as they need Terminal Authentication"),
+            (taken_away, "was cut short"),
+        ] {
+            let (read, _) = read_with(document, &options);
+            assert!(
+                read.warnings.iter().any(|w| w.contains(reason)),
+                "{:?}",
+                read.warnings
+            );
+            assert!(read.file("EF.DG14").unwrap().present());
         }
     }
 }

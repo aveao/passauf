@@ -545,7 +545,7 @@ fn portraits(read: &DocumentRead) -> Vec<String> {
 fn covered_by_security_object(file: &FileRead) -> bool {
     return types::DATA_GROUPS
         .iter()
-        .any(|dg_info| dg_info.file_id == file.file_id && dg_info.in_lds1 && dg_info.dg_num > 0);
+        .any(|dg_info| dg_info.name == file.name && dg_info.in_lds1 && dg_info.dg_num > 0);
 }
 
 /// Whether a dumped path is a picture pulled out of a file, rather than the
@@ -906,6 +906,11 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
                 "Data groups listed",
                 data_group_names(&ef_com.data_group_tag_list).join(", "),
             ));
+        }
+        ParsedDataGroup::SignedRecords(_) | ParsedDataGroup::SignerCertificates(_) => {
+            for (label, value) in crate::dg_parsers::lds2::rows(parsed).unwrap_or_default() {
+                details.push(Detail::new(&label, value));
+            }
         }
         ParsedDataGroup::EFDir(dir) => {
             for application in dir.applications.iter() {
