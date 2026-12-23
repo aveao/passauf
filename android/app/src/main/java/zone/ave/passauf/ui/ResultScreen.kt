@@ -1061,12 +1061,23 @@ private fun FileCard(
 /**
  * The pictures a data group held, side by side and big enough to look at.
  *
- * Tapping one saves it, the same as tapping its filename below.
+ * Tapping one opens it over the whole screen, where it can be saved.
  */
 @Composable
 private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
-    val context = LocalContext.current
     val decoded = decodedImages(files)
+    var viewing by remember(files) { mutableStateOf<DecodedImage?>(null) }
+
+    viewing?.let { image ->
+        ImageViewer(
+            image = image.bitmap,
+            onSave = {
+                viewing = null
+                onExport(PendingExport.One(image.file))
+            },
+            onClose = { viewing = null },
+        )
+    }
 
     if (decoded.isEmpty()) {
         Text(
@@ -1083,7 +1094,8 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        decoded.forEachIndexed { index, (file, bitmap) ->
+        decoded.forEachIndexed { index, image ->
+            val bitmap = image.bitmap
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = "Image ${index + 1} from this data group",
@@ -1095,7 +1107,7 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
                     .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
                     .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onExport(PendingExport.One(file)) },
+                    .clickable(onClickLabel = "View full screen") { viewing = image },
             )
         }
     }
