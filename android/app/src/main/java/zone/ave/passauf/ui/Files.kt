@@ -66,8 +66,8 @@ fun FileList(files: List<FileReport>, onOpen: (FileReport) -> Unit) {
                 GroupDivider()
             }
             GroupRow(
-                file.name,
-                note = "${file.description} · ${sizeInWords(file.size)}",
+                file.description,
+                note = "${file.name} · ${sizeInWords(file.size)}",
                 // Only the trouble. That the rest match is for the checks to say.
                 problem = when (file.hashStatus) {
                     "mismatch" -> "Does not match its hash"
