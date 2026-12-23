@@ -138,18 +138,18 @@ fun InputScreen(
             }
 
             Group(Modifier.padding(top = 24.dp)) {
-                GroupRow(
-                    "Open a saved read",
-                    icon = Icons.Outlined.FolderOpen,
-                    onClick = { openSaved.launch(arrayOf("application/zip", "*/*")) },
-                )
-                GroupDivider()
                 ToggleRow(
                     "Read pictures",
                     note = "The read is quicker without them",
                     icon = Icons.Outlined.Image,
                     checked = form.readImages,
                     onChange = { checked -> onChange { it.copy(readImages = checked) } },
+                )
+                GroupDivider()
+                GroupRow(
+                    "Open a saved read",
+                    icon = Icons.Outlined.FolderOpen,
+                    onClick = { openSaved.launch(arrayOf("application/zip", "*/*")) },
                 )
             }
         }
