@@ -1,31 +1,27 @@
 package zone.ave.passauf.ui
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -51,44 +47,46 @@ fun SettingsScreen(
     onDetailedLogChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(start = PAGE, top = 16.dp, end = PAGE, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        SettingCard(
-            title = "Block screenshots",
-            explanation = "Blocks screenshots and screen recording while a document is showing, " +
-                "and hides it in the app switcher.\n\n" +
-                "Off by default, since the printed page can be photographed anyway. Turn it on if " +
-                "you are sharing your screen, if your phone uploads screenshots somewhere, or if " +
-                "the document is not yours.",
-            checked = blockScreenshots,
-            onChange = onBlockScreenshotsChange,
-        )
+        Group {
+            Setting(
+                title = "Block screenshots",
+                explanation = "Blocks screenshots and screen recording while a document is " +
+                    "showing, and hides it in the app switcher.\n\n" +
+                    "Off by default, since the printed page can be photographed anyway. Turn it " +
+                    "on if you are sharing your screen, if your phone uploads screenshots " +
+                    "somewhere, or if the document is not yours.\n\n" +
+                    recentsNote(),
+                checked = blockScreenshots,
+                onChange = onBlockScreenshotsChange,
+            )
+            GroupDivider()
+            Setting(
+                title = "Detailed log",
+                explanation = "Records every step of the exchange with the document, to help " +
+                    "work out why a read went wrong. It leaves out what the files contain, but " +
+                    "the log can still identify the document.\n\n" +
+                    "Only turn it on when you need it, and do not send the log to anyone. It " +
+                    "turns itself off the next time the app starts.",
+                checked = detailedLog,
+                onChange = onDetailedLogChange,
+            )
+        }
 
-        SettingCard(
-            title = "Detailed log",
-            explanation = "Records every step of the exchange with the document, to help work out " +
-                "why a read went wrong. It leaves out what the files contain, but the log can " +
-                "still identify the document.\n\n" +
-                "Only turn it on when you need it, and do not send the log to anyone. It turns " +
-                "itself off the next time the app starts.",
-            checked = detailedLog,
-            onChange = onDetailedLogChange,
-        )
-
-        Text(
-            recentsNote(),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        SourceLink()
-
-        TextButton(onClick = onShowLicences, modifier = Modifier.fillMaxWidth()) {
-            Text("Open-source licences")
+        Group {
+            GroupRow(
+                "Get the source code",
+                note = SOURCE.removePrefix("https://"),
+                onClick = { openSource(context) },
+            )
+            GroupDivider()
+            GroupRow("Open-source licences", onClick = onShowLicences)
         }
 
         // Which build this is, so a report of something going wrong can name it. The
@@ -101,8 +99,6 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center,
         )
-
-        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -116,31 +112,13 @@ fun SettingsScreen(
  * Handing a URL to ACTION_VIEW asks the browser to fetch it, and needs no INTERNET
  * permission here — this app still cannot reach the network, which is the point.
  */
-@Composable
-private fun SourceLink() {
-    val context = LocalContext.current
-    TextButton(
-        onClick = {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, SOURCE.toUri()))
-            } catch (error: ActivityNotFoundException) {
-                // No browser to hand it to, which is unusual but not worth a crash.
-                Log.w("passauf", "No app could open that link.", error)
-            }
-        },
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Icon(Icons.Filled.Code, contentDescription = null)
-        Spacer(Modifier.padding(horizontal = 4.dp))
-        Text("Get the source code")
+private fun openSource(context: Context) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, SOURCE.toUri()))
+    } catch (error: ActivityNotFoundException) {
+        // No browser to hand it to, which is unusual but not worth a crash.
+        Log.w("passauf", "No app could open that link.", error)
     }
-    Text(
-        SOURCE.removePrefix("https://"),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth(),
-        textAlign = TextAlign.Center,
-    )
 }
 
 /**
@@ -159,29 +137,31 @@ private fun recentsNote(): String =
     }
 
 @Composable
-private fun SettingCard(
+private fun Setting(
     title: String,
     explanation: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
-    Card {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    explanation,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.padding(horizontal = 8.dp))
-            Switch(checked = checked, onCheckedChange = onChange)
+    Column(
+        Modifier
+            .toggleable(checked, role = Role.Checkbox, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Checkbox(checked = checked, onCheckedChange = null)
         }
+        Text(
+            explanation,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
 }
