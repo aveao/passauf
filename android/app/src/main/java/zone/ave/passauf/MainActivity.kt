@@ -1,5 +1,6 @@
 package zone.ave.passauf
 
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.content.IntentFilter
 import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Settings
@@ -141,6 +145,7 @@ class MainActivity : ComponentActivity() {
             PassaufTheme {
                 PassaufApp(
                     viewModel = viewModel,
+                    hasNfc = nfcAdapter != null,
                     nfcEnabled = nfcEnabled.value,
                 )
             }
@@ -213,7 +218,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
+private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: Boolean) {
     val state by viewModel.state.collectAsState()
     val form by viewModel.form.collectAsState()
     val blockScreenshots by viewModel.blockScreenshots.collectAsState()
@@ -322,7 +327,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
         // Only where a document is about to be asked for. Opening a saved read, or looking
         // at a finished one, needs no NFC.
         if (!nfcEnabled && state is ReadState.WaitingForTag) {
-            NfcOffScreen(modifier)
+            if (hasNfc) NfcOffScreen(modifier) else NoNfcScreen(modifier)
             return@Scaffold
         }
 
@@ -369,18 +374,60 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
 
 @Composable
 private fun NfcOffScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    NfcMessage(
+        title = "NFC is off",
+        text = "Reading a document needs NFC. Turn it on in your phone's settings and come back.",
+        modifier = modifier,
+    ) {
+        Button(
+            onClick = {
+                try {
+                    context.startActivity(Intent(android.provider.Settings.ACTION_NFC_SETTINGS))
+                } catch (error: ActivityNotFoundException) {
+                    Log.w("passauf", "Nothing here shows the NFC settings.", error)
+                }
+            },
+            modifier = Modifier.padding(top = 24.dp),
+        ) { Text("Open NFC settings") }
+    }
+}
+
+/**
+ * For a phone with nothing to turn on.
+ *
+ * The manifest asks for NFC, but only a shop holds to that: an APK installs anywhere.
+ */
+@Composable
+private fun NoNfcScreen(modifier: Modifier = Modifier) {
+    NfcMessage(
+        title = "This phone has no NFC",
+        text = "Reading a document's chip needs NFC, so it cannot be done here. Saved reads " +
+            "can still be opened.",
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun NfcMessage(
+    title: String,
+    text: String,
+    modifier: Modifier = Modifier,
+    action: @Composable () -> Unit = {},
+) {
     Column(
         modifier = modifier.padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("NFC is off", style = MaterialTheme.typography.headlineSmall)
+        Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Text(
-            "Reading a document needs NFC. Turn it on in your phone's settings and come back.",
+            text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 12.dp),
         )
+        action()
     }
 }
