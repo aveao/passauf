@@ -563,7 +563,7 @@ private fun FileActions(onDiscard: () -> Unit, onSaveAll: () -> Unit) {
 private val CODE = Regex("(?=.*[0-9])[A-Z0-9<]{5,}")
 
 /** The rows of a machine readable zone. */
-private val ZONE = Regex("[A-Z0-9<\n]+")
+internal val ZONE = Regex("[A-Z0-9<]+(\n[A-Z0-9<]+)+")
 
 @Composable
 internal fun DetailRow(label: String, value: String?) {
@@ -571,24 +571,24 @@ internal fun DetailRow(label: String, value: String?) {
         return
     }
 
-    // A value with rows of its own cannot share a line with its label. A machine
-    // readable zone is forty four characters wide, which is more than the column beside
-    // a label leaves, so it would wrap halfway and the rows would stop being rows —
-    // which is the whole reason for splitting them up. Under the label at full width it
-    // keeps its shape, and scrolls sideways on a narrow screen rather than folding.
+    // A value with rows of its own cannot share a line with its label: the column beside
+    // one is too narrow, and rows that fold stop being rows. Under the label they keep
+    // their shape, and scroll sideways on a narrow screen.
     if (value.contains('\n')) {
-        Column(Modifier.padding(vertical = 6.dp)) {
+        Column(
+            Modifier.padding(vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(VALUE_GAP),
+        ) {
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(2.dp))
             SelectionContainer {
                 Text(
                     value,
                     style = MaterialTheme.typography.bodySmall,
-                    fontFamily = if (ZONE.matches(value)) OcrB else FontFamily.Monospace,
+                    fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     // Rows keep their own length; the row of characters is the unit here,
                     // and letting it fold would undo the point.
@@ -605,18 +605,17 @@ internal fun DetailRow(label: String, value: String?) {
     // With the largest text a label no longer fits beside its value without breaking in
     // the middle of a word.
     if (LocalDensity.current.fontScale > 1.6f) {
-        Column(Modifier.padding(vertical = 6.dp)) {
+        Column(
+            Modifier.padding(vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(NOTE_GAP),
+        ) {
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SelectionContainer {
-                Text(
-                    value,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontFamily = if (CODE.matches(value)) OcrB else null,
-                )
+                DetailValue(value)
             }
         }
         return
@@ -642,13 +641,21 @@ internal fun DetailRow(label: String, value: String?) {
                 .weight(0.64f)
                 .alignByBaseline()
         ) {
-            Text(
-                value,
-                style = MaterialTheme.typography.bodyLarge,
-                fontFamily = if (CODE.matches(value)) OcrB else null,
-            )
+            DetailValue(value)
         }
     }
+}
+
+@Composable
+private fun DetailValue(value: String) {
+    Text(
+        value,
+        style = MaterialTheme.typography.bodyLarge,
+        fontFamily = when {
+            CODE.matches(value) -> OcrB
+            else -> null
+        },
+    )
 }
 
 /** ISO dates from the library, shown the way the phone's locale writes them. */

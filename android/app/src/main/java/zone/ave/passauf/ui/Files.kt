@@ -7,10 +7,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -32,10 +35,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +100,11 @@ fun FileScreen(
             ImageStrip(images, onExport)
         }
 
+        // Above the list for the same reason as a picture: it is what the file holds, and
+        // it is too wide to go beside a label. Everything in the list is taken from it.
+        val (zones, details) = remember(file) { file.details.partition { ZONE.matches(it.value) } }
+        zones.forEach { MachineReadableZone(it.label, it.value) }
+
         Column {
             DetailRow("Contents", file.description)
             DetailRow("Size", sizeInWords(file.size))
@@ -101,7 +114,7 @@ fun FileScreen(
                 Hash("In EF.SOD", file.expectedHash)
                 Hash("Of this file", file.actualHash)
             }
-            file.details.forEach { DetailRow(it.label, detailText(it.value)) }
+            details.forEach { DetailRow(it.label, detailText(it.value)) }
         }
 
         if (saved.isNotEmpty()) {
@@ -140,13 +153,59 @@ fun FileScreen(
 private fun onDisk(paths: List<String>, filesOnDisk: Boolean): List<File> =
     if (filesOnDisk) paths.map(::File).filter { it.exists() } else emptyList()
 
+/** The rows of a machine readable zone, as wide as they are on the document. */
+@Composable
+private fun MachineReadableZone(label: String, rows: String) {
+    val measurer = rememberTextMeasurer()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
+        )
+        Group {
+            SelectionContainer(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val style = MaterialTheme.typography.bodyLarge.copy(
+                        fontFamily = OcrB,
+                        lineHeight = 1.5.em,
+                    )
+                    // Whatever size makes the rows as wide as the box, up to a limit for a
+                    // screen on its side: a row that folds or runs off the edge cannot be
+                    // compared with the one that is printed. The phone's text size is left
+                    // out, as it enlarges small text more than large and the rows would no
+                    // longer fit.
+                    val density = LocalDensity.current
+                    val unscaled = Density(density.density, fontScale = 1f)
+                    val measured = measurer
+                        .measure(rows, style, softWrap = false, density = unscaled)
+                        .size.width
+                    val fitted = style.fontSize * (constraints.maxWidth * 0.99f / measured)
+                    CompositionLocalProvider(LocalDensity provides unscaled) {
+                        Text(
+                            rows,
+                            style = style,
+                            fontSize = if (fitted.value < 20f) fitted else 20.sp,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** A hash over the full width, since it is only of use when all of it can be compared. */
 @Composable
 private fun Hash(label: String, hash: String?) {
     if (hash.isNullOrBlank()) {
         return
     }
-    Column(Modifier.padding(vertical = 6.dp)) {
+    Column(
+        Modifier.padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(VALUE_GAP),
+    ) {
         Text(
             label,
             style = MaterialTheme.typography.bodySmall,

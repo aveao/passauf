@@ -57,6 +57,9 @@ val PAGE = 20.dp
  */
 val NOTE_GAP = 4.dp
 
+/** Between a label and a value set under it, where there is no room beside it. */
+val VALUE_GAP = 8.dp
+
 /** Rows that belong together, in one outlined box. */
 @Composable
 fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
