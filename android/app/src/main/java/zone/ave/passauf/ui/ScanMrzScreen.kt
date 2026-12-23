@@ -406,6 +406,14 @@ fun ScanMrzScreen(
                             index,
                             DocumentShape.entries.size,
                         ),
+                        // This sits on the camera's black in both themes, where the
+                        // light one's dark text could not be seen.
+                        colors = SegmentedButtonDefaults.colors(
+                            inactiveContainerColor = Color.Black.copy(alpha = 0.5f),
+                            inactiveContentColor = Color.White,
+                            inactiveBorderColor = Color.White.copy(alpha = 0.7f),
+                            activeBorderColor = Color.White.copy(alpha = 0.7f),
+                        ),
                     ) {
                         Text(entry.label)
                     }
