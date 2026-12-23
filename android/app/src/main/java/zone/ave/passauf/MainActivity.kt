@@ -438,6 +438,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 report = finished.report,
                 form = form,
                 tagLost = finished.tagLost,
+                commandTooLong = finished.commandTooLong,
                 imported = finished.imported,
                 // Straight back to waiting for a tag, with the details the user already
                 // entered: a lost connection needs no re-typing.

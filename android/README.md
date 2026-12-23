@@ -251,6 +251,7 @@ android/
 │       ├── MainActivity.kt        NFC reader mode, NFC on/off, which screen to show
 │       ├── CheckDigit.kt          the check digits shown beside typed details
 │       ├── MrzDate.kt             what a typed YYMMDD date means
+│       ├── TagLink.kt             commands to the document, and why they stopped working
 │       ├── ReaderViewModel.kt     form state, the read, opening and saving reads
 │       ├── PassaufNative.kt       the JNI binding and the report's shape
 │       ├── Exporting.kt           saving to and opening from a zip

@@ -31,6 +31,8 @@ fun FailureScreen(
     form: AccessForm,
     /** Whether the document stopped answering part way through. */
     tagLost: Boolean,
+    /** Whether it needed a command longer than the phone can send. */
+    commandTooLong: Boolean,
     /** Whether this was a saved file, where there is no document to hold still. */
     imported: Boolean,
     onRetry: () -> Unit,
@@ -79,6 +81,24 @@ fun FailureScreen(
                 },
             )
             EnteredDetails(form)
+            log()
+        }
+        return
+    }
+
+    if (commandTooLong && !tagLost) {
+        MessagePage(
+            title = "This phone cannot read the document",
+            icon = Icons.Outlined.Contactless,
+            // No retry here either: the next read would need the same command.
+            buttons = { MainButton("Go back", onEdit) },
+            modifier = modifier,
+        ) {
+            Note(
+                "The document's keys need a longer command than this phone's NFC can send. " +
+                    "Nothing is wrong with the document or the details, and another phone may " +
+                    "be able to read it.",
+            )
             log()
         }
         return

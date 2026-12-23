@@ -185,6 +185,13 @@ sealed interface ReadState {
          * document that simply refused.
          */
         val tagLost: Boolean = false,
+        /**
+         * Whether it needed a command longer than this phone can send.
+         *
+         * The library reports that as a document that stopped answering, because an
+         * answer is all it was denied.
+         */
+        val commandTooLong: Boolean = false,
         /** False once the read's files have been deleted, by us or by the user. */
         val filesOnDisk: Boolean = true,
         /** Whether this came out of a saved file rather than off a chip. */
@@ -453,15 +460,21 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             var method: String? = null
             // Whether this read's files are ones the user has been shown.
             var shown = false
-            // Set the moment the tag stops answering. Every later exchange is then
-            // refused outright rather than waiting out its own timeout, which is what
-            // made losing a document take so long to report.
-            val lost = java.util.concurrent.atomic.AtomicBoolean(false)
+            var link: TagLink? = null
             try {
                 isoDep.connect()
                 // Reading DG2 off a slow chip takes a while per APDU, and the
                 // default timeout is short enough to give up part way through.
                 isoDep.timeout = 20_000
+                val chip = TagLink(isoDep.maxTransceiveLength) { apdu ->
+                    try {
+                        isoDep.transceive(apdu)
+                    } catch (error: IOException) {
+                        Log.w(TAG, "Lost the tag mid-exchange", error)
+                        throw error
+                    }
+                }
+                link = chip
 
                 directory = documentDirectory(form)
                 val report = PassaufNative.readDocument(
@@ -481,19 +494,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                                 Log.i(TAG, "Read abandoned; answering no further APDUs.")
                                 null
                             }
-                            // Once it is gone it is gone. Trying the next exchange
-                            // anyway just waits out another timeout before failing the
-                            // same way.
-                            lost.get() -> null
-                            else -> try {
-                                isoDep.transceive(apdu)
-                            } catch (error: IOException) {
-                                // The document moved. Returning null lets passauf
-                                // unwind cleanly and say so.
-                                Log.w(TAG, "Lost the tag mid-exchange", error)
-                                lost.set(true)
-                                null
-                            }
+                            else -> chip.exchange(apdu)
                         }
                     },
                     progress = { stage, message, file, files, bytesRead, fileLength ->
@@ -513,7 +514,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 // they are looking at now.
                 if (isActive) {
                     _state.value =
-                        ReadState.Finished(report, directory, form.kind, lost.get())
+                        ReadState.Finished(
+                            report,
+                            directory,
+                            form.kind,
+                            tagLost = chip.lost,
+                            commandTooLong = chip.commandTooLong,
+                        )
                     shown = report.ok
                 }
             } catch (abandoned: CancellationException) {
@@ -535,7 +542,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         ),
                         directory,
                         form.kind,
-                        lost.get(),
+                        link?.lost == true,
                     )
                 }
             } finally {
