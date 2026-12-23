@@ -82,7 +82,11 @@ fun WaitingScreen(onCancel: () -> Unit, modifier: Modifier = Modifier) {
 
 /** A read in progress, saying what it is doing. */
 @Composable
-fun ReadingScreen(reading: ReadState.Reading, modifier: Modifier = Modifier) {
+fun ReadingScreen(
+    reading: ReadState.Reading,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     // Nobody touches the phone during a read, so a slow one can outlast the screen
     // timeout. The screen going off pauses the activity, which turns NFC off with it.
     val view = LocalView.current
@@ -129,6 +133,9 @@ fun ReadingScreen(reading: ReadState.Reading, modifier: Modifier = Modifier) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 12.dp),
             )
+        }
+        TextButton(onClick = onCancel, modifier = Modifier.padding(top = 24.dp)) {
+            Text("Cancel")
         }
     }
 }

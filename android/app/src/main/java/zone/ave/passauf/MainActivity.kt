@@ -340,6 +340,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
             )
             is ReadState.Reading -> ReadingScreen(
                 reading = current,
+                onCancel = viewModel::backToForm,
                 modifier = modifier,
             )
             is ReadState.Finished -> ResultScreen(
