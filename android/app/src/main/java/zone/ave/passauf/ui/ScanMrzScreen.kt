@@ -30,6 +30,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -393,7 +394,10 @@ fun ScanMrzScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(8.dp)
+                // Behind the white text, which a bright page would otherwise swallow.
+                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(24.dp))
+                .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -406,13 +410,10 @@ fun ScanMrzScreen(
                             index,
                             DocumentShape.entries.size,
                         ),
-                        // This sits on the camera's black in both themes, where the
-                        // light one's dark text could not be seen.
+                        // Solid, where the default lets the camera's picture through. That
+                        // can be any colour, and the theme's text only suits its own.
                         colors = SegmentedButtonDefaults.colors(
-                            inactiveContainerColor = Color.Black.copy(alpha = 0.5f),
-                            inactiveContentColor = Color.White,
-                            inactiveBorderColor = Color.White.copy(alpha = 0.7f),
-                            activeBorderColor = Color.White.copy(alpha = 0.7f),
+                            inactiveContainerColor = MaterialTheme.colorScheme.surface,
                         ),
                     ) {
                         Text(entry.label)
