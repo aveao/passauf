@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -991,11 +990,11 @@ private fun FileCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onExport(PendingExport.One(saved)) }
+                            .clickable(onClickLabel = "Save") { onExport(PendingExport.One(saved)) }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Share, contentDescription = null)
+                        Icon(Icons.Default.Save, contentDescription = null)
                         Spacer(Modifier.width(12.dp))
                         Text(saved.name, style = MaterialTheme.typography.bodySmall)
                     }
