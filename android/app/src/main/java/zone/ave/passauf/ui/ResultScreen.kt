@@ -223,7 +223,8 @@ private fun Holder(report: DocumentReport, onExport: (PendingExport) -> Unit) {
  */
 @Composable
 private fun Portrait(paths: List<String>, onExport: (PendingExport) -> Unit) {
-    val image = decodedImages(remember(paths) { paths.map(::File) }).firstOrNull()
+    val images = decodedImages(remember(paths) { paths.map(::File) })
+    val image = images?.firstOrNull()
     val bitmap = image?.bitmap
     var viewing by remember(paths) { mutableStateOf(false) }
     if (viewing && image != null) {
@@ -258,6 +259,8 @@ private fun Portrait(paths: List<String>, onExport: (PendingExport) -> Unit) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+            // Still being decoded, which is no reason to say that it cannot be.
+            images == null -> Unit
             // Neither decoder could make sense of any of them. They are all
             // still saved, so the file can be opened elsewhere.
             paths.isNotEmpty() -> Text(

@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,16 +22,19 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import zone.ave.passauf.FileReport
 import zone.ave.passauf.PassaufNative
@@ -88,6 +93,13 @@ fun FileScreen(
     // infer from a file extension here: a face image whose format the document failed to
     // name is dumped as .image_bin, and guessing by extension hid it.
     val images = remember(file, filesOnDisk) { onDisk(file.images, filesOnDisk) }
+    // The page waits for its pictures, which are at the top of it: everything below would
+    // jump down when they arrived.
+    val pictures = decodedImages(images)
+    if (pictures == null) {
+        SlowLoading(modifier)
+        return
+    }
 
     Column(
         modifier = modifier
@@ -97,7 +109,7 @@ fun FileScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         if (images.isNotEmpty()) {
-            ImageStrip(images, onExport)
+            ImageStrip(pictures, onExport)
         }
 
         // Above the list for the same reason as a picture: it is what the file holds, and
@@ -146,6 +158,21 @@ fun FileScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Nothing at first, as most pictures are ready before a spinner could be made out. */
+@Composable
+private fun SlowLoading(modifier: Modifier = Modifier) {
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(400)
+        slow = true
+    }
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (slow) {
+            CircularProgressIndicator()
         }
     }
 }
@@ -231,9 +258,8 @@ internal fun sizeInWords(bytes: Int, locale: Locale = Locale.getDefault()): Stri
  * Tapping one opens it over the whole screen, where it can be saved.
  */
 @Composable
-private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
-    val decoded = decodedImages(files)
-    var viewing by remember(files) { mutableStateOf<DecodedImage?>(null) }
+private fun ImageStrip(decoded: List<DecodedImage>, onExport: (PendingExport) -> Unit) {
+    var viewing by remember(decoded) { mutableStateOf<DecodedImage?>(null) }
 
     viewing?.let { image ->
         ImageViewer(
@@ -280,22 +306,45 @@ private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
 internal data class DecodedImage(val file: File, val bitmap: Bitmap)
 
 /**
- * Decode images off the main thread.
+ * The pictures of one read that have been decoded, and null for those that could not be.
+ *
+ * So that a page opened again, or one showing a picture that another already has, does
+ * not have to wait for it. One is made for each read and goes when the read does.
+ */
+class DecodedPictures {
+    internal val byFile = mutableMapOf<File, Bitmap?>()
+}
+
+val LocalDecodedPictures = compositionLocalOf { DecodedPictures() }
+
+/**
+ * Decode images off the main thread. Null until that is done.
  *
  * A JPEG 2000 face image goes through a software decoder and takes long enough
- * that doing it during composition would stall the frame. The result arrives
- * when it arrives; until then the caller shows its own placeholder.
+ * that doing it during composition would stall the frame.
  *
  * Files that do not decode are left out, so each picture comes with its file: its
  * position here is not its position in [files].
  */
 @Composable
-internal fun decodedImages(files: List<File>): List<DecodedImage> {
-    val decoded by produceState(initialValue = emptyList(), files) {
-        value = withContext(Dispatchers.IO) {
-            files.mapNotNull { file ->
-                runCatching { decodeImage(file) }.getOrNull()?.let { DecodedImage(file, it) }
+internal fun decodedImages(files: List<File>): List<DecodedImage>? {
+    val known = LocalDecodedPictures.current.byFile
+    fun ready(): List<DecodedImage>? =
+        if (known.keys.containsAll(files)) {
+            files.mapNotNull { file -> known[file]?.let { DecodedImage(file, it) } }
+        } else {
+            null
+        }
+
+    var decoded by remember(known, files) { mutableStateOf(ready()) }
+    LaunchedEffect(known, files) {
+        if (decoded == null) {
+            for (file in files.filterNot(known::containsKey)) {
+                known[file] = withContext(Dispatchers.IO) {
+                    runCatching { decodeImage(file) }.getOrNull()
+                }
             }
+            decoded = ready()
         }
     }
     return decoded

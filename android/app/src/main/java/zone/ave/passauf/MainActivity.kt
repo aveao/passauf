@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,10 +52,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import zone.ave.passauf.ui.DecodedPictures
 import zone.ave.passauf.ui.FailureScreen
 import zone.ave.passauf.ui.FileScreen
 import zone.ave.passauf.ui.InputScreen
 import zone.ave.passauf.ui.LicencesScreen
+import zone.ave.passauf.ui.LocalDecodedPictures
 import zone.ave.passauf.ui.LogScreen
 import zone.ave.passauf.ui.MainButton
 import zone.ave.passauf.ui.MessagePage
@@ -259,6 +262,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             results.removeState("result")
         }
     }
+    // Shared by the result and the pages of its files, and dropped with it.
+    val pictures = remember(finished?.report) { DecodedPictures() }
     val showingLog = finished != null && page == LOG_PAGE
     val file = finished?.report?.files?.find { it.name == page }
     // Always here, rather than only with a result on screen, so that the picker's answer
@@ -422,7 +427,9 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
         }
 
         if (file != null) {
-            FileScreen(file, finished.filesOnDisk, onExport = export, modifier = modifier)
+            CompositionLocalProvider(LocalDecodedPictures provides pictures) {
+                FileScreen(file, finished.filesOnDisk, onExport = export, modifier = modifier)
+            }
             return@Scaffold
         }
 
@@ -469,15 +476,17 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 modifier = modifier,
             )
             is ReadState.Finished -> results.SaveableStateProvider("result") {
-                ResultScreen(
-                    report = current.report,
-                    filesOnDisk = current.filesOnDisk,
-                    onDiscardFiles = viewModel::discardFiles,
-                    onExport = export,
-                    onOpenFile = { page = it.name },
-                    onShowLog = { page = LOG_PAGE },
-                    modifier = modifier,
-                )
+                CompositionLocalProvider(LocalDecodedPictures provides pictures) {
+                    ResultScreen(
+                        report = current.report,
+                        filesOnDisk = current.filesOnDisk,
+                        onDiscardFiles = viewModel::discardFiles,
+                        onExport = export,
+                        onOpenFile = { page = it.name },
+                        onShowLog = { page = LOG_PAGE },
+                        modifier = modifier,
+                    )
+                }
             }
         }
     }
