@@ -19,10 +19,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -78,6 +80,14 @@ fun WaitingScreen(onCancel: () -> Unit, modifier: Modifier = Modifier) {
 /** A read in progress, saying what it is doing. */
 @Composable
 fun ReadingScreen(message: String, modifier: Modifier = Modifier) {
+    // Nobody touches the phone during a read, so a slow one can outlast the screen
+    // timeout. The screen going off pauses the activity, which turns NFC off with it.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
