@@ -137,7 +137,7 @@ fun InputScreen(
             ) {
                 Icon(Icons.Filled.PhotoCamera, contentDescription = null)
                 Spacer(Modifier.padding(horizontal = 4.dp))
-                Text("Scan the printed rows")
+                Text("Scan with camera")
             }
         }
 
@@ -175,7 +175,7 @@ fun InputScreen(
             enabled = form.isComplete,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Scan document")
+            Text("Read chip")
         }
 
         OutlinedButton(
@@ -185,15 +185,6 @@ fun InputScreen(
             Icon(Icons.Filled.FolderOpen, contentDescription = null)
             Spacer(Modifier.padding(horizontal = 4.dp))
             Text("Open a saved read")
-        }
-
-        if (form.kind == KeyKind.CAN) {
-            Text(
-                "A CAN only works on documents that offer PACE. If the document is older, " +
-                    "use the document number instead.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
         Spacer(Modifier.height(24.dp))
@@ -242,7 +233,8 @@ private fun CanField(form: AccessForm, onChange: ((AccessForm) -> AccessForm) ->
         supportingText = {
             Text(
                 "Usually six digits. On the identity page, on the back of a card, or " +
-                    "sometimes on the page after."
+                    "sometimes on the page after. It only works on documents that offer " +
+                    "PACE; for an older one, use the document number instead."
             )
         },
         singleLine = true,
