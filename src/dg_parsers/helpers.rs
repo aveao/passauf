@@ -42,6 +42,59 @@ pub(crate) fn decode_text(bytes: Vec<u8>) -> String {
     };
 }
 
+/// The names in DG11's and DG12's lists of other people or names, tagged `name_tag`.
+///
+/// 9303 does not repeat that tag at the top level the way every other field of these
+/// files appears. It wraps them in an A0 group holding a count and then one object per
+/// name, which makes them invisible to a lookup over the file's own tags, so they were
+/// read as absent no matter what a document put there.
+///
+/// One at the top level is picked up as well. Nothing in 9303 puts it there, but it
+/// costs a line, and a name that a document went to the trouble of recording is worth
+/// more than a point about where it belongs.
+pub(crate) fn counted_names(
+    tlvs: &Vec<ber::Tlv>,
+    name_tag: u32,
+    file_name: &str,
+) -> Option<Vec<String>> {
+    let mut names = read_names(&helpers::get_tlvs_by_tag(tlvs, name_tag));
+
+    for group in helpers::get_tlvs_by_tag(tlvs, 0xA0) {
+        let inside = helpers::get_tlv_constructed_value(group);
+        let entries = helpers::get_tlvs_by_tag(&inside, name_tag);
+
+        // The count the group opens with, so a document that disagrees with
+        // itself says so somewhere rather than quietly coming up short.
+        let claimed = tlv_get_byte(&helpers::sort_tlvs_by_tag(&inside), &0x02);
+        if let Some(claimed) = claimed {
+            if usize::from(claimed) != entries.len() {
+                warn!(
+                    "{} says it carries {} other name(s) but holds {}.",
+                    file_name,
+                    claimed,
+                    entries.len()
+                );
+            }
+        }
+        names.append(&mut read_names(&entries));
+    }
+
+    if names.is_empty() {
+        return None;
+    }
+    return Some(names);
+}
+
+/// Each of those TLVs as a name, with the MRZ's filler turned back into spaces.
+fn read_names(tlvs: &[&ber::Tlv]) -> Vec<String> {
+    return tlvs
+        .iter()
+        .map(|tlv| decode_text(helpers::get_tlv_value_bytes(tlv)))
+        .map(|name| name.replace('<', " ").trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+}
+
 pub(crate) fn tlv_get_bytes(tlvs: &HashMap<u32, &ber::Tlv>, tag: &u32) -> Option<Vec<u8>> {
     match tlvs.get(tag) {
         Some(data) => Some(helpers::get_tlv_value_bytes(data)),

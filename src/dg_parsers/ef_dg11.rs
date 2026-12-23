@@ -2,7 +2,6 @@ use crate::dg_parsers::generic::dumper as generic_dumper;
 use crate::dg_parsers::helpers as dg_helpers;
 use crate::helpers;
 use crate::types;
-use iso7816_tlv::ber;
 use simplelog::{info, trace, warn};
 use std::{
     io,
@@ -36,55 +35,6 @@ impl types::EFDG11 {
     }
 }
 
-/// The names in DG11's other-names group.
-///
-/// 9303 does not repeat 5F0F at the top level the way every other field of this
-/// file appears. It wraps them in an A0 group holding a count and then one 5F0F
-/// per name, which makes them invisible to a lookup over the file's own tags —
-/// so they were read as absent no matter what a document put there, and an
-/// issuer that files part of a name here lost it entirely.
-///
-/// Top level 5F0F is picked up as well. Nothing in 9303 puts one there, but it
-/// costs a line, and a name that a document went to the trouble of recording is
-/// worth more than a point about where it belongs.
-fn other_names(tlvs: &Vec<ber::Tlv>) -> Option<Vec<String>> {
-    let mut names = read_names(&helpers::get_tlvs_by_tag(tlvs, 0x5F0F));
-
-    for group in helpers::get_tlvs_by_tag(tlvs, 0xA0) {
-        let inside = helpers::get_tlv_constructed_value(group);
-        let entries = helpers::get_tlvs_by_tag(&inside, 0x5F0F);
-
-        // The count the group opens with, so a document that disagrees with
-        // itself says so somewhere rather than quietly coming up short.
-        let claimed = dg_helpers::tlv_get_byte(&helpers::sort_tlvs_by_tag(&inside), &0x02);
-        if let Some(claimed) = claimed {
-            if usize::from(claimed) != entries.len() {
-                warn!(
-                    "EF.DG11 says it carries {} other name(s) but holds {}.",
-                    claimed,
-                    entries.len()
-                );
-            }
-        }
-        names.append(&mut read_names(&entries));
-    }
-
-    if names.is_empty() {
-        return None;
-    }
-    return Some(names);
-}
-
-/// Each of those TLVs as a name, with the MRZ's filler turned back into spaces.
-fn read_names(tlvs: &[&ber::Tlv]) -> Vec<String> {
-    return tlvs
-        .iter()
-        .map(|tlv| dg_helpers::decode_text(helpers::get_tlv_value_bytes(tlv)))
-        .map(|name| name.replace('<', " ").trim().to_string())
-        .filter(|name| !name.is_empty())
-        .collect();
-}
-
 pub fn parser(
     data: &Vec<u8>,
     data_group: &types::DataGroup,
@@ -111,7 +61,7 @@ pub fn parser(
     // Deserialize the file from the given TLV data.
     let result = types::EFDG11 {
         full_name: dg_helpers::tlv_get_string_value(&tlvs, &0x5F0E),
-        other_names: other_names(&base_tlv_value),
+        other_names: dg_helpers::counted_names(&base_tlv_value, 0x5F0F, "EF.DG11"),
         personal_number: dg_helpers::tlv_get_string_value(&tlvs, &0x5F10),
         full_date_of_birth: dg_helpers::tlv_get_string_value(&tlvs, &0x5F2B),
         place_of_birth: dg_helpers::tlv_get_string_value(&tlvs, &0x5F11),
