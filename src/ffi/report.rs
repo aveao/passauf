@@ -691,8 +691,8 @@ fn fill_from_mrz(document: &mut DocumentReport, mrz: &types::MRZ) {
 /// is a good guess.
 fn describe_mrz_format(format: &str) -> String {
     return match format {
-        "TD1" => "TD1 (~ID Card)".to_string(),
-        "TD3" => "TD3 (~Passport)".to_string(),
+        "TD1" => "TD1 (ID card)".to_string(),
+        "TD3" => "TD3 (passport)".to_string(),
         other => other.to_string(),
     };
 }
@@ -1370,7 +1370,7 @@ mod tests {
         assert_eq!(document.date_of_birth, Some("1974-08-12".to_string()));
         assert_eq!(document.date_of_expiry, Some("2012-04-15".to_string()));
         assert_eq!(document.sex, Some("Female".to_string()));
-        assert_eq!(document.mrz_format, Some("TD3 (~Passport)".to_string()));
+        assert_eq!(document.mrz_format, Some("TD3 (passport)".to_string()));
         // Utopia is 9303's own specimen state, and saying so is the point: a
         // document claiming it is a sample rather than anybody's passport.
         assert_eq!(
@@ -1387,8 +1387,8 @@ mod tests {
     /// worth pinning down.
     #[test]
     fn says_which_layout_goes_on_which_document() {
-        assert_eq!(describe_mrz_format("TD1"), "TD1 (~ID Card)");
-        assert_eq!(describe_mrz_format("TD3"), "TD3 (~Passport)");
+        assert_eq!(describe_mrz_format("TD1"), "TD1 (ID card)");
+        assert_eq!(describe_mrz_format("TD3"), "TD3 (passport)");
         // A layout passauf does not parse yet must not acquire a guess.
         assert_eq!(describe_mrz_format("TD2"), "TD2");
     }
@@ -1524,7 +1524,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 ("MRZ", zone.as_str()),
-                ("Format", "TD1 (~ID Card)"),
+                ("Format", "TD1 (ID card)"),
                 ("Document code", "UB"),
                 ("Document type", "eID Card for EU Citizens"),
                 ("Issuing state", "Germany (D)"),

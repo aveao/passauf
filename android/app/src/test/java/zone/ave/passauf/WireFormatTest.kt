@@ -150,10 +150,10 @@ class WireFormatTest {
     fun `the heading says whether the chip has a name at all`() {
         fun heading(json: String) = passaufJson.decodeFromString<DocumentDetails>(json).heading
 
-        assertEquals("ERIKA", heading("""{"mrzFormat":"TD1 (~ID Card)","givenNames":"ERIKA"}"""))
+        assertEquals("ERIKA", heading("""{"mrzFormat":"TD1 (ID card)","givenNames":"ERIKA"}"""))
         assertEquals(
             "No holder name on chip",
-            heading("""{"mrzFormat":"TD1 (~ID Card)","surname":"","givenNames":""}"""),
+            heading("""{"mrzFormat":"TD1 (ID card)","surname":"","givenNames":""}"""),
         )
         // DG1 was not read, or was and could not be parsed.
         assertEquals("Unknown holder", heading("{}"))

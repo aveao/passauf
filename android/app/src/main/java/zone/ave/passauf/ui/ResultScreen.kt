@@ -1200,7 +1200,7 @@ private fun LogCard(log: List<String>) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Log (${log.size} lines)",
+                    if (log.size == 1) "Log (1 line)" else "Log (${log.size} lines)",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
