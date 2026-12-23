@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -49,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -91,37 +94,45 @@ fun ResultScreen(
     onShowLog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var tab by rememberSaveable { mutableStateOf(Tab.Details) }
-    val list = rememberLazyListState()
+    val pager = rememberPagerState { Tab.entries.size }
+    val header = rememberSaveable(saver = HeaderState.Saver) { HeaderState() }
+    val lists = Tab.entries.map { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val checks = remember(report) { checks(report) }
     val saved = remember(report, filesOnDisk) { savedFiles(report, filesOnDisk) }
     val show = { chosen: Tab ->
-        tab = chosen
-        // The new tab from its beginning, with the holder's details still out of sight if
-        // they were scrolled away.
-        scope.launch { if (list.firstVisibleItemIndex > 0) list.scrollToItem(1) }
+        scope.launch { pager.animateScrollToPage(chosen.ordinal) }
         Unit
     }
 
     Column(modifier.fillMaxSize()) {
-        LazyColumn(
-            state = list,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = 20.dp),
-        ) {
-            item(key = "holder") { Holder(report, onExport) }
-            stickyHeader(key = "tabs") {
-                Tabs(tab, failures = checks.count { it.outcome == Outcome.Failed }, onSelect = show)
+        CollapsingHeader(header, lists[pager.currentPage]) { Holder(report, onExport) }
+        Tabs(
+            Tab.entries[pager.currentPage],
+            failures = checks.count { it.outcome == Outcome.Failed },
+            onSelect = show,
+        )
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(header),
+        ) { page ->
+            val tab = Tab.entries[page]
+            Column(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = lists[page],
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 20.dp),
+                ) {
+                    when (tab) {
+                        Tab.Details -> details(report, onShowChecks = { show(Tab.Checks) })
+                        Tab.Checks -> checks(report, checks)
+                        Tab.Files -> files(report, filesOnDisk, onOpenFile, onShowLog)
+                    }
+                }
+                if (tab == Tab.Files && saved.isNotEmpty()) {
+                    FileActions(onDiscardFiles, onSaveAll = { onExport(everythingIn(report, saved)) })
+                }
             }
-            when (tab) {
-                Tab.Details -> details(report, onShowChecks = { show(Tab.Checks) })
-                Tab.Checks -> checks(report, checks)
-                Tab.Files -> files(report, filesOnDisk, onOpenFile, onShowLog)
-            }
-        }
-        if (tab == Tab.Files && saved.isNotEmpty()) {
-            FileActions(onDiscardFiles, onSaveAll = { onExport(everythingIn(report, saved)) })
         }
     }
 }

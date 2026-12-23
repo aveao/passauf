@@ -263,6 +263,7 @@ android/
 │           ├── ScanGuide.kt       where the box to aim with is, and what is read
 │           ├── DocumentPicture.kt the passport or card to hold to the phone
 │           ├── ResultScreen.kt    the result's three tabs
+│           ├── CollapsingHeader.kt the holder's details, which scroll away above them
 │           ├── Checks.kt          what the checks and their summary say
 │           ├── Files.kt           the list of files, and a page for each
 │           ├── LogScreen.kt
