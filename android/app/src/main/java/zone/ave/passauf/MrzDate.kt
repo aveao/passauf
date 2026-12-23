@@ -14,14 +14,14 @@ import java.util.Locale
  * Only for showing. The chip's key is made from the characters as they are, so nothing
  * here feeds into it.
  *
- * A document can leave the month or the day unknown, which is printed as `<<` and typed
- * as 00, so a date without them is a date and not a mistake.
+ * A document can leave parts of a birth date unknown, or all of it, which is printed as
+ * `<<`. A date without them is a date and not a mistake.
  */
-data class MrzDate(val year: Int, val month: Int?, val day: Int?) {
+data class MrzDate(val year: Int?, val month: Int?, val day: Int?) {
 
     /** The whole date, when all of it is known. */
     fun toLocalDate(): LocalDate? =
-        if (month == null || day == null) null else LocalDate.of(year, month, day)
+        if (year == null || month == null || day == null) null else LocalDate.of(year, month, day)
 
     /** Written with the month as a word, so that a day and a month cannot be confused. */
     fun inWords(locale: Locale = Locale.getDefault()): String {
@@ -31,7 +31,9 @@ data class MrzDate(val year: Int, val month: Int?, val day: Int?) {
                 DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale)
             )
         }
-        return if (month == null) {
+        return if (year == null) {
+            "Date not known"
+        } else if (month == null) {
             "$year, month and day unknown"
         } else {
             val name = Month.of(month).getDisplayName(TextStyle.FULL_STANDALONE, locale)
@@ -48,9 +50,12 @@ data class MrzDate(val year: Int, val month: Int?, val day: Int?) {
             if (value.length != 6) {
                 return null
             }
+            if (isBirth && '<' in value) {
+                return withFillers(value, today)
+            }
             val shortYear = value.substring(0, 2).toIntOrNull() ?: return null
-            val month = part(value.substring(2, 4)) ?: return null
-            val day = part(value.substring(4, 6)) ?: return null
+            val month = value.substring(2, 4).toIntOrNull() ?: return null
+            val day = value.substring(4, 6).toIntOrNull() ?: return null
             // A known day in an unknown month is not something a document says.
             if (month == 0 && day != 0) {
                 return null
@@ -65,8 +70,23 @@ data class MrzDate(val year: Int, val month: Int?, val day: Int?) {
             return if (tooLate) dateIn(1900 + shortYear, month, day) else recent
         }
 
-        /** Two digits, with zero standing for unknown. */
-        private fun part(text: String): Int? = if (text == "<<") 0 else text.toIntOrNull()
+        /**
+         * A date with fillers in it. Any part that has one counts as unknown, and so does
+         * whatever is smaller than that part, since it would say little on its own.
+         *
+         * The scanner takes any mix of digits and fillers from the document, so nothing
+         * of the kind can be refused here, or it could not be read at all.
+         */
+        private fun withFillers(value: String, today: LocalDate): MrzDate? {
+            if (value.any { it != '<' && it !in '0'..'9' }) {
+                return null
+            }
+            val known = value.chunked(2).takeWhile { '<' !in it }.joinToString("")
+            if (known.isEmpty()) {
+                return MrzDate(null, null, null)
+            }
+            return parse(known.padEnd(6, '0'), isBirth = true, today)
+        }
 
         private fun dateIn(year: Int, month: Int, day: Int): MrzDate? {
             try {

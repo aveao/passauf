@@ -48,6 +48,34 @@ class MrzDateTest {
         assertNull(birth("500012"))
     }
 
+    /** Every one of these can come from the scanner, so none may be refused. */
+    @Test
+    fun fillers_stand_for_what_is_not_known() {
+        assertEquals(MrzDate(null, null, null), birth("<<<<<<"))
+        assertEquals("Date not known", birth("<<<<<<")?.inWords(Locale.ENGLISH))
+        assertNull(birth("<<<<<<")?.toLocalDate())
+        assertEquals(MrzDate(null, null, null), birth("<<0812"))
+        assertEquals(MrzDate(1985, 1, null), birth("8501<<"))
+        assertEquals(MrzDate(1985, null, null), birth("85<<12"))
+        assertNull(birth("8513<<"))
+        assertNull(birth("<<<<<A"))
+        // An expiry is always known.
+        assertNull(expiry("<<<<<<"))
+        assertNull(expiry("3104<<"))
+    }
+
+    @Test
+    fun a_scanned_document_without_a_birth_date_can_be_read() {
+        val form = AccessForm(
+            documentNumber = "L898902C",
+            dateOfBirth = "<<<<<<",
+            dateOfExpiry = "310415",
+        )
+        assertTrue(form.isComplete)
+        val key = form.toAccessKey() as AccessKey.Mrz
+        assertEquals("<<<<<<", key.dateOfBirth)
+    }
+
     @Test
     fun the_form_waits_for_real_dates() {
         val form = AccessForm(
