@@ -260,6 +260,7 @@ android/
 │           ├── InputScreen.kt     the form
 │           ├── ScanMrzScreen.kt   the camera
 │           ├── ScanScreen.kt      waiting for and reading the document
+│           ├── ScanGuide.kt       where the box to aim with is, and what is read
 │           ├── DocumentPicture.kt the passport or card to hold to the phone
 │           ├── ResultScreen.kt    the result's three tabs
 │           ├── Checks.kt          what the checks and their summary say

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration.ORIENTATION_LANDSCAPE
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -58,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +78,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -91,6 +94,7 @@ import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import zone.ave.passauf.MrzRecognizer
@@ -126,23 +130,6 @@ enum class DocumentShape(
     Card("ID / licence", 5f, 3, 30, 85.6f / 54f, 76.2f / 85.6f, 0.08f),
 }
 
-/** How much of the frame's width is read, whatever the guide happens to show. */
-private const val ANALYSIS_WIDTH_FRACTION = 0.975f
-
-/**
- * How much of the read region the drawn box covers.
- *
- * Deliberately well under one. The box is something to aim at, not a promise about
- * where reading stops, so a zone that fills it sits comfortably inside what is
- * actually looked at, with document either side of it.
- *
- * That margin is the point rather than a tolerance for bad aim. A recogniser finds a
- * line, and the breaks between its characters, from the whitespace around the print;
- * a zone crammed edge to edge gives it none, and the first and last characters come
- * back wrong while everything between them reads perfectly.
- */
-private const val GUIDE_FILL = 0.78f
-
 /**
  * Blank space put around the crop before it is read, as a share of the crop's height.
  *
@@ -162,7 +149,7 @@ private val GHOST_PROBE_SIZE = 64.sp
  * How much of the box a ghost row spans.
  *
  * Under one, because a real zone read at this distance does not touch the sides of the
- * box either — [GUIDE_FILL] leaves it room, and the ghost should show where the print
+ * box either: the box leaves it room, and the ghost should show where the print
  * actually lands rather than where the box ends.
  */
 private const val GHOST_ROW_FILL = 0.94f
@@ -333,7 +320,13 @@ fun ScanMrzScreen(
     // the preview to the frame's own proportions is what keeps the two honest.
     val frameAspect = diagnostics
         ?.let { it.frameWidth.toFloat() / it.frameHeight.toFloat() }
-        ?: (9f / 16f)
+        ?: if (LocalConfiguration.current.orientation == ORIENTATION_LANDSCAPE) {
+            16f / 9f
+        } else {
+            9f / 16f
+        }
+    // Handed from the layout to the analyser, which runs on a thread of its own.
+    val placed = remember { AtomicReference<ScanGuide?>(null) }
 
     val finder: @Composable (Modifier) -> Unit = { finderModifier ->
         BoxWithConstraints(
@@ -341,20 +334,29 @@ fun ScanMrzScreen(
             contentAlignment = Alignment.Center,
         ) {
             // As wide as there is room for, and cut off above and below where the frame
-            // is taller than that leaves. The box to aim with is in the middle of the
-            // frame, so cutting both ends alike never moves it. On something very short
-            // the width gives way instead, before the box itself is cut.
+            // is taller than that leaves. Both ends are cut alike, so the middle of the
+            // frame is always the middle of what shows. On something very short the width
+            // gives way instead.
             val width = minOf(maxWidth, maxHeight * WIDEST_FRAME)
+            val guide = placeGuide(
+                shape,
+                width = width.value,
+                height = minOf(maxHeight, width / frameAspect).value,
+                buttons = FINDER_BUTTON_REACH.value,
+                margin = 16f,
+            )
+            SideEffect { placed.set(guide) }
             Box(modifier = Modifier.requiredSize(width, width / frameAspect)) {
                 Viewfinder(
                     shape = { currentShape },
+                    guide = placed::get,
                     onFound = { scanned -> if (found == null) found = scanned },
                     onDiagnostics = { latest -> diagnostics = latest },
                     onCamera = { bound -> camera = bound },
                     onUnavailable = { unavailable = it },
                     modifier = Modifier.fillMaxSize(),
                 )
-                GuideOverlay(shape = shape, modifier = Modifier.fillMaxSize())
+                GuideOverlay(shape, guide, modifier = Modifier.fillMaxSize())
             }
 
             if (showDiagnostics) {
@@ -434,6 +436,9 @@ fun ScanMrzScreen(
 
 /** How many times wider than the space's height the camera's picture may be drawn. */
 private const val WIDEST_FRAME = 3f
+
+/** How far the buttons over the picture reach in from its corners, with some room. */
+private val FINDER_BUTTON_REACH = 64.dp
 
 /** A button over the camera's picture, on a background of its own. */
 @Composable
@@ -585,6 +590,7 @@ private const val NO_CAMERA =
 @Composable
 private fun Viewfinder(
     shape: () -> DocumentShape,
+    guide: () -> ScanGuide?,
     onFound: (PassaufNative.ScannedMrz) -> Unit,
     onDiagnostics: (ScanDiagnostics) -> Unit,
     onCamera: (Camera?) -> Unit,
@@ -678,6 +684,7 @@ private fun Viewfinder(
                 MrzAnalyzer(
                     recognizer = { recognizer.value },
                     shape = shape,
+                    guide = guide,
                     onFound = { currentOnFound(it) },
                     onDiagnostics = { currentOnDiagnostics(it) },
                 ),
@@ -725,7 +732,7 @@ private fun Viewfinder(
  * than guessing what the rectangle wants.
  */
 @Composable
-private fun GuideOverlay(shape: DocumentShape, modifier: Modifier = Modifier) {
+private fun GuideOverlay(shape: DocumentShape, place: ScanGuide, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val ghost = remember(shape) { "<".repeat(shape.columns) }
 
@@ -735,15 +742,17 @@ private fun GuideOverlay(shape: DocumentShape, modifier: Modifier = Modifier) {
             compositingStrategy = CompositingStrategy.Offscreen
         }
     ) {
-        val width = size.width * ANALYSIS_WIDTH_FRACTION * GUIDE_FILL
-        val height = (size.width * ANALYSIS_WIDTH_FRACTION / shape.aspect) * GUIDE_FILL
-        val topLeft = Offset((size.width - width) / 2f, (size.height - height) / 2f)
+        val width = size.width * place.boxWidth
+        val height = width / shape.aspect
+        val topLeft = Offset(
+            (size.width - width) / 2f,
+            (size.height - height) / 2f + size.width * place.boxDrop,
+        )
         val guide = androidx.compose.ui.geometry.Size(width, height)
 
         drawRect(color = Color.Black.copy(alpha = 0.55f))
 
-        // The document around it, to its own proportions. Taller than the frame for a
-        // passport, which is fine and even honest: the page carries on past the edge.
+        // The document around it, to its own proportions.
         val documentWidth = width / shape.zoneWidthOfDocument
         val documentHeight = documentWidth / shape.documentAspect
         val documentBottom = topLeft.y + height + documentHeight * shape.zoneBottomMargin
@@ -930,6 +939,7 @@ private fun quiet(crop: Bitmap): Bitmap {
 private class MrzAnalyzer(
     private val recognizer: () -> MrzRecognizer?,
     private val shape: () -> DocumentShape,
+    private val guide: () -> ScanGuide?,
     private val onFound: (PassaufNative.ScannedMrz) -> Unit,
     private val onDiagnostics: (ScanDiagnostics) -> Unit,
 ) : ImageAnalysis.Analyzer {
@@ -966,6 +976,7 @@ private class MrzAnalyzer(
             // Null while the model is still being unpacked, which takes a moment on
             // first run. Dropping these frames is the whole handling required.
             val engine = recognizer() ?: return
+            val place = guide() ?: return
 
             framesSeen += 1
             val startedAt = System.nanoTime()
@@ -976,25 +987,17 @@ private class MrzAnalyzer(
 
             // What gets read, which is a good deal larger than the box on screen. The
             // guide only says where to put the zone.
-            val analysisWidth = displayWidth * ANALYSIS_WIDTH_FRACTION
-            val analysisHeight = analysisWidth / shape().aspect
-
-            // The region sits in the middle, and a quarter turn keeps a centred rectangle
-            // centred, so putting it back into the sensor's own orientation is only a
-            // matter of swapping the sides over.
-            val cropWidth = (if (turned) analysisHeight else analysisWidth)
-                .roundToInt().coerceIn(1, proxy.width)
-            val cropHeight = (if (turned) analysisWidth else analysisHeight)
-                .roundToInt().coerceIn(1, proxy.height)
+            val region = place.readRegion(shape(), displayWidth, displayHeight)
+            val crop = region.onSensor(rotation, proxy.width, proxy.height)
 
             val cropped = try {
                 val whole = proxy.toBitmap()
                 val piece = Bitmap.createBitmap(
                     whole,
-                    (proxy.width - cropWidth) / 2,
-                    (proxy.height - cropHeight) / 2,
-                    cropWidth,
-                    cropHeight,
+                    crop.left,
+                    crop.top,
+                    crop.width,
+                    crop.height,
                     // Turns it the right way up, so nothing downstream has to.
                     Matrix().apply { postRotate(rotation.toFloat()) },
                     true,
@@ -1026,8 +1029,8 @@ private class MrzAnalyzer(
                 ScanDiagnostics(
                     frameWidth = displayWidth,
                     frameHeight = displayHeight,
-                    analyzedWidth = cropWidth,
-                    analyzedHeight = cropHeight,
+                    analyzedWidth = region.width,
+                    analyzedHeight = region.height,
                     framesSeen = framesSeen,
                     recognizeMillis = (System.nanoTime() - startedAt) / 1_000_000,
                     lines = lines,
