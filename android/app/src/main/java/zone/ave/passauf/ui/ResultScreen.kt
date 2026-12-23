@@ -1,6 +1,5 @@
 package zone.ave.passauf.ui
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.foundation.Image
@@ -10,9 +9,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,33 +20,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Help
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab as TabButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,11 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,18 +62,9 @@ import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import zone.ave.passauf.ActiveAuthenticationReport
+import kotlinx.coroutines.launch
 import zone.ave.passauf.CryptographyEntry
-import zone.ave.passauf.Detail
-import zone.ave.passauf.DocumentDetails
 import zone.ave.passauf.DocumentReport
-import zone.ave.passauf.Exporting
-import zone.ave.passauf.FileReport
-import zone.ave.passauf.IntegrityReport
-import zone.ave.passauf.PassaufNative
 import zone.ave.passauf.PendingExport
 
 /** The form's style too, with the month as a word so it cannot be taken for the day. */
@@ -87,206 +74,113 @@ private val LOCAL_DATE: DateTimeFormatter =
 private val ISO_DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
 
 /** A detail from the library, which writes any date it could read as YYYY-MM-DD. */
-private fun detailText(value: String): String =
+internal fun detailText(value: String): String =
     if (ISO_DATE.matches(value)) formatDate(value) ?: value else value
+
+private enum class Tab { Details, Checks, Files }
 
 @Composable
 fun ResultScreen(
     report: DocumentReport,
-    directory: File?,
-    /** Whether this came out of a saved file rather than off a chip. */
-    imported: Boolean,
     filesOnDisk: Boolean,
-    /** Whether this read was recorded in detail, which changes what the log holds. */
-    detailedLog: Boolean,
-    onDone: () -> Unit,
     onDiscardFiles: () -> Unit,
     onExport: (PendingExport) -> Unit,
+    onShowLog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dumped = remember(report, filesOnDisk) { savedFiles(report, filesOnDisk) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Details) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val checks = remember(report) { checks(report) }
+    val show = { chosen: Tab ->
+        tab = chosen
+        // The new tab from its beginning, with the holder's details still out of sight if
+        // they were scrolled away.
+        scope.launch { if (list.firstVisibleItemIndex > 0) list.scrollToItem(1) }
+        Unit
+    }
 
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        state = list,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 20.dp),
     ) {
-        if (imported) {
-            item { ImportedCard() }
+        item(key = "holder") { Holder(report, onExport) }
+        stickyHeader(key = "tabs") {
+            Tabs(tab, failures = checks.count { it.outcome == Outcome.Failed }, onSelect = show)
         }
-
-        report.document?.let { document ->
-            item { IdentityCard(document, report.portraits, report) }
+        when (tab) {
+            Tab.Details -> details(report, onShowChecks = { show(Tab.Checks) })
+            Tab.Checks -> checks(report, checks)
+            Tab.Files -> files(report, filesOnDisk, onDiscardFiles, onExport, onShowLog)
         }
+    }
+}
 
-        // Straight after what the document says, because it is what to make of it: each
-        // file below carries its own hash result, and this says what all of them
-        // together do and do not establish.
-        if (report.ok) {
-            item { ValidationCard(report) }
-        }
+private fun LazyListScope.part(key: String, content: @Composable () -> Unit) = item(key = key) {
+    Box(Modifier.padding(start = PAGE, top = 16.dp, end = PAGE)) { content() }
+}
 
-        // Next to the checks, which send people here for the reasons.
-        if (report.warnings.isNotEmpty()) {
-            item { WarningsCard(report.warnings) }
-        }
-
-        report.document?.let { document ->
-            // DG11's name is what the document is headed with, so not again here. The
-            // file's own rows further down still have it.
-            val personal = document.personalDetails.filterNot {
-                it.label == "Full name" && document.heading.startsWith(it.value)
-            }
-            if (personal.isNotEmpty()) {
-                item { DetailsCard("Additional personal details", personal) }
-            }
-            if (document.documentDetails.isNotEmpty()) {
-                item { DetailsCard("Additional document details", document.documentDetails) }
-            }
-        }
-
-        if (report.cryptography.isNotEmpty()) {
-            item(key = "cryptography") { CryptographyCard(report.cryptography) }
-        }
-
-        if (report.files.isNotEmpty()) {
-            item(key = "files") {
-                FilesCard(report.files.filter { it.present }, filesOnDisk, onExport)
-            }
-        }
-
-        item(key = "log") { LogCard(report.log) }
-
-        // A read that wrote nothing has nothing to report here. The card still appears
-        // once files have been deleted, because that is worth confirming.
-        if (!filesOnDisk || dumped.isNotEmpty()) {
-            item { StorageCard(filesOnDisk, dumped.size, onDiscardFiles) }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (dumped.isNotEmpty()) {
-                    Button(
-                        onClick = {
-                            onExport(everythingIn(report, dumped))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Save ${dumped.size} files")
+@Composable
+private fun Tabs(selected: Tab, failures: Int, onSelect: (Tab) -> Unit) {
+    SecondaryTabRow(
+        selectedTabIndex = selected.ordinal,
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
+        Tab.entries.forEach { tab ->
+            TabButton(
+                selected = tab == selected,
+                onClick = { onSelect(tab) },
+                selectedContentColor = MaterialTheme.colorScheme.onBackground,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
+                Row(
+                    modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        tab.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (tab == selected) FontWeight.SemiBold else null,
+                    )
+                    if (tab == Tab.Checks && failures > 0) {
+                        Badge(
+                            containerColor = StatusColors.bad,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .semantics { contentDescription = "$failures failed" },
+                        ) { Text(failures.toString()) }
                     }
                 }
-                // Held in memory rather than on disk, so deleting the files leaves it.
-                if (report.log.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = {
-                            onExport(
-                                PendingExport.Log(
-                                    Exporting.logName(LocalDate.now()),
-                                    report.log.joinToString("\n"),
-                                )
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Save the log") }
-                    if (detailedLog) {
-                        // The ordinary log says what happened. This one has the messages
-                        // exchanged with the chip and its public keys, and under BAC the
-                        // MRZ details can be guessed offline from those messages. Someone
-                        // exports a log precisely when they are about to send it to a
-                        // stranger for help.
-                        Text(
-                            "This is a detailed log. It leaves out what the files contain, but it " +
-                                "can identify the document, and someone may be able to work out " +
-                                "the document's details from it. Do not send it to anyone.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-                OutlinedButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
-                    Text("Read another document")
-                }
-                Spacer(Modifier.height(16.dp))
             }
         }
     }
 }
 
+/** Who the document says it belongs to, above all three tabs. */
 @Composable
-private fun IdentityCard(
-    document: DocumentDetails,
-    portraits: List<String>,
-    report: DocumentReport,
-) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Portrait(portraits)
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    SelectionContainer {
-                        Text(
-                            document.heading,
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                    }
-                    document.documentType?.let {
-                        Text(it, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    document.documentNumber?.let {
-                        SelectionContainer {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                    }
-                    ExpiryNote(document.dateOfExpiry)
+private fun Holder(report: DocumentReport, onExport: (PendingExport) -> Unit) {
+    val document = report.document ?: return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = PAGE, top = 4.dp, end = PAGE, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Portrait(report.portraits, onExport)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SelectionContainer {
+                Text(document.heading, style = MaterialTheme.typography.titleLarge)
+            }
+            document.documentNumber?.let {
+                SelectionContainer {
+                    Text(it, style = MaterialTheme.typography.bodyLarge, fontFamily = OcrB)
                 }
             }
-
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
-            // Only when it says something the name above does not. That one comes from
-            // DG11 where there is one, and the zone's copy is truncated to fit and
-            // transliterated into A-Z, so where the two part ways is worth seeing.
-            if (!document.mrzName.equals(document.heading, ignoreCase = true)) {
-                DetailRow("MRZ full name", document.mrzName)
-            }
-            DetailRow("Nationality", document.nationality)
-            DetailRow("Issuing state", document.issuingState)
-            DetailRow("Date of birth", formatDate(document.dateOfBirth))
-            DetailRow("Date of expiry", formatDate(document.dateOfExpiry))
-            DetailRow("Legal sex marker", document.sex)
-            DetailRow("Optional data", document.optionalData)
-            DetailRow("MRZ format", document.mrzFormat)
-            document.mrzChecksumsValid?.let { valid ->
-                DetailRow(
-                    "MRZ check digits",
-                    if (valid) "All valid" else "Mismatches found",
-                    failed = !valid,
-                )
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
-            // How the chip was opened, at a glance. The checks card below says
-            // what it means; this is so it can be read without scrolling.
-            DetailRow("Read with", accessSummary(report))
-            DetailRow("Data groups", integrityProblem(report.integrity), failed = true)
-            DetailRow(
-                "Chip Authentication",
-                chipAuthenticationSummary(report),
-                failed = report.chipAuthentication?.status == "failed",
-            )
-            DetailRow(
-                "Active Authentication",
-                activeAuthenticationSummary(report),
-                failed = report.activeAuthentication?.status == "failed",
-            )
+            Expiry(document.dateOfExpiry)
         }
     }
 }
@@ -301,15 +195,32 @@ private fun IdentityCard(
  * has no support for.
  */
 @Composable
-private fun Portrait(paths: List<String>) {
-    val bitmap = decodedImages(remember(paths) { paths.map(::File) }).firstOrNull()?.bitmap
+private fun Portrait(paths: List<String>, onExport: (PendingExport) -> Unit) {
+    val image = decodedImages(remember(paths) { paths.map(::File) }).firstOrNull()
+    val bitmap = image?.bitmap
+    var viewing by remember(paths) { mutableStateOf(false) }
+    if (viewing && image != null) {
+        ImageViewer(
+            image = image.bitmap,
+            onSave = {
+                viewing = false
+                onExport(PendingExport.One(image.file))
+            },
+            onClose = { viewing = false },
+        )
+    }
 
     Box(
         modifier = Modifier
-            .size(width = 96.dp, height = 124.dp)
-            .background(
-                MaterialTheme.colorScheme.surfaceVariant,
-                RoundedCornerShape(8.dp),
+            .size(width = 76.dp, height = 98.dp)
+            .clip(MaterialTheme.shapes.extraSmall)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .then(
+                if (bitmap == null) {
+                    Modifier
+                } else {
+                    Modifier.clickable(onClickLabel = "View full screen") { viewing = true }
+                }
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -318,7 +229,7 @@ private fun Portrait(paths: List<String>) {
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = "Portrait from the document",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
             )
             // Neither decoder could make sense of any of them. They are all
             // still saved, so the file can be opened elsewhere.
@@ -338,392 +249,201 @@ private fun Portrait(paths: List<String>) {
     }
 }
 
+/**
+ * The date and nothing more, unless it has passed.
+ *
+ * No tick for one still to come: this compares a date with today's, and anything
+ * approving beside the portrait would read as the document having been checked.
+ */
 @Composable
-private fun ExpiryNote(dateOfExpiry: String?) {
+private fun Expiry(dateOfExpiry: String?) {
+    val date = formatDate(dateOfExpiry) ?: return
     val expired = remember(dateOfExpiry) {
-        dateOfExpiry?.let {
-            runCatching { LocalDate.parse(it).isBefore(LocalDate.now()) }.getOrNull()
-        }
-    } ?: return
+        runCatching { LocalDate.parse(dateOfExpiry).isBefore(LocalDate.now()) }.getOrDefault(false)
+    }
+    Text(
+        if (expired) "Expired $date" else "Expires $date",
+        style = MaterialTheme.typography.bodySmall,
+        fontWeight = if (expired) FontWeight.SemiBold else null,
+        color = if (expired) StatusColors.bad else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
 
-    if (!expired) {
-        // Plain, and without a tick: this compares one date with today's. Something
-        // green beside the portrait would read as the document having been approved.
-        Text(
-            "In date",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
+private fun LazyListScope.details(report: DocumentReport, onShowChecks: () -> Unit) {
+    part("summary") {
+        Group(Modifier.clickable(onClickLabel = "Show the checks", onClick = onShowChecks)) {
+            summary(report).forEachIndexed { index, line ->
+                if (index > 0) {
+                    GroupDivider()
+                }
+                CheckLine(line, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            }
+        }
     }
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            Icons.Default.Warning,
-            contentDescription = null,
-            tint = StatusColors.bad,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text("Expired", style = MaterialTheme.typography.bodyMedium, color = StatusColors.bad)
+    val document = report.document ?: return
+    part("details") {
+        Column {
+            // Only when it says something the name at the top does not. That one comes from
+            // DG11 where there is one, and the zone's copy is truncated to fit and
+            // transliterated into A-Z, so where the two part ways is worth seeing.
+            if (!document.mrzName.equals(document.heading, ignoreCase = true)) {
+                DetailRow("MRZ full name", document.mrzName)
+            }
+            DetailRow("Nationality", document.nationality)
+            DetailRow("Date of birth", formatDate(document.dateOfBirth))
+            DetailRow("Legal sex marker", document.sex)
+            // DG11's name is what the document is headed with, so not again here. The
+            // file's own page still has it.
+            document.personalDetails
+                .filterNot { it.label == "Full name" && document.heading.startsWith(it.value) }
+                .forEach { DetailRow(it.label, detailText(it.value)) }
+            document.documentDetails.forEach { DetailRow(it.label, detailText(it.value)) }
+            DetailRow("Document type", document.documentType)
+            DetailRow("Issuing state", document.issuingState)
+            DetailRow("Optional data", document.optionalData)
+            DetailRow("MRZ format", document.mrzFormat)
+        }
     }
 }
 
-/**
- * What the read established about the document, and what it did not.
- *
- * The distinction matters more here than anywhere else in the app: passauf
- * checks that the document agrees with itself, not that a country issued it.
- */
-@Composable
-private fun ValidationCard(report: DocumentReport) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Checks", style = MaterialTheme.typography.titleMedium)
-
-            report.authentication?.let { authentication ->
-                CheckRow(
-                    icon = Icons.Default.CheckCircle,
-                    tint = StatusColors.good,
-                    title = "Authenticated with ${authentication.method}",
-                    detail = authentication.algorithm?.let { "Using $it." }
-                        ?: if (authentication.paceOffered) {
-                            "Basic Access Control, the older scheme, which makes the session key " +
-                                "from the MRZ alone. The document also offers PACE, but it could " +
-                                "not be used. The warnings below say why."
-                        } else {
-                            "Basic Access Control, the older scheme, which makes the session key " +
-                                "from the MRZ alone. The document does not offer PACE."
-                        },
-                )
-            }
-
-            val chip = report.chipAuthentication
-            when (chip?.status) {
-                "passed" -> CheckRow(
-                    icon = Icons.Default.CheckCircle,
-                    tint = StatusColors.good,
-                    title = "Chip Authentication passed" +
-                        (chip.curve?.let { " ($it)" } ?: ""),
-                    detail = if (chip.method == "standalone") {
-                        "Run separately, after the files were read. "
-                    } else {
-                        "Run as part of ${report.authentication?.algorithm ?: "PACE"}. "
-                    } + "The chip has the private key for the public key in " +
-                        "${chip.source ?: "the document"}, so it is not just a copy of another " +
-                        "chip's files. A forged chip with its own key would pass too, because " +
-                        "the app does not check EF.SOD's signature and so cannot tell who " +
-                        "issued the key.",
-                )
-                "failed" -> CheckRow(
-                    icon = Icons.Default.Cancel,
-                    tint = StatusColors.bad,
-                    title = "Chip Authentication failed",
-                    detail = "The chip did not prove that it has the private key for the public " +
-                        "key in the document. The chip may not be genuine.",
-                )
-                "noKeyAvailable" -> CheckRow(
-                    icon = Icons.AutoMirrored.Filled.Help,
-                    tint = StatusColors.unknown,
-                    title = "Chip Authentication incomplete",
-                    detail = "There was no usable key to check the chip against. The " +
-                        "warnings below say why.",
-                )
-                "incomplete" -> CheckRow(
-                    icon = Icons.AutoMirrored.Filled.Help,
-                    tint = StatusColors.unknown,
-                    title = "Chip Authentication incomplete",
-                    detail = "The check could not be completed, so there is no result for this " +
-                        "chip. The warnings below say why.",
-                )
-                else -> if (report.authentication == null) {
+private fun LazyListScope.checks(report: DocumentReport, checks: List<Check>) {
+    part("checks") {
+        // The first starts open: something that went wrong, or else what was never checked.
+        val failed = checks.any { it.outcome == Outcome.Failed }
+        Group {
+            checks.forEachIndexed { index, check ->
+                if (index > 0) {
+                    GroupDivider()
+                }
+                key(check.topic) {
                     CheckRow(
-                        icon = Icons.AutoMirrored.Filled.Help,
-                        tint = StatusColors.unknown,
-                        title = "Chip and Active Authentication not available",
-                        detail = "These checks run while the chip is being read. A saved read " +
-                            "only contains the files, so there are no results to show.",
-                    )
-                } else {
-                    CheckRow(
-                        icon = Icons.AutoMirrored.Filled.Help,
-                        tint = StatusColors.unknown,
-                        title = "Chip Authentication not attempted",
-                        detail = if (chip?.offered == true) {
-                            "The document offers PACE with Chip Authentication Mapping, but this " +
-                                "session was set up another way. The document has no key for " +
-                                "running Chip Authentication separately."
-                        } else {
-                            "This document does not offer Chip Authentication, either separately " +
-                                "or as part of PACE."
-                        },
+                        check,
+                        startsOpen = check.outcome == Outcome.Failed ||
+                            (check.topic == Topic.Issuer && !failed),
                     )
                 }
             }
-
-            // Without a session there was nothing to run it over, which the row above has
-            // just said for both.
-            if (report.authentication != null) {
-                ActiveAuthenticationRow(report.activeAuthentication)
-            }
-
-            val integrity = report.integrity
-            when {
-                integrity == null || !integrity.securityObjectRead -> CheckRow(
-                    icon = Icons.AutoMirrored.Filled.Help,
-                    tint = StatusColors.unknown,
-                    title = "Data groups unchecked",
-                    detail = "EF.SOD could not be read, so there was nothing to check against.",
-                )
-                integrity.mismatched.isNotEmpty() -> CheckRow(
-                    icon = Icons.Default.Cancel,
-                    tint = StatusColors.bad,
-                    title = "${integrity.mismatched.size} of ${integrity.checked.size} " +
-                        "data groups do not match EF.SOD",
-                    detail = integrity.mismatched.joinToString(", ") { "DG$it" } +
-                        ". This can be tampering, a read error or a mistake by the issuer.",
-                )
-                integrity.checked.isEmpty() -> CheckRow(
-                    icon = Icons.AutoMirrored.Filled.Help,
-                    tint = StatusColors.unknown,
-                    title = "No data group hashes were checked",
-                    detail = "None of the files that EF.SOD covers were read.",
-                )
-                integrity.uncovered.isNotEmpty() -> CheckRow(
-                    icon = Icons.Default.Warning,
-                    tint = StatusColors.bad,
-                    title = "EF.SOD does not cover " +
-                        integrity.uncovered.joinToString(", ") { "DG$it" },
-                    detail = "EF.SOD has no hash for these, so their contents could not be " +
-                        "checked. It is meant to cover every data group in the document, so one " +
-                        "may have been added without updating EF.SOD. The other " +
-                        "${integrity.checked.size} data groups match.",
-                )
-                else -> CheckRow(
-                    icon = Icons.Default.CheckCircle,
-                    tint = StatusColors.good,
-                    title = "All ${integrity.checked.size} data groups match EF.SOD",
-                    detail = "Hashed with ${integrity.hashAlgorithm ?: "the document's digest"}." +
-                        if (integrity.unchecked.isEmpty()) {
-                            ""
-                        } else {
-                            " Not read, so not checked: " +
-                                integrity.unchecked.joinToString(", ") { "DG$it" } + "."
-                        },
-                )
-            }
-
-            val cardAccess = report.cardAccessCheck
-            when (cardAccess?.status) {
-                "matches" -> CheckRow(
-                    icon = Icons.Default.CheckCircle,
-                    tint = StatusColors.good,
-                    title = "EF.CardAccess matches ${cardAccess.sources.joinToString(" and ")}",
-                    detail = "This file lists the document's PACE options and is not signed. " +
-                        if (cardAccess.exempt.isEmpty()) {
-                            "All of its entries are also in a file that is meant to be signed, " +
-                                "and none are missing. The app does not check that file's " +
-                                "signature."
-                        } else {
-                            "All the entries that should also be in a file meant to be signed " +
-                                "are there, and none are missing. The app does not check that " +
-                                "file's signature." + exemptNote(cardAccess.exempt)
-                        },
-                )
-                "differs" -> CheckRow(
-                    icon = Icons.Default.Cancel,
-                    tint = StatusColors.bad,
-                    title = "EF.CardAccess differs from " +
-                        cardAccess.sources.joinToString(" and "),
-                    detail = buildString {
-                        append(
-                            "EF.CardAccess is not signed, so it may have been altered. A mistake " +
-                                "by the issuer would look the same.",
-                        )
-                        if (cardAccess.missingFromCardAccess.isNotEmpty()) {
-                            append(" Missing from EF.CardAccess: ")
-                            append(cardAccess.missingFromCardAccess.joinToString("; "))
-                            append(".")
-                        }
-                        if (cardAccess.unconfirmed.isNotEmpty()) {
-                            append(" Not repeated in any file meant to be signed: ")
-                            append(cardAccess.unconfirmed.joinToString("; "))
-                            append(".")
-                        }
-                        append(exemptNote(cardAccess.exempt))
-                    },
-                )
-                "noSignedCopy" -> CheckRow(
-                    icon = Icons.AutoMirrored.Filled.Help,
-                    tint = StatusColors.unknown,
-                    title = "EF.CardAccess unchecked",
-                    detail = "This file lists the document's PACE options and is not signed. " +
-                        "Neither DG14 nor EF.CardSecurity could be used to check it.",
-                )
-                else -> {}
-            }
-
-            HorizontalDivider()
-
-            CheckRow(
-                icon = Icons.Default.Warning,
-                tint = StatusColors.unknown,
-                title = "Not checked: is the document genuine?",
-                detail = "The app does not check EF.SOD's signature against a country's signing " +
-                    "certificate. The checks above can show that the document's files match each " +
-                    "other, but not that a country issued it.",
-            )
         }
     }
-}
 
-@Composable
-private fun ActiveAuthenticationRow(active: ActiveAuthenticationReport?) {
-    when (active?.status) {
-        "passed" -> CheckRow(
-            icon = Icons.Default.CheckCircle,
-            tint = StatusColors.good,
-            title = "Active Authentication passed" + (active.key?.let { " with $it" } ?: ""),
-            detail = "The chip signed a random challenge" +
-                (active.hash?.let { ", hashed with $it," } ?: "") +
-                " with the private key for the public key in DG15, so it is not just a copy " +
-                "of another chip's files. As with Chip Authentication, the app cannot tell " +
-                "who issued the key.",
-        )
-        "failed" -> CheckRow(
-            icon = Icons.Default.Cancel,
-            tint = StatusColors.bad,
-            title = "Active Authentication failed",
-            detail = "The chip's signature was not made with the key in DG15. The chip may " +
-                "not be genuine.",
-        )
-        "incomplete" -> CheckRow(
-            icon = Icons.AutoMirrored.Filled.Help,
-            tint = StatusColors.unknown,
-            title = "Active Authentication incomplete",
-            detail = "The check could not be completed, so there is no result for this chip. The " +
-                "warnings below say why.",
-        )
-        else -> CheckRow(
-            icon = Icons.AutoMirrored.Filled.Help,
-            tint = StatusColors.unknown,
-            title = "Active Authentication not attempted",
-            detail = "This document does not list a key for it.",
-        )
-    }
-}
-
-/** Why some EF.CardAccess entries were left out of the comparison, if any were. */
-private fun exemptNote(exempt: List<String>): String =
-    if (exempt.isEmpty()) {
-        ""
-    } else {
-        " Not checked, as only privileged terminals can read its signed copy: " +
-            exempt.joinToString("; ") + "."
-    }
-
-@Composable
-private fun CheckRow(icon: ImageVector, tint: Color, title: String, detail: String) {
-    // The titles are the results, and enough on their own for a check that went well.
-    // One that went badly starts open: what it does and does not mean is the first
-    // thing anyone will want to know, and an accusation should not come without it.
-    val bad = tint == StatusColors.bad
-    var open by rememberSaveable(title) { mutableStateOf(bad) }
-
-    Row(
-        verticalAlignment = Alignment.Top,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                onClickLabel = if (open) "Hide the explanation" else "Show the explanation",
-            ) { open = !open },
-    ) {
-        Icon(icon, contentDescription = null, tint = tint)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (open) {
-                Text(
-                    detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun WarningsCard(warnings: List<String>) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Warnings", style = MaterialTheme.typography.titleMedium)
-            warnings.forEach { warning ->
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = StatusColors.unknown,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    SelectionContainer {
-                        Text(warning, style = MaterialTheme.typography.bodySmall)
+    // Right under the checks, which send people here for the reasons.
+    if (report.warnings.isNotEmpty()) {
+        part("warnings") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Heading("Warnings")
+                Group {
+                    report.warnings.forEachIndexed { index, warning ->
+                        if (index > 0) {
+                            GroupDivider()
+                        }
+                        SelectionContainer(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Text(warning, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
         }
     }
+
+    if (report.cryptography.isNotEmpty()) {
+        part("cryptography") { Cryptography(report.cryptography) }
+    }
 }
 
-/**
- * Where this read's files are, and how to be rid of them.
- *
- * A document's data groups carry the holder's name, date of birth and face,
- * and a face is biometric data. Somebody who has read a document and moved on
- * should not have to guess whether a copy is still sitting on the phone, so
- * the app says plainly what it kept and offers to delete it now.
- */
 @Composable
-private fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Files on this phone", style = MaterialTheme.typography.titleMedium)
+private fun Heading(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.semantics { heading() },
+    )
+}
 
-            if (!filesOnDisk) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = StatusColors.good,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        "Deleted. What is still on screen is only in memory, and is gone once you " +
-                            "leave.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                return@Column
-            }
-
+/** An outcome's icon, title and note. */
+@Composable
+private fun CheckLine(check: Check, modifier: Modifier = Modifier) {
+    val bad = check.outcome == Outcome.Failed
+    Row(modifier.fillMaxWidth()) {
+        Icon(
+            when (check.outcome) {
+                Outcome.Passed -> Icons.Default.Check
+                Outcome.Failed -> Icons.Default.Close
+                Outcome.Unknown -> Icons.Default.Remove
+            },
+            contentDescription = when (check.outcome) {
+                Outcome.Passed -> "Passed"
+                Outcome.Failed -> "Failed"
+                Outcome.Unknown -> "No result"
+            },
+            tint = when (check.outcome) {
+                Outcome.Passed -> StatusColors.good
+                Outcome.Failed -> StatusColors.bad
+                Outcome.Unknown -> StatusColors.unknown
+            },
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column {
             Text(
-                "$fileCount files are in this app's cache so that you can save them. They are " +
-                    "deleted when you read another document or reopen the app. They are never " +
-                    "backed up, and they only leave the phone if you save them somewhere else.",
+                check.title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (bad) FontWeight.SemiBold else null,
+                color = if (bad) StatusColors.bad else Color.Unspecified,
+            )
+            Text(
+                check.note,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedButton(onClick = onDiscard, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.DeleteForever, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Delete them now")
-            }
+        }
+    }
+}
+
+/** A row that opens to show more under it. */
+@Composable
+private fun OpeningRow(
+    startsOpen: Boolean,
+    header: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(startsOpen) }
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    onClickLabel = if (open) "Show less" else "Show more",
+                ) { open = !open }
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) { header() }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        if (open) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CheckRow(check: Check, startsOpen: Boolean) {
+    OpeningRow(startsOpen, header = { CheckLine(check) }) {
+        SelectionContainer(Modifier.padding(start = 48.dp, end = 16.dp, bottom = 14.dp)) {
+            Text(
+                check.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -735,386 +455,69 @@ private fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> U
  * whether their document uses a given kind of key needs the kind, not a ruling.
  */
 @Composable
-private fun CryptographyCard(entries: List<CryptographyEntry>) {
-    // Closed to begin with, like the files: it is reference material, and open it
-    // pushes the files themselves well down the screen.
-    var open by rememberSaveable { mutableStateOf(false) }
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { open = !open },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Cryptography",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (open) "Collapse" else "Expand",
-                )
-            }
-            if (!open) {
-                return@Column
-            }
-            entries.forEach { entry ->
+private fun Cryptography(entries: List<CryptographyEntry>) {
+    Group {
+        OpeningRow(
+            startsOpen = false,
+            header = {
                 Column {
+                    Text("Cryptography", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        entry.mechanism,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(entry.description, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "From ${entry.source}",
+                        "What the document says it uses",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailsCard(title: String, details: List<Detail>) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            details.forEach { DetailRow(it.label, detailText(it.value)) }
-        }
-    }
-}
-
-/**
- * Every file that was read, a row each, opening to what it says.
- *
- * One card rather than a card per file: there can be a dozen and more, and most people
- * scroll past them.
- */
-@Composable
-private fun FilesCard(
-    files: List<FileReport>,
-    filesOnDisk: Boolean,
-    onExport: (PendingExport) -> Unit,
-) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp)) {
-            Text("Files", style = MaterialTheme.typography.titleMedium)
-            files.forEachIndexed { index, file ->
-                key(file.name) {
-                    if (index > 0) {
-                        HorizontalDivider()
-                    }
-                    FileRow(file, filesOnDisk, onExport)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FileRow(
-    file: FileReport,
-    filesOnDisk: Boolean,
-    onExport: (PendingExport) -> Unit,
-) {
-    // Saved, because the list throws away whatever scrolls off it, and a file someone
-    // opened should still be open when they come back to it.
-    var isOpen by rememberSaveable { mutableStateOf(false) }
-
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { isOpen = !isOpen }
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HashIcon(file.hashStatus)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(file.name, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "${file.description} · ${sizeInWords(file.size)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                if (isOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (isOpen) "Collapse" else "Expand",
-            )
-        }
-
-        if (!isOpen) {
-            return@Column
-        }
-
-        hashStatusText(file)?.let { status ->
-            Spacer(Modifier.height(12.dp))
-            SelectionContainer { Text(status, style = MaterialTheme.typography.bodySmall) }
-        }
-
-        val dumped = if (!filesOnDisk) {
-            emptyList()
-        } else {
-            file.dumped.map(::File).filter { it.exists() }
-        }
-
-        // Which of the dumped files are pictures is the library's call,
-        // not something to infer from a file extension here: a face image
-        // whose format the document failed to name is dumped as
-        // .image_bin, and guessing by extension hid it.
-        val images = remember(file, filesOnDisk) {
-            if (!filesOnDisk) {
-                emptyList()
-            } else {
-                file.images.map(::File).filter { it.exists() }
-            }
-        }
-        if (images.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            ImageStrip(images, onExport)
-        }
-
-        Spacer(Modifier.height(8.dp))
-        DetailRow("File ID", file.fileId, monospaceValue = true)
-        file.details.forEach {
-            DetailRow(it.label, detailText(it.value), monospaceValue = true)
-        }
-
-        if (dumped.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            dumped.forEach { saved ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClickLabel = "Save") { onExport(PendingExport.One(saved)) }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Save, contentDescription = null)
-                    Spacer(Modifier.width(12.dp))
-                    Text(saved.name, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-        // Clear of the line under it.
-        Spacer(Modifier.height(12.dp))
-    }
-}
-
-/** A size to read at a glance, in the units a phone's file manager uses. */
-internal fun sizeInWords(bytes: Int, locale: Locale = Locale.getDefault()): String =
-    if (bytes < 1000) "$bytes bytes" else String.format(locale, "%.1f KB", bytes / 1000.0)
-
-/**
- * The pictures a data group held, side by side and big enough to look at.
- *
- * Tapping one opens it over the whole screen, where it can be saved.
- */
-@Composable
-private fun ImageStrip(files: List<File>, onExport: (PendingExport) -> Unit) {
-    val decoded = decodedImages(files)
-    var viewing by remember(files) { mutableStateOf<DecodedImage?>(null) }
-
-    viewing?.let { image ->
-        ImageViewer(
-            image = image.bitmap,
-            onSave = {
-                viewing = null
-                onExport(PendingExport.One(image.file))
             },
-            onClose = { viewing = null },
-        )
-    }
-
-    if (decoded.isEmpty()) {
-        Text(
-            // Which is what a JPEG 2000 that even our own decoder choked on
-            // looks like. The file is still there to be exported.
-            "The image could not be decoded, but it was saved.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
-    }
-
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        decoded.forEachIndexed { index, image ->
-            val bitmap = image.bitmap
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Image ${index + 1} from this data group",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .height(220.dp)
-                    // Keep the document's own proportions: a face image is
-                    // portrait, a signature is a wide strip.
-                    .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(onClickLabel = "View full screen") { viewing = image },
-            )
-        }
-    }
-}
-
-/** A picture, and the file it was decoded from. */
-private data class DecodedImage(val file: File, val bitmap: Bitmap)
-
-/**
- * Decode images off the main thread.
- *
- * A JPEG 2000 face image goes through a software decoder and takes long enough
- * that doing it during composition would stall the frame. The result arrives
- * when it arrives; until then the caller shows its own placeholder.
- *
- * Files that do not decode are left out, so each picture comes with its file: its
- * position here is not its position in [files].
- */
-@Composable
-private fun decodedImages(files: List<File>): List<DecodedImage> {
-    val decoded by produceState(initialValue = emptyList(), files) {
-        value = withContext(Dispatchers.IO) {
-            files.mapNotNull { file ->
-                runCatching { decodeImage(file) }.getOrNull()?.let { DecodedImage(file, it) }
-            }
-        }
-    }
-    return decoded
-}
-
-
-@Composable
-private fun HashIcon(status: String) {
-    when (status) {
-        "matches" -> Icon(
-            Icons.Default.CheckCircle,
-            contentDescription = "Matches EF.SOD",
-            tint = StatusColors.good,
-        )
-        "mismatch" -> Icon(
-            Icons.Default.Cancel,
-            contentDescription = "Does not match EF.SOD",
-            tint = StatusColors.bad,
-        )
-        // Not a question mark: nothing about this file is in question. EF.SOD hashes
-        // the data groups and none of these is one, so there is no result missing.
-        "notApplicable" -> Icon(
-            Icons.Default.Description,
-            contentDescription = "Not a file EF.SOD covers",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        else -> Icon(
-            Icons.AutoMirrored.Filled.Help,
-            contentDescription = "Not covered by EF.SOD",
-            tint = StatusColors.unknown,
-        )
-    }
-}
-
-/**
- * What the hash check made of this file, or null when there was never one to make.
- *
- * EF.SOD covers the LDS1 data groups; EF.COM, EF.CardAccess, EF.CardSecurity, EF.DIR
- * and EF.SOD itself are outside it by construction. Telling someone nothing was checked
- * there reads as a check that went missing, and sends them looking for a fault that the
- * format says should not exist.
- */
-private fun hashStatusText(file: FileReport): String? = when (file.hashStatus) {
-    "matches" -> "Matches its hash in EF.SOD."
-    "mismatch" -> "Does NOT match EF.SOD.\nExpected ${file.expectedHash}\nGot      ${file.actualHash}"
-    "notApplicable" -> null
-    "notCovered" -> "EF.SOD has no hash for this file, so it was not checked."
-    else -> "EF.SOD was not read, so this file was not checked."
-}
-
-@Composable
-private fun LogCard(log: List<String>) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    if (log.isEmpty()) {
-        return
-    }
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { open = !open },
-                verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    if (log.size == 1) "Log (1 line)" else "Log (${log.size} lines)",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (open) "Collapse" else "Expand",
-                )
-            }
-            if (open) {
-                Spacer(Modifier.height(8.dp))
-                LogLines(log)
+                entries.forEach { entry ->
+                    Column {
+                        Text(
+                            "${entry.mechanism}, from ${entry.source}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        SelectionContainer {
+                            Text(entry.description, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/** How tall an open log gets before it scrolls on its own. */
-private val LOG_HEIGHT = 400.dp
-
-/** How much of one line is shown. The saved log has the rest. */
-private const val LOG_LINE_LENGTH = 1000
-
-/**
- * The log, drawn only where it is being looked at.
- *
- * A detailed one runs to thousands of lines, and laying them all out at once stalls the
- * screen. A list inside a list has to have a height of its own to be allowed that.
- */
-@Composable
-private fun LogLines(log: List<String>) {
-    val style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-    val lines = remember(log) {
-        log.map { if (it.length > LOG_LINE_LENGTH) it.take(LOG_LINE_LENGTH) + "…" else it }
-    }
-    // As wide as the longest line, measured up front. The list only knows the lines it
-    // has drawn, so its width would otherwise change while scrolling through it.
-    val measurer = rememberTextMeasurer()
-    val width = with(LocalDensity.current) {
-        remember(lines, style, this) {
-            val longest = lines.maxByOrNull { it.length }.orEmpty()
-            measurer.measure(longest, style, softWrap = false).size.width.toDp()
-        }
-    }
-
-    Box(Modifier.horizontalScroll(rememberScrollState())) {
-        LazyColumn(Modifier.width(width).heightIn(max = LOG_HEIGHT)) {
-            items(lines) { line -> Text(line, style = style, softWrap = false, maxLines = 1) }
-        }
-    }
-}
-
-@Composable
-private fun DetailRow(
-    label: String,
-    value: String?,
-    monospaceValue: Boolean = false,
-    /** A check that went wrong, which should not look like one that went well. */
-    failed: Boolean = false,
+private fun LazyListScope.files(
+    report: DocumentReport,
+    filesOnDisk: Boolean,
+    onDiscardFiles: () -> Unit,
+    onExport: (PendingExport) -> Unit,
+    onShowLog: () -> Unit,
 ) {
+    part("files") { FilesCard(report.files.filter { it.present }, filesOnDisk, onExport) }
+    if (report.log.isNotEmpty()) {
+        part("log") {
+            Group { GroupRow("Log", note = lineCount(report.log.size), onClick = onShowLog) }
+        }
+    }
+    val dumped = savedFiles(report, filesOnDisk)
+    if (!filesOnDisk || dumped.isNotEmpty()) {
+        part("storage") { StorageCard(filesOnDisk, dumped.size, onDiscardFiles) }
+    }
+}
+
+/** A code as documents print them: capitals and digits, with nothing between them. */
+private val CODE = Regex("(?=.*[0-9])[A-Z0-9<]{5,}")
+
+/** The rows of a machine readable zone. */
+private val ZONE = Regex("[A-Z0-9<\n]+")
+
+@Composable
+internal fun DetailRow(label: String, value: String?) {
     if (value.isNullOrBlank()) {
         return
     }
@@ -1125,7 +528,7 @@ private fun DetailRow(
     // which is the whole reason for splitting them up. Under the label at full width it
     // keeps its shape, and scrolls sideways on a narrow screen rather than folding.
     if (value.contains('\n')) {
-        Column(Modifier.padding(vertical = 3.dp)) {
+        Column(Modifier.padding(vertical = 6.dp)) {
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
@@ -1136,7 +539,7 @@ private fun DetailRow(
                 Text(
                     value,
                     style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = if (ZONE.matches(value)) OcrB else FontFamily.Monospace,
                     fontSize = 11.sp,
                     // Rows keep their own length; the row of characters is the unit here,
                     // and letting it fold would undo the point.
@@ -1151,113 +554,31 @@ private fun DetailRow(
     }
 
     // Lined up on the first line of text, since the label is set smaller than the value.
-    Row(Modifier.padding(vertical = 3.dp)) {
+    // The label's share rather than a width of its own, so that large text squeezes both.
+    Row(
+        modifier = Modifier.padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text(
             label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .width(140.dp)
+                .weight(0.36f)
                 .alignByBaseline(),
         )
         // The values one at a time, so that copying one does not take its label along.
-        if (failed) {
-            Icon(
-                Icons.Default.Cancel,
-                contentDescription = null,
-                tint = StatusColors.bad,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-        }
         SelectionContainer(
             Modifier
-                .weight(1f)
+                .weight(0.64f)
                 .alignByBaseline()
         ) {
             Text(
                 value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (failed) StatusColors.bad else Color.Unspecified,
-                fontFamily = if (monospaceValue) FontFamily.Monospace else null,
+                style = MaterialTheme.typography.bodyLarge,
+                fontFamily = if (CODE.matches(value)) OcrB else null,
             )
         }
-    }
-}
-
-/**
- * Decode an image a document carried, whatever it was encoded as.
- *
- * BitmapFactory first, since it handles JPEG and is hardware-accelerated;
- * passauf's decoder second, for the JPEG 2000 that Android has no support for
- * and that a great many issuers use for DG2.
- */
-private fun decodeImage(file: File): Bitmap? {
-    if (!file.exists()) {
-        return null
-    }
-    BitmapFactory.decodeFile(file.absolutePath)?.let { return it }
-    return PassaufNative.decodeJpeg2000(file.readBytes())
-}
-
-/** The access mode in one line: the scheme, and for PACE the variant that ran. */
-private fun accessSummary(report: DocumentReport): String {
-    val authentication = report.authentication ?: return "Not kept in a saved read"
-    return listOfNotNull(authentication.method, authentication.algorithm).joinToString(" · ")
-}
-
-/**
- * What is wrong between the files and EF.SOD, or null when nothing is.
- *
- * Only the trouble: that the rest agree is for the checks card, which has the room to
- * say what agreeing does and does not mean.
- */
-internal fun integrityProblem(integrity: IntegrityReport?): String? {
-    if (integrity == null || !integrity.securityObjectRead) {
-        return null
-    }
-    val names = { numbers: List<Long> -> numbers.joinToString(", ") { "DG$it" } }
-    return listOfNotNull(
-        integrity.mismatched.takeIf { it.isNotEmpty() }
-            ?.let { "${names(it)} ${if (it.size == 1) "does" else "do"} not match EF.SOD" },
-        integrity.uncovered.takeIf { it.isNotEmpty() }
-            ?.let { "${names(it)} not covered by EF.SOD" },
-    ).joinToString("; ").ifEmpty { null }
-}
-
-/** How Chip Authentication went, in a word or two. The checks card has the rest. */
-private fun chipAuthenticationSummary(report: DocumentReport): String {
-    // A saved read holds the files, not the session, so there is no result to show.
-    if (report.authentication == null) {
-        return "Not kept in a saved read"
-    }
-    val chip = report.chipAuthentication ?: return "Not attempted"
-    // The usual names for the two ways to run it: on its own, or as part of PACE.
-    val method = when (chip.method) {
-        "standalone" -> " (CA)"
-        "mapping" -> " (CAM)"
-        else -> ""
-    }
-    return when (chip.status) {
-        "passed" -> "Passed$method"
-        "failed" -> "Failed$method"
-        "noKeyAvailable" -> "Ran$method, but there was no usable key to check"
-        "incomplete" -> "Could not be completed$method"
-        else -> if (chip.offered) "CAM offered, but not used" else "Not offered by this document"
-    }
-}
-
-/** How Active Authentication went, likewise. */
-private fun activeAuthenticationSummary(report: DocumentReport): String {
-    if (report.authentication == null) {
-        return "Not kept in a saved read"
-    }
-    val active = report.activeAuthentication ?: return "Not attempted"
-    return when (active.status) {
-        "passed" -> "Passed"
-        "failed" -> "Failed"
-        "incomplete" -> "Could not be completed"
-        else -> "Not offered by this document"
     }
 }
 
@@ -1269,40 +590,3 @@ private fun formatDate(isoDate: String?): String? {
     return runCatching { LocalDate.parse(isoDate).format(LOCAL_DATE) }.getOrDefault(isoDate)
 }
 
-/**
- * Something waiting for the user to say where it goes.
- *
- * The name travels with the payload because the system picker needs it up front, and
- * because a name like passauf-export-L898-2026-08-05-NEVER-SHARE.zip is doing as much
- * work as anything else here.
- */
-
-/**
- * Says where this came from, because it changes what the rest of the screen means.
- *
- * A read off a chip and a read off a disk look identical once they are on screen, and
- * they are not the same claim. The files could have been edited since; nothing here
- * establishes that a document was ever present, let alone that it was genuine. What the
- * hash check still shows is the same as ever — that the data groups agree with the
- * EF.SOD sitting beside them — because that holds for the files themselves.
- */
-@Composable
-private fun ImportedCard() {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Opened from a file", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "These data groups come from a saved file, not from a document. A file cannot " +
-                    "show that there was a chip, or that it authenticated.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "The hash check below still works, because it only compares the data groups with " +
-                    "the EF.SOD saved alongside them.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}

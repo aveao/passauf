@@ -448,13 +448,10 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             )
             is ReadState.Finished -> ResultScreen(
                 report = current.report,
-                directory = current.directory,
-                imported = current.imported,
                 filesOnDisk = current.filesOnDisk,
-                detailedLog = form.detailedLog,
-                onDone = viewModel::backToForm,
                 onDiscardFiles = viewModel::discardFiles,
                 onExport = export,
+                onShowLog = { page = LOG_PAGE },
                 modifier = modifier,
             )
         }
@@ -471,7 +468,7 @@ private fun title(state: ReadState): String = when (state) {
     is ReadState.Reading -> if (state.stage == "opening") "Saved read" else "Reading"
     is ReadState.Finished -> when {
         state.imported -> "Saved read"
-        state.report.ok -> "Result"
+        state.report.ok -> state.report.document?.documentType ?: "Result"
         else -> "Read chip"
     }
 }
