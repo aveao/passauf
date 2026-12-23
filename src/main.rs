@@ -310,7 +310,7 @@ fn main() -> ExitCode {
             "<green>Chip Authentication passed</> against the {} key ({}).",
             source, curve
         ),
-        ChipAuthentication::Failed => error!("<red>Chip Authentication failed.</>"),
+        ChipAuthentication::Failed { .. } => error!("<red>Chip Authentication failed.</>"),
         // These already said their piece as warnings while reading.
         ChipAuthentication::NoKeyAvailable
         | ChipAuthentication::Incomplete

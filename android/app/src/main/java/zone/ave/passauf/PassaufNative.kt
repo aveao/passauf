@@ -310,7 +310,10 @@ data class ActiveAuthenticationReport(
 data class ChipAuthenticationReport(
     /** notAttempted, passed, failed, noKeyAvailable or incomplete. */
     val status: String,
-    /** For a pass: mapping when it was part of PACE, standalone when it ran on its own. */
+    /**
+     * mapping when it was part of PACE, standalone when it ran on its own. Absent only
+     * for notAttempted.
+     */
     val method: String? = null,
     /** Whether the document offers PACE with Chip Authentication Mapping. */
     val offered: Boolean = false,

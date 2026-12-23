@@ -1268,16 +1268,22 @@ private fun chipAuthenticationSummary(report: DocumentReport): String {
         return "Not kept in a saved read"
     }
     val chip = report.chipAuthentication ?: return "Not attempted"
+    // The usual names for the two ways to run it: on its own, or as part of PACE.
+    val method = when (chip.method) {
+        "standalone" -> " (CA)"
+        "mapping" -> " (CAM)"
+        else -> ""
+    }
     return when (chip.status) {
         "passed" -> listOfNotNull(
-            "Passed",
+            "Passed$method",
             chip.curve,
             chip.source?.let { "key from $it" },
         ).joinToString(" · ")
-        "failed" -> "Failed — the chip did not prove it holds a published key"
-        "noKeyAvailable" -> "Ran, but there was no usable key to check"
-        "incomplete" -> "Could not be completed"
-        else -> if (chip.offered) "Offered, but not used" else "Not offered by this document"
+        "failed" -> "Failed$method — the chip did not prove it holds a published key"
+        "noKeyAvailable" -> "Ran$method, but there was no usable key to check"
+        "incomplete" -> "Could not be completed$method"
+        else -> if (chip.offered) "CAM offered, but not used" else "Not offered by this document"
     }
 }
 

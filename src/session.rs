@@ -299,7 +299,7 @@ pub enum ChipAuthentication {
     /// CAM ran, but no key the document published matches the chip's mapping
     /// key, or the chip sent no usable proof to check. Or it ran on its own, and the
     /// chip did not follow to the new keys. The chip may not be genuine.
-    Failed,
+    Failed { method: ChipAuthenticationMethod },
     /// The document supports Chip Authentication on its own, but it could not be
     /// carried out, which says nothing either way. The warnings say why.
     Incomplete,
@@ -322,7 +322,7 @@ impl ChipAuthentication {
                 ChipAuthentication::NotAttempted => 0,
                 ChipAuthentication::Incomplete => 1,
                 ChipAuthentication::NoKeyAvailable => 1,
-                ChipAuthentication::Failed => 2,
+                ChipAuthentication::Failed { .. } => 2,
                 ChipAuthentication::Passed { .. } => 3,
             };
         }
@@ -713,7 +713,9 @@ where
                     );
                     warn!("{}", warning);
                     warnings.push(warning);
-                    chip_authentication = ChipAuthentication::Failed;
+                    chip_authentication = ChipAuthentication::Failed {
+                        method: ChipAuthenticationMethod::Mapping,
+                    };
                 }
                 if let ChipAuthenticationProof::Pending(pending) = proof {
                     chip_proof_checked = true;
@@ -928,7 +930,7 @@ where
     // not vouched for, and those paths only warn that the chip is unverified, which
     // is a weaker thing to be told than that a check was made and failed.
     #[cfg(feature = "pace")]
-    if chip_proof_checked && chip_authentication == ChipAuthentication::Failed {
+    if chip_proof_checked && matches!(chip_authentication, ChipAuthentication::Failed { .. }) {
         let warning = "Chip Authentication FAILED: no key checked from EF.CardSecurity or DG14 \
                        matches the chip's mapping key. The chip may not be genuine."
             .to_string();
@@ -1462,7 +1464,10 @@ where
                 "Chip Authentication FAILED: {}. The chip may not be genuine.",
                 reason
             ));
-            return (ChipAuthentication::Failed, false);
+            let failed = ChipAuthentication::Failed {
+                method: ChipAuthenticationMethod::Standalone,
+            };
+            return (failed, false);
         }
         Err(Failure::Refused(status)) => {
             warn_that(format!(
@@ -1644,7 +1649,9 @@ fn verify_chip_authentication(
         source,
         keys.len()
     );
-    return ChipAuthentication::Failed;
+    return ChipAuthentication::Failed {
+        method: ChipAuthenticationMethod::Mapping,
+    };
 }
 
 /// Hold one data group's contents against the hash EF.SOD records for it.
@@ -1764,6 +1771,10 @@ mod tests {
     use super::*;
     use crate::icao9303::DocumentHashAlgorithm;
     use crate::types::parsed_data_groups::DataGroupHash;
+
+    const FAILED: ChipAuthentication = ChipAuthentication::Failed {
+        method: ChipAuthenticationMethod::Mapping,
+    };
 
     /// A card whose EF.CardAccess offers PACE (ECDH-GM, AES-128, P-256) and which refuses
     /// MSE:Set AT with 6A80. Every other file is missing, and GET CHALLENGE, the first
@@ -2144,7 +2155,7 @@ mod tests {
         };
 
         // A match anywhere is the whole check, so nothing later can undo it.
-        assert_eq!(passed.clone().strongest(ChipAuthentication::Failed), passed);
+        assert_eq!(passed.clone().strongest(FAILED), passed);
         assert_eq!(
             ChipAuthentication::NoKeyAvailable.strongest(passed.clone()),
             passed
@@ -2152,10 +2163,7 @@ mod tests {
 
         // A key that was checked and did not match says more than the other
         // source having had no key to offer.
-        assert_eq!(
-            ChipAuthentication::Failed.strongest(ChipAuthentication::NoKeyAvailable),
-            ChipAuthentication::Failed
-        );
+        assert_eq!(FAILED.strongest(ChipAuthentication::NoKeyAvailable), FAILED);
         assert_eq!(
             ChipAuthentication::NotAttempted.strongest(ChipAuthentication::NoKeyAvailable),
             ChipAuthentication::NoKeyAvailable
@@ -2590,6 +2598,9 @@ mod chip_check_tests {
     };
     use crate::types::ef_cardaccess::DhParameters;
 
+    const FAILED: ChipAuthentication = ChipAuthentication::Failed {
+        method: ChipAuthenticationMethod::Standalone,
+    };
     const AES_128: u8 = 2;
     const TDES: u8 = 1;
     /// The standardized ID of BrainpoolP256r1.
@@ -2689,7 +2700,7 @@ mod chip_check_tests {
                         });
                         let (read, _) = read(document);
                         let expected = match copied {
-                            true => ChipAuthentication::Failed,
+                            true => FAILED,
                             false => ChipAuthentication::Passed {
                                 method: ChipAuthenticationMethod::Standalone,
                                 source: "DG14".to_string(),
@@ -2752,7 +2763,7 @@ mod chip_check_tests {
             let mut document = genuine(cipher_arc, None);
             document.chip_key.as_mut().unwrap().secret = key_pair(EcCurve::BrainpoolP256r1).0;
             let (read, _) = read(document);
-            assert_eq!(read.chip_authentication, ChipAuthentication::Failed);
+            assert_eq!(read.chip_authentication, FAILED);
             assert!(read.warnings.iter().any(|w| w.contains("FAILED")));
             // What was read stays read.
             assert_eq!(read.integrity.checked, vec![14]);

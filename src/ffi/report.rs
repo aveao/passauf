@@ -357,6 +357,13 @@ fn chip_authentication(
     chip_authentication: &ChipAuthentication,
     offered: bool,
 ) -> ChipAuthenticationReport {
+    let name = |method: &ChipAuthenticationMethod| {
+        let name = match method {
+            ChipAuthenticationMethod::Mapping => "mapping",
+            ChipAuthenticationMethod::Standalone => "standalone",
+        };
+        return Some(name.to_string());
+    };
     return match chip_authentication {
         ChipAuthentication::NotAttempted => ChipAuthenticationReport {
             status: "notAttempted".to_string(),
@@ -371,34 +378,29 @@ fn chip_authentication(
             curve,
         } => ChipAuthenticationReport {
             status: "passed".to_string(),
-            method: Some(
-                match method {
-                    ChipAuthenticationMethod::Mapping => "mapping",
-                    ChipAuthenticationMethod::Standalone => "standalone",
-                }
-                .to_string(),
-            ),
+            method: name(method),
             offered,
             source: Some(source.clone()),
             curve: Some(curve.clone()),
         },
-        ChipAuthentication::Failed => ChipAuthenticationReport {
+        ChipAuthentication::Failed { method } => ChipAuthenticationReport {
             status: "failed".to_string(),
-            method: None,
+            method: name(method),
             offered,
             source: None,
             curve: None,
         },
         ChipAuthentication::NoKeyAvailable => ChipAuthenticationReport {
             status: "noKeyAvailable".to_string(),
-            method: None,
+            // Only CAM runs before it is known whether there is a key.
+            method: name(&ChipAuthenticationMethod::Mapping),
             offered,
             source: None,
             curve: None,
         },
         ChipAuthentication::Incomplete => ChipAuthenticationReport {
             status: "incomplete".to_string(),
-            method: None,
+            method: name(&ChipAuthenticationMethod::Standalone),
             offered,
             source: None,
             curve: None,
@@ -1477,6 +1479,22 @@ mod tests {
         }));
         assert_eq!(rows[0].value, "NOT AN MRZ");
         assert_eq!(rows[1].value, "Could not be parsed");
+    }
+
+    /// The app names the protocol next to every outcome that has one.
+    #[test]
+    fn says_which_chip_authentication_ran() {
+        use ChipAuthenticationMethod::{Mapping, Standalone};
+        let method = |outcome| super::chip_authentication(&outcome, true).method;
+        for (sent, expected) in [(Mapping, "mapping"), (Standalone, "standalone")] {
+            let failed = ChipAuthentication::Failed { method: sent };
+            assert_eq!(method(failed).as_deref(), Some(expected));
+        }
+        let no_key = method(ChipAuthentication::NoKeyAvailable);
+        assert_eq!(no_key.as_deref(), Some("mapping"));
+        let incomplete = method(ChipAuthentication::Incomplete);
+        assert_eq!(incomplete.as_deref(), Some("standalone"));
+        assert_eq!(method(ChipAuthentication::NotAttempted), None);
     }
 
     /// EF.SOD hashes the LDS1 data groups and nothing else, so the files outside
