@@ -103,7 +103,8 @@ pub enum Progress {
     /// Reading one file, named as the document names it, and which of how many it is.
     ///
     /// Only the data groups are counted: nothing says how many there are until EF.COM
-    /// and EF.SOD, which come first, have been read.
+    /// and EF.SOD, which come first, have been read. Sent again for the same file each
+    /// time more of it arrives.
     ReadingFile(&'static str, Option<FileCount>),
     /// Checking that the chip holds the private key for a key it published.
     CheckingChip,
@@ -117,6 +118,10 @@ pub enum Progress {
 pub struct FileCount {
     pub number: usize,
     pub total: usize,
+    /// How many bytes of this file have arrived.
+    pub bytes_read: usize,
+    /// How many it has, or zero until its header has been read.
+    pub file_length: usize,
 }
 
 impl fmt::Display for Progress {
@@ -891,9 +896,24 @@ where
         let count = FileCount {
             number: index + 1,
             total,
+            bytes_read: 0,
+            file_length: 0,
         };
         progress(Progress::ReadingFile(dg_info.name, Some(count)));
-        let mut file = read_one_file(smartcard, dg_info, options, Some(&mut sm))?;
+        let mut file = read_one_file_reporting(
+            smartcard,
+            dg_info,
+            options,
+            Some(&mut sm),
+            &mut |bytes_read, file_length| {
+                let count = FileCount {
+                    bytes_read,
+                    file_length,
+                    ..count
+                };
+                progress(Progress::ReadingFile(dg_info.name, Some(count)));
+            },
+        )?;
 
         // Hash what was actually read and hold it against EF.SOD.
         if let (Some(ref security_object), Some(ref file_data)) = (&security_object, &file.data) {
@@ -1211,7 +1231,21 @@ fn read_one_file<S>(
 where
     S: Smartcard + ?Sized,
 {
-    let data = iso7816::select_and_read_file(smartcard, dg_info, sm)?;
+    return read_one_file_reporting(smartcard, dg_info, options, sm, &mut |_, _| {});
+}
+
+/// [`read_one_file`], passing on how much of the file has arrived.
+fn read_one_file_reporting<S>(
+    smartcard: &mut Box<S>,
+    dg_info: &'static types::DataGroup,
+    options: &ReadOptions,
+    sm: Option<&mut SecureMessaging>,
+    on_bytes: &mut dyn FnMut(usize, usize),
+) -> Result<FileRead, iso7816::ExchangeError>
+where
+    S: Smartcard + ?Sized,
+{
+    let data = iso7816::select_and_read_file_reporting(smartcard, dg_info, sm, on_bytes)?;
     let mut parsed = None;
     let mut dumped = vec![];
 
@@ -2667,9 +2701,19 @@ mod chip_check_tests {
         )
         .present();
         let mut counts = Vec::new();
+        let mut finished = Vec::new();
         let read = read_document(&mut card, &options(), &mut |stage| {
             if let Progress::ReadingFile(name, Some(count)) = stage {
-                counts.push((name, count.number, count.total));
+                if count.file_length == 0 {
+                    counts.push((name, count.number, count.total));
+                } else {
+                    // Always about the file just announced, and never past its end.
+                    assert_eq!(counts.last(), Some(&(name, count.number, count.total)));
+                    assert!(count.bytes_read <= count.file_length);
+                    if count.bytes_read == count.file_length {
+                        finished.push(name);
+                    }
+                }
             }
         })
         .unwrap();
@@ -2687,6 +2731,7 @@ mod chip_check_tests {
             .collect();
         assert!(!expected.is_empty());
         assert_eq!(counts, expected);
+        assert_eq!(finished, data_groups);
     }
 
     fn options() -> ReadOptions {

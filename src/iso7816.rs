@@ -490,7 +490,21 @@ fn file_length_from_header(data: &[u8]) -> Option<usize> {
 pub fn select_and_read_file(
     smartcard: &mut Box<impl Smartcard + ?Sized>,
     dg_info: &types::DataGroup,
+    sm: Option<&mut SecureMessaging>,
+) -> Result<Option<Vec<u8>>, ExchangeError> {
+    return select_and_read_file_reporting(smartcard, dg_info, sm, &mut |_, _| {});
+}
+
+/// [`select_and_read_file`], saying after each piece how many bytes have arrived and
+/// how many the file has.
+///
+/// The length is the one in the file's own header, so nothing is said before that has
+/// been read. In a file that is a list of objects it covers only the first of them.
+pub fn select_and_read_file_reporting(
+    smartcard: &mut Box<impl Smartcard + ?Sized>,
+    dg_info: &types::DataGroup,
     mut sm: Option<&mut SecureMessaging>,
+    on_bytes: &mut dyn FnMut(usize, usize),
 ) -> Result<Option<Vec<u8>>, ExchangeError> {
     info!("<d>Selecting {} ({})</>", dg_info.name, dg_info.description);
     let mut apdu = apdu_select_file_by_ef(dg_info.file_id);
@@ -595,6 +609,7 @@ pub fn select_and_read_file(
             length,
             total_data.len()
         );
+        on_bytes(min(total_data.len(), length), length);
         if total_data.len() >= length {
             break;
         }
@@ -1523,6 +1538,24 @@ mod tests {
             select_and_read_file(&mut card, some_file(), None),
             Ok(Some(file))
         );
+    }
+
+    #[test]
+    fn says_how_much_of_a_file_has_arrived() {
+        let file = [vec![0x75, 0x82, 0x02, 0x58], vec![0xAB; 600]].concat();
+        let mut card = file_card(file.clone());
+        let mut seen = Vec::new();
+        select_and_read_file_reporting(&mut card, some_file(), None, &mut |read, length| {
+            seen.push((read, length));
+        })
+        .unwrap();
+
+        // The header alone, then at least two more pieces.
+        assert_eq!(seen[0], (5, file.len()));
+        assert!(seen.len() > 2, "{:?}", seen);
+        assert!(seen.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(seen.iter().all(|(_, length)| *length == file.len()));
+        assert_eq!(seen.last(), Some(&(file.len(), file.len())));
     }
 
     /// EF.DIR is one template after another, and only the first says how long it is.

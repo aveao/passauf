@@ -25,6 +25,19 @@ class ReadMomentTest {
         assertEquals(ReadMoment.Failed, readMoment(finished(ok = true, tagLost = true)))
     }
 
+    /** The bar never steps back between one file's last piece and the next one's start. */
+    @Test
+    fun the_bar_fills_within_each_file() {
+        fun at(file: Int, read: Int, length: Int) =
+            ReadState.Reading("readingFile", "", file, 4, read, length).fraction
+
+        assertEquals(0f, ReadState.Reading("authenticating", "").fraction)
+        assertEquals(0f, at(1, 0, 0))
+        assertEquals(0.375f, at(2, 500, 1000))
+        assertEquals(at(3, 0, 0), at(2, 1000, 1000))
+        assertEquals(1f, at(4, 1000, 1000))
+    }
+
     @Test
     fun a_saved_read_is_not() {
         assertEquals(ReadMoment.Quiet, readMoment(ReadState.Reading("opening", "")))

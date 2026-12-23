@@ -102,7 +102,25 @@ sealed interface ReadState {
         /** Which data group this is, from one, or zero when it is not one. */
         val file: Int = 0,
         val files: Int = 0,
-    ) : ReadState
+        val bytesRead: Int = 0,
+        /** Zero while it is not known. */
+        val fileLength: Int = 0,
+    ) : ReadState {
+        /**
+         * How far along the data groups are, from nothing to one.
+         *
+         * Every file gets the same share, whatever its size: how long one is only comes
+         * out once it has been opened, so there is no total to measure against.
+         */
+        val fraction: Float
+            get() {
+                if (files == 0) {
+                    return 0f
+                }
+                val ofThisFile = if (fileLength == 0) 0f else bytesRead.toFloat() / fileLength
+                return (file - 1 + ofThisFile) / files
+            }
+    }
 
     data class Finished(
         val report: DocumentReport,
@@ -422,11 +440,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             }
                         }
                     },
-                    progress = { stage, message, file, files ->
+                    progress = { stage, message, file, files, bytesRead, fileLength ->
                         // An abandoned read still reports progress until it unwinds,
                         // and would put a spinner back over the form.
                         if (isActive) {
-                            _state.value = ReadState.Reading(stage, message, file, files)
+                            _state.value = ReadState.Reading(
+                                stage, message, file, files, bytesRead, fileLength,
+                            )
                         }
                     },
                 )

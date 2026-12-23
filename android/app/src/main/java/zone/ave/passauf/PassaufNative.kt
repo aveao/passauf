@@ -59,8 +59,18 @@ object PassaufNative {
          * @param file which of the document's data groups is being read, from one, or
          *   zero when the read is not on one of them.
          * @param files how many there are to read, or zero likewise.
+         * @param bytesRead how much of that data group has arrived. Called again for the
+         *   same one each time more of it does.
+         * @param fileLength how much there is of it, or zero while that is not known.
          */
-        fun onProgress(stage: String, message: String, file: Int, files: Int)
+        fun onProgress(
+            stage: String,
+            message: String,
+            file: Int,
+            files: Int,
+            bytesRead: Int,
+            fileLength: Int,
+        )
     }
 
     /**

@@ -619,10 +619,16 @@ fn report(env: &mut Env<'_>, progress: &JObject<'_>, stage: &session::Progress) 
     };
 
     // Zeros where there is nothing to count, which spares the app a boxed null.
-    let (number, total) = match stage {
-        session::Progress::ReadingFile(_, Some(count)) => (count.number, count.total),
-        _ => (0, 0),
+    let counts = match stage {
+        session::Progress::ReadingFile(_, Some(count)) => [
+            count.number,
+            count.total,
+            count.bytes_read,
+            count.file_length,
+        ],
+        _ => [0; 4],
     };
+    let [number, total, bytes_read, file_length] = counts.map(|count| count as i32);
 
     let (name, message) = match (env.new_string(name), env.new_string(stage.to_string())) {
         (Ok(name), Ok(message)) => (name, message),
@@ -632,12 +638,14 @@ fn report(env: &mut Env<'_>, progress: &JObject<'_>, stage: &session::Progress) 
     let called = env.call_method(
         progress,
         jni_str!("onProgress"),
-        jni_sig!("(Ljava/lang/String;Ljava/lang/String;II)V"),
+        jni_sig!("(Ljava/lang/String;Ljava/lang/String;IIII)V"),
         &[
             JValue::Object(&name),
             JValue::Object(&message),
-            JValue::Int(number as i32),
-            JValue::Int(total as i32),
+            JValue::Int(number),
+            JValue::Int(total),
+            JValue::Int(bytes_read),
+            JValue::Int(file_length),
         ],
     );
     // Progress is decoration; an app that throws from it should not take the

@@ -111,14 +111,12 @@ fun ReadingScreen(
         )
         if (reading.files > 0) {
             Text(
-                "File ${reading.file} of ${reading.files}",
+                "File ${reading.file} of ${reading.files}" + sizeNote(reading),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 12.dp),
             )
             LinearProgressIndicator(
-                // The files already read, not the one under way: a portrait takes most
-                // of the time, and a bar that filled up as it began would look stuck.
-                progress = { (reading.file - 1f) / reading.files },
+                progress = { reading.fraction },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp),
@@ -139,3 +137,16 @@ fun ReadingScreen(
         }
     }
 }
+
+/**
+ * How much of a file has arrived, for the ones big enough to wait for.
+ *
+ * Most are a few hundred bytes and gone before anyone could read this. The portrait is
+ * what it is for.
+ */
+private fun sizeNote(reading: ReadState.Reading): String =
+    if (reading.fileLength < 2000) {
+        ""
+    } else {
+        " · ${reading.bytesRead / 1000} of ${reading.fileLength / 1000} KB"
+    }
