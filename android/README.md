@@ -1,40 +1,39 @@
 # passauf for Android
 
-An Android app that reads eMRTDs (passports, ID cards, residence permits) over the
-phone's NFC radio. The work is done by passauf, the Rust library in the parent
-directory, which also builds a desktop CLI for PC/SC readers and the Proxmark3. It authenticates with PACE or BAC, reads and parses the files the document
-offers, checks each data group against EF.SOD, and can save what it read to a file
-you choose.
+An Android app that reads eMRTDs (passports, ID cards, residence permits) with the
+phone's NFC. It authenticates with PACE or BAC, reads and parses the files on the
+document, checks each data group against EF.SOD, and can save what it read to a
+file you choose.
 
-The Rust library does all of the eMRTD work. Android supplies the transport (it
-holds the `IsoDep` connection and passes each APDU to the chip), the camera, and
-the screens.
+All of the eMRTD work is done by passauf, the Rust library in the parent directory,
+which also builds a CLI for PC/SC readers and the Proxmark3. The Kotlin side handles
+the NFC connection, the camera and the screens.
 
 ## What it does
 
-- **Get the access key.** Either point the camera at the machine readable zone
-  (MRZ), the rows of letters and chevrons at the bottom of the document, or type in the document number, date of
-  birth and date of expiry, or the CAN. The scanner only hands over an MRZ once
-  every check digit in it has passed. It reads TD1 (ID card) and TD3 (passport)
-  zones; TD2 has to be typed.
+- **Get the access key.** Point the camera at the machine readable zone (MRZ), the
+  rows of letters and chevrons at the bottom of the document. Or type in either the
+  document number, date of birth and date of expiry, or the CAN. The scanner only
+  accepts an MRZ if all of its check digits are correct. It reads TD1 (ID card) and
+  TD3 (passport) zones; TD2 has to be typed.
 - **Authenticate.** PACE when the document offers a variant passauf supports
   (the [main README](../README.md) lists them), BAC otherwise. A CAN needs PACE, so
   it will not work on a BAC-only document. The app only ever tries the details you
   give it, once per read.
 - **Read.** EF.CardAccess, EF.CardSecurity, EF.COM, EF.SOD, and every data group
-  EF.COM lists, or EF.SOD if EF.COM cannot be read. The image data groups are large and slow to read, so there is a
-  switch for leaving them out.
+  that EF.COM lists. If EF.COM cannot be read, the list in EF.SOD is used. The files
+  with images are large and slow to read, so there is a switch to leave them out.
 - **Check.** See [what is and is not checked](#what-is-and-is-not-checked) below.
 - **Save.** The result screen saves all the files as one zip, or a single file,
   or the log, to wherever you pick in the system's file picker. The first save
   shows a warning about what the files contain.
-- **Open a saved read.** A zip saved earlier can be opened again from the form.
-  The files are parsed and checked again; nothing about the original session
-  (how it authenticated, Chip Authentication) is kept in them.
+- **Open a saved read.** You can open a saved zip from the app's first screen. The files are parsed
+  and checked again, but the zip has no record of the original session, so it cannot
+  show how the app authenticated or whether Chip Authentication passed.
 
-Android's `BitmapFactory` has no JPEG 2000 decoder, and a great many issuers
-encode DG2 that way, so each image is tried with BitmapFactory first and then
-with the JPEG 2000 decoder in the Rust library.
+Android's `BitmapFactory` cannot decode JPEG 2000, which many issuers use for the
+photo in DG2. The app tries `BitmapFactory` first and then the JPEG 2000 decoder in
+the Rust library.
 
 The scanner runs Tesseract (through Tesseract4Android) with a model trained on
 OCR-B, the typeface every MRZ is printed in. The model and how it was trained are
@@ -145,58 +144,51 @@ no Proxmark, no CLI, and JNI entry points instead. There are four, all in
 | `nativeParseMrz` | Finds an MRZ in the lines the camera's recogniser produced. Called for every frame. |
 | `nativeDecodeJpeg2000` | Decodes a JPEG 2000 image to ARGB pixels. |
 
-`Transceiver.transceive(ByteArray): ByteArray?` is called for every APDU, and
-`IsoDep.transceive` is what the app puts behind it. Returning `null` rather than
-throwing is how the app says the document left the field, or that the user gave
-up on the read. Each entry point catches panics, so a malformed chip or file ends
-in an error report rather than taking the app down.
+`Transceiver.transceive(ByteArray): ByteArray?` is called for every APDU, and the app
+implements it with `IsoDep.transceive`. It returns `null` if the document left the
+field or the user cancelled the read. Each entry point catches panics, so a malformed
+chip or file gives an error report and does not crash the app.
 
-Keeping the boundary to JSON strings means a data group passauf learns to parse
-does not need a matching Kotlin class: unrecognised parser output arrives as
-label/value rows and the app displays it as it is.
+The report crosses the boundary as JSON. If passauf learns to parse a new data group,
+the app does not need a matching Kotlin class: it shows any parser output it does not
+recognise as rows of labels and values.
 
 ## What is and is not checked
 
 What is checked:
 
-- **The data groups agree with EF.SOD.** Every data group that was read is hashed
-  with the digest EF.SOD names and compared. A single altered byte fails. A data
-  group that was read but that EF.SOD has no hash for is flagged as well, since
-  EF.SOD is meant to cover all of them.
-- **EF.COM and EF.SOD agree about which data groups exist.** EF.COM is not
-  covered by EF.SOD's signature, so a data group dropped from its list would
-  otherwise go unnoticed.
-- **EF.CardAccess agrees with DG14 or EF.CardSecurity.** EF.CardAccess lists the
-  PACE options and is not signed; the other two are meant to repeat it. DG14
-  only counts when its hash matches EF.SOD.
-- **The chip holds the key it published**, when the document supports Chip
-  Authentication, either as part of PACE (Chip Authentication Mapping) or on its
-  own after the files have been read. A pass rules out a straight copy of another chip's
-  files, but not a chip that publishes a key of its own: nothing checks that key
-  was issued, because EF.SOD's signature is not verified.
-- **The chip can sign with its DG15 key**, when the document supports Active
-  Authentication. This runs as well as Chip Authentication, not instead of it.
-  A pass means the same, and has the same limit.
-- **The MRZ's check digits**, recomputed from DG1.
+- **The data groups match EF.SOD.** Every data group that was read is hashed with the
+  algorithm EF.SOD names and compared. The app also flags data groups that EF.SOD has
+  no hash for, since EF.SOD is meant to cover all of them.
+- **EF.COM and EF.SOD list the same data groups.** EF.SOD's signature does not cover
+  EF.COM, so it cannot show whether a data group was removed from EF.COM's list.
+- **EF.CardAccess matches DG14 or EF.CardSecurity.** EF.CardAccess lists the PACE
+  options and is not signed; the other two are meant to repeat it. DG14 is only used
+  if its hash matches EF.SOD.
+- **The chip has the private key for its Chip Authentication key**, if the document
+  supports that, either as part of PACE (Chip Authentication Mapping) or separately
+  after the files have been read. A pass means the chip is not just a copy of another
+  chip's files. A forged chip with its own key would still pass, because the app does
+  not check EF.SOD's signature and so cannot tell who issued the key.
+- **The chip can sign with its DG15 key**, if the document supports Active
+  Authentication. This runs even if Chip Authentication did. A pass means the same as a
+  Chip Authentication pass.
+- **The MRZ's check digits**, recalculated from DG1.
 
 What is **not** checked:
 
-- **EF.SOD's signature.** Nothing verifies that a country signed this document.
-  Everything above shows the document is internally consistent, that its parts
-  match each other, not that anyone issued it. A document built from scratch,
-  with its own EF.SOD covering its own data groups, passes every check the app
-  currently makes.
-- **Certificate chains.** Full Passive Authentication means verifying EF.SOD's
-  signature against the Document Signer certificate it carries, verifying that
-  against a Country Signing CA certificate from an ICAO masterlist, and checking
-  the chain for revocation and validity dates. None of that exists yet. ICAO 9303
-  p11 sections 4.4.3.5.2 and 6.2.2 require Passive Authentication alongside Chip
-  Authentication, so until it exists a pass there cannot show the chip is genuine
-  either.
-- **Terminal Authentication**. Without it a document that protects its
-  fingerprints (DG3) and irises (DG4) with Extended Access Control will not hand
-  them over. The app reads them if a document does not ask for it, but cannot
-  display fingerprints compressed with WSQ.
+- **EF.SOD's signature.** The checks above can show that the document's files match
+  each other, but not that a country issued it. A forged document with its own EF.SOD
+  and its own keys passes all of them.
+- **Certificate chains.** Full Passive Authentication verifies EF.SOD's signature
+  against the Document Signer certificate inside it, verifies that certificate against
+  a Country Signing CA certificate from an ICAO masterlist, and checks the chain for
+  revocation and validity dates. The app does none of this. ICAO 9303 p11 sections
+  4.4.3.5.2 and 6.2.2 require Passive Authentication alongside Chip Authentication, so
+  a Chip Authentication pass in this app does not show that the chip is genuine.
+- **Terminal Authentication.** Documents that protect fingerprints (DG3) and irises
+  (DG4) with Extended Access Control will not hand them over without it. The app reads
+  them if the document allows it, but cannot display fingerprints compressed with WSQ.
 
 ## Privacy
 
@@ -215,9 +207,8 @@ choose to scan the MRZ. `aapt2` also lists
 and holds itself so that the receiver for NFC being switched on or off cannot be
 called by other apps.
 
-A document's data groups carry the holder's name, date of birth and face, and
-the face is biometric data, so the app keeps them on the phone as briefly as it
-can.
+The data groups contain the holder's name, date of birth and face, which is biometric
+data, so the app deletes them from the phone as soon as it can.
 
 A read writes its files to `cache/documents/<timestamp>-<document number>/`,
 under the cache rather than the app's data directory. That means:
@@ -229,14 +220,13 @@ under the cache rather than the app's data directory. That means:
   phone and has a button to remove them immediately.
 - **Never backed up.** `allowBackup` is off, and the backup and data extraction
   rules exclude everything anyway.
-- **Reclaimable.** The system may delete cache under storage pressure at any
-  time, which is the right behaviour for files nobody has saved.
+- **Can be cleared by Android.** The system may delete the cache at any time when
+  storage runs low.
 
 Saved files are named like `passauf-export-L898-2026-08-05-NEVER-SHARE.zip`:
 the date, and only the first four characters of the document number.
 
-Settings has two switches that trade convenience for privacy, both explained on
-screen:
+Settings has two switches that affect privacy, both explained on screen:
 
 - **Block screenshots.** Sets `FLAG_SECURE`. Off by default, and kept once set.
   The app switcher's preview is hidden either way on Android 13 and later.
@@ -250,7 +240,7 @@ screen:
 ```
 android/
 ├── build-rust.sh                  cross-compiles the crate into jniLibs
-├── licenses/                      licence texts no artifact carries
+├── licenses/                      licence texts missing from the published packages
 ├── app/src/main/
 │   ├── AndroidManifest.xml
 │   ├── assets/
@@ -270,7 +260,7 @@ android/
 │           ├── ScanScreen.kt      waiting for and reading the document
 │           ├── ResultScreen.kt    what was read and what the checks show
 │           ├── ExportWarning.kt   shown before the first save
-│           ├── Exporter.kt        the one way to the file picker, past that warning
+│           ├── Exporter.kt        opens the file picker, after that warning
 │           ├── Haptics.kt         vibration for a chip found, read or lost
 │           ├── ImageViewer.kt     one picture, full screen
 │           ├── SettingsScreen.kt
