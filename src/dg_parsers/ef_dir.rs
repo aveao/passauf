@@ -42,6 +42,12 @@ impl types::Application {
             .unwrap_or_else(|| "Unknown application".to_string());
     }
 
+    /// The same, made safe to print.
+    #[cfg(feature = "cli")]
+    fn title(&self) -> String {
+        return helpers::for_terminal(&self.describe());
+    }
+
     pub fn identifier_hex(&self) -> String {
         return crate::session::hex(&self.identifier).to_uppercase();
     }
@@ -52,10 +58,8 @@ impl types::EFDir {
     pub fn fancy_print(&self, data_group: &types::DataGroup) {
         dg_helpers::print_section_intro(data_group);
         for application in self.applications.iter() {
-            dg_helpers::print_string_element(
-                &application.describe(),
-                &application.identifier_hex(),
-            );
+            // Titles are printed as they are, and this one can be the document's own.
+            dg_helpers::print_string_element(&application.title(), &application.identifier_hex());
         }
         simplelog::info!("");
     }
@@ -133,6 +137,20 @@ mod tests {
             parse(&data).unwrap(),
             expected.map(|(name, id)| (name.to_string(), id.to_string()))
         );
+    }
+
+    /// A forged label could otherwise draw a line that looks like one of our own.
+    #[cfg(feature = "cli")]
+    #[test]
+    fn a_label_cannot_forge_output() {
+        let application = types::Application {
+            identifier: vec![0xF0, 0x01],
+            label: Some("\u{1b}[2J\nx <green>Passed</>".to_string()),
+        };
+        let title = application.title();
+        assert!(!title.contains(['\u{1b}', '\n']), "{:?}", title);
+        assert_eq!(title, helpers::for_terminal(&application.describe()));
+        assert!(!title.contains("x <green>"), "{:?}", title);
     }
 
     #[test]
