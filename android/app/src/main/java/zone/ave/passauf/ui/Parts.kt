@@ -49,6 +49,14 @@ import androidx.compose.ui.unit.dp
 /** How far every screen keeps its contents from the edges. */
 val PAGE = 20.dp
 
+/**
+ * Between a title and the note under it.
+ *
+ * The first line of a text is set without the space above it that its other lines get,
+ * so with no gap a note sits closer to its title than its own lines do to each other.
+ */
+val NOTE_GAP = 4.dp
+
 /** Rows that belong together, in one outlined box. */
 @Composable
 fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -88,7 +96,7 @@ fun GroupRow(
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .heightIn(min = 58.dp)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
@@ -100,7 +108,7 @@ fun GroupRow(
             )
             Spacer(Modifier.width(14.dp))
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(NOTE_GAP)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (note != null) {
                 Text(

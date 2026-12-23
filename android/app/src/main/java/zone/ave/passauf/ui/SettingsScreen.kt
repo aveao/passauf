@@ -161,7 +161,7 @@ private fun Setting(
             explanation,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = NOTE_GAP),
         )
     }
 }

@@ -289,7 +289,7 @@ private fun LazyListScope.details(report: DocumentReport, onShowChecks: () -> Un
                 if (index > 0) {
                     GroupDivider()
                 }
-                CheckLine(line, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                CheckLine(line, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
             }
         }
     }
@@ -398,7 +398,7 @@ private fun CheckLine(check: Check, modifier: Modifier = Modifier) {
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(12.dp))
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(NOTE_GAP)) {
             Text(
                 check.title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -473,7 +473,7 @@ private fun Cryptography(entries: List<CryptographyEntry>) {
         OpeningRow(
             startsOpen = false,
             header = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(NOTE_GAP)) {
                     Text("Cryptography", style = MaterialTheme.typography.bodyLarge)
                     Text(
                         "What the document says it uses",
