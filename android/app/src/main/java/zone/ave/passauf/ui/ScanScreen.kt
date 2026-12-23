@@ -1,32 +1,41 @@
 package zone.ave.passauf.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import zone.ave.passauf.DocumentKind
 import zone.ave.passauf.ReadState
+import zone.ave.passauf.ReadStep
 
 /** Waiting for a document to come into range. */
 @Composable
@@ -88,57 +97,120 @@ fun ReadingScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(64.dp))
-        Text(
-            reading.message,
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 32.dp),
-        )
-        // Laid out from the start and only drawn once there is something to count, so that
-        // nothing moves when it appears.
-        val counting = reading.files > 0
+    // A saved read is opened on this screen too, with no document to hold.
+    val opening = reading.stage == "opening"
+
+    Column(modifier.fillMaxSize().padding(horizontal = PAGE)) {
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = if (counting) {
-                Modifier
-            } else {
-                Modifier
-                    .alpha(0f)
-                    .clearAndSetSemantics {}
-            },
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 28.dp, bottom = 16.dp),
         ) {
             Text(
-                "File ${reading.file} of ${reading.files}" + sizeNote(reading),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 12.dp),
+                if (opening) reading.message else "Keep the document still",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
             )
-            LinearProgressIndicator(
-                progress = { reading.fraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-            )
+            Spacer(Modifier.height(22.dp))
+            if (opening) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else {
+                FileProgress(reading)
+                Spacer(Modifier.height(26.dp))
+                StepRow("Connected", reading.step, ReadStep.Connecting)
+                StepRow("Signed in", reading.step, ReadStep.SigningIn, reading.method)
+                StepRow(
+                    "Reading files",
+                    reading.step,
+                    ReadStep.ReadingFiles,
+                    if (reading.files > 0) "${reading.file} of ${reading.files}" else null,
+                )
+                StepRow("Checking the chip and files", reading.step, ReadStep.Checking)
+            }
         }
-        // A saved read is opened on this screen too, with no document to hold.
-        if (reading.stage != "opening") {
+        QuietButton("Cancel", onCancel, Modifier.padding(bottom = 18.dp))
+    }
+}
+
+/** Which file is being read, and a bar for all of them together. */
+@Composable
+private fun FileProgress(reading: ReadState.Reading) {
+    val style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    // Always a line of text high, so that nothing moves when there is something to say.
+    Row(Modifier.fillMaxWidth()) {
+        Text(
+            if (reading.files > 0) {
+                "${reading.message.removePrefix("Reading ")}, " +
+                    "file ${reading.file} of ${reading.files}"
+            } else {
+                ""
+            },
+            style = style,
+            color = quiet,
+            modifier = Modifier.weight(1f),
+        )
+        Text(sizeNote(reading), style = style, color = quiet)
+    }
+    LinearProgressIndicator(
+        progress = {
+            if (reading.step == ReadStep.Checking) 1f else reading.fraction
+        },
+        gapSize = 0.dp,
+        drawStopIndicator = {},
+        trackColor = MaterialTheme.colorScheme.outlineVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .height(6.dp),
+    )
+}
+
+/** One step of the read: done, under way or still to come. */
+@Composable
+private fun StepRow(text: String, current: ReadStep, step: ReadStep, note: String? = null) {
+    val done = step < current
+    val now = step == current
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .semantics(mergeDescendants = true) {
+                stateDescription = if (done) "Done" else if (now) "Under way" else "To do"
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+            when {
+                done -> Icon(Icons.Default.Check, contentDescription = null, tint = scheme.primary)
+                now -> Box(
+                    Modifier
+                        .fillMaxSize()
+                        .border(3.dp, scheme.primary, CircleShape)
+                )
+                else -> Box(
+                    Modifier
+                        .size(6.dp)
+                        .background(scheme.outline, CircleShape)
+                )
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (now) FontWeight.SemiBold else null,
+            color = if (done || now) scheme.onSurface else scheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (note != null && (done || now)) {
             Text(
-                "Keep holding the document still.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 12.dp),
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
             )
-        }
-        TextButton(onClick = onCancel, modifier = Modifier.padding(top = 24.dp)) {
-            Text("Cancel")
         }
     }
 }
@@ -153,5 +225,5 @@ private fun sizeNote(reading: ReadState.Reading): String =
     if (reading.fileLength < 2000) {
         ""
     } else {
-        " · ${reading.bytesRead / 1000} of ${reading.fileLength / 1000} KB"
+        "${reading.bytesRead / 1000} of ${reading.fileLength / 1000} KB"
     }

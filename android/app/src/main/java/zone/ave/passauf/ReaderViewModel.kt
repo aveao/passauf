@@ -125,6 +125,9 @@ data class AccessForm(
     }.replace(Regex("[^A-Za-z0-9_-]"), "_")
 }
 
+/** What a read goes through, in order. */
+enum class ReadStep { Connecting, SigningIn, ReadingFiles, Checking }
+
 sealed interface ReadState {
     /** Waiting for the user to fill the form in. */
     data object Editing : ReadState
@@ -141,7 +144,18 @@ sealed interface ReadState {
         val bytesRead: Int = 0,
         /** Zero while it is not known. */
         val fileLength: Int = 0,
+        /** How the session was set up, PACE or BAC, or null until it has been. */
+        val method: String? = null,
     ) : ReadState {
+        val step: ReadStep
+            get() = when (stage) {
+                "connecting" -> ReadStep.Connecting
+                "checkingChip", "checking", "done" -> ReadStep.Checking
+                // Some files are read before there is a session, to find out how to set
+                // one up.
+                else -> if (method == null) ReadStep.SigningIn else ReadStep.ReadingFiles
+            }
+
         /**
          * How far along the data groups are, from nothing to one.
          *
@@ -177,6 +191,10 @@ sealed interface ReadState {
         val imported: Boolean = false,
     ) : ReadState
 }
+
+/** Just the scheme from "Authenticated with PACE (ECDH …)", which is too long for a row. */
+internal fun authenticationMethod(message: String): String =
+    message.removePrefix("Authenticated with ").substringBefore(' ')
 
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -432,6 +450,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             var directory: File? = null
+            var method: String? = null
             // Whether this read's files are ones the user has been shown.
             var shown = false
             // Set the moment the tag stops answering. Every later exchange is then
@@ -480,9 +499,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     progress = { stage, message, file, files, bytesRead, fileLength ->
                         // An abandoned read still reports progress until it unwinds,
                         // and would put a spinner back over the form.
+                        if (stage == "authenticated") {
+                            method = authenticationMethod(message)
+                        }
                         if (isActive) {
                             _state.value = ReadState.Reading(
-                                stage, message, file, files, bytesRead, fileLength,
+                                stage, message, file, files, bytesRead, fileLength, method,
                             )
                         }
                     },

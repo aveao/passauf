@@ -38,6 +38,22 @@ class ReadMomentTest {
         assertEquals(1f, at(4, 1000, 1000))
     }
 
+    /** Files read before there is a session are part of setting one up. */
+    @Test
+    fun the_steps_follow_the_session() {
+        fun step(stage: String, method: String? = null) =
+            ReadState.Reading(stage, "", method = method).step
+
+        assertEquals(ReadStep.Connecting, step("connecting"))
+        assertEquals(ReadStep.SigningIn, step("readingFile"))
+        assertEquals(ReadStep.SigningIn, step("authenticating"))
+        assertEquals(ReadStep.ReadingFiles, step("authenticated", "BAC"))
+        assertEquals(ReadStep.ReadingFiles, step("readingFile", "BAC"))
+        assertEquals(ReadStep.Checking, step("checkingChip", "BAC"))
+        assertEquals("PACE", authenticationMethod("Authenticated with PACE (ECDH, AES-128)"))
+        assertEquals("BAC", authenticationMethod("Authenticated with BAC"))
+    }
+
     @Test
     fun a_saved_read_is_not() {
         assertEquals(ReadMoment.Quiet, readMoment(ReadState.Reading("opening", "")))
