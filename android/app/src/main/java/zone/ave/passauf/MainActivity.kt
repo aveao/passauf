@@ -416,7 +416,7 @@ private fun NfcOffScreen(modifier: Modifier = Modifier) {
                 try {
                     context.startActivity(Intent(android.provider.Settings.ACTION_NFC_SETTINGS))
                 } catch (error: ActivityNotFoundException) {
-                    Log.w("passauf", "Nothing here shows the NFC settings.", error)
+                    Log.w("passauf", "Could not open the NFC settings.", error)
                 }
             },
             modifier = Modifier.padding(top = 24.dp),
@@ -433,8 +433,8 @@ private fun NfcOffScreen(modifier: Modifier = Modifier) {
 private fun NoNfcScreen(modifier: Modifier = Modifier) {
     NfcMessage(
         title = "This phone has no NFC",
-        text = "Reading a document's chip needs NFC, so it cannot be done here. Saved reads " +
-            "can still be opened.",
+        text = "Reading a document's chip needs NFC. You can still open saved reads on this " +
+            "phone.",
         modifier = modifier,
     )
 }

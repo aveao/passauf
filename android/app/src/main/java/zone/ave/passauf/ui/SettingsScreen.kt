@@ -59,22 +59,22 @@ fun SettingsScreen(
     ) {
         SettingCard(
             title = "Block screenshots",
-            explanation = "Stops the screen being captured or recorded while a document " +
-                "is showing, and keeps it out of the app switcher.\n\n" +
-                "Off by default. Nothing stops anyone photographing the printed page. " +
-                "Worth turning on if you are sharing your screen, if your phone sends " +
-                "screenshots somewhere, or if the document is not yours.",
+            explanation = "Blocks screenshots and screen recording while a document is showing, " +
+                "and hides it in the app switcher.\n\n" +
+                "Off by default, since the printed page can be photographed anyway. Turn it on if " +
+                "you are sharing your screen, if your phone uploads screenshots somewhere, or if " +
+                "the document is not yours.",
             checked = blockScreenshots,
             onChange = onBlockScreenshotsChange,
         )
 
         SettingCard(
             title = "Detailed log",
-            explanation = "Records every step of the exchange with the document, so a read " +
-                "that goes wrong can be worked out afterwards. What the files contain is " +
-                "left out, but the log can still identify the document.\n\n" +
-                "Turn it on only for that, and do not send the result to anyone. Off " +
-                "again next time the app starts, so it cannot be left on and forgotten.",
+            explanation = "Records every step of the exchange with the document, to help work out " +
+                "why a read went wrong. It leaves out what the files contain, but the log can " +
+                "still identify the document.\n\n" +
+                "Only turn it on when you need it, and do not send the log to anyone. It turns " +
+                "itself off the next time the app starts.",
             checked = detailedLog,
             onChange = onDetailedLogChange,
         )
@@ -125,7 +125,7 @@ private fun SourceLink() {
                 context.startActivity(Intent(Intent.ACTION_VIEW, SOURCE.toUri()))
             } catch (error: ActivityNotFoundException) {
                 // No browser to hand it to, which is unusual but not worth a crash.
-                Log.w("passauf", "Nothing here opens a link.", error)
+                Log.w("passauf", "No app could open that link.", error)
             }
         },
         modifier = Modifier.fillMaxWidth(),
@@ -154,9 +154,8 @@ private fun recentsNote(): String =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         "The app switcher preview is hidden either way."
     } else {
-        "On this version of Android the app switcher preview can only be hidden by " +
-            "blocking screenshots as well; there is no way to remove just the one. " +
-            "Newer versions hide it on their own."
+        "On this version of Android, the app switcher preview can only be hidden by blocking " +
+            "screenshots too. Newer versions hide it on their own."
     }
 
 @Composable

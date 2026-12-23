@@ -278,7 +278,7 @@ fun ScanMrzScreen(
                         )
                     )
                 } catch (error: ActivityNotFoundException) {
-                    Log.w("passauf", "Nothing here shows the app's settings.", error)
+                    Log.w("passauf", "Could not open the app's settings.", error)
                 }
             },
             onCancel = onCancel,
@@ -423,8 +423,8 @@ fun ScanMrzScreen(
             }
             Text(
                 unavailable
-                    ?: "Fill the box with the rows of letters and chevrons at the bottom of " +
-                        "the document. Only what is inside it is read.",
+                    ?: "Fill the box with the rows of letters and chevrons at the bottom of the " +
+                        "document. Only text inside the box is read.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White,
                 textAlign = TextAlign.Center,
@@ -453,22 +453,22 @@ private fun CameraRefused(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            if (refused) "No camera, no scanning" else "The camera is for reading the document",
+            if (refused) "No camera, no scanning" else "Allow the camera to scan the document",
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
         )
         Text(
-            "The camera only reads the rows of letters printed at the bottom of the document, " +
-                "so they do not have to be typed. Frames are looked at and thrown away, and " +
-                "nothing is stored or sent anywhere.",
+            "It is only used to read the rows of letters printed at the bottom of the document, " +
+                "so you do not have to type them. The camera's pictures are not stored or sent " +
+                "anywhere.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
         if (blocked) {
             Text(
-                "Android does not ask again once it has been told no twice. The camera can " +
-                    "still be allowed from this app's permissions in the system settings.",
+                "Android stops asking after you have refused twice. You can still allow the " +
+                    "camera under this app's permissions in the system settings.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -556,11 +556,11 @@ private fun Mono(text: String, color: Color) {
 private const val TAG = "passauf"
 
 private const val NO_RECOGNIZER =
-    "The text recogniser would not start on this phone, so nothing here can be read. " +
+    "The text recogniser could not start on this phone, so the camera cannot read the document. " +
         "Type the details in instead."
 
 private const val NO_CAMERA =
-    "The rear camera would not start, so nothing can be scanned. Type the details in instead."
+    "The rear camera could not start, so nothing can be scanned. Type the details in instead."
 
 /** The camera preview, with recognition running over the frames behind it. */
 @Composable

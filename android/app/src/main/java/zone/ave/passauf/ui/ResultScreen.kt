@@ -213,10 +213,9 @@ fun ResultScreen(
                         // exports a log precisely when they are about to send it to a
                         // stranger for help.
                         Text(
-                            "This log was recorded in detail. It leaves out what the " +
-                                "files contain, but it can identify the document, and " +
-                                "its details may be worked out from it. Do not send it " +
-                                "to anyone.",
+                            "This is a detailed log. It leaves out what the files contain, but it " +
+                                "can identify the document, and someone may be able to work out " +
+                                "the document's details from it. Do not send it to anyone.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -269,14 +268,14 @@ private fun FailureCard(
             when {
                 lost -> {
                     Text(
-                        "It stopped answering part way through. Reading takes a few seconds " +
-                            "and the document has to stay against the phone for all of them.",
+                        "It stopped answering part way through. Reading takes a few seconds, and " +
+                            "the document has to stay against the phone the whole time.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        "Lay the phone down, put the document flat on top of it, and leave " +
-                            "both alone until it finishes. Cases and thick covers shorten the " +
-                            "range; so does holding it by hand.",
+                        "Lay the phone down, put the document flat on top of it, and leave both " +
+                            "alone until the read finishes. Phone cases, thick covers and holding " +
+                            "the document by hand all shorten the range.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
@@ -285,24 +284,23 @@ private fun FailureCard(
                         Text("Try again")
                     }
                     Text(
-                        "Keeps the $details you already gave.",
+                        "You will not have to enter the $details again.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
 
                 report.errorKind == "authentication" -> {
                     Text(
-                        "The chip builds its key from the $details and would not accept the " +
-                            "one this made. It cannot say which of them was wrong, only that " +
-                            "the result did not match.",
+                        "The chip did not accept the key made from the $details. It does not say " +
+                            "what was wrong with it.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
                         when (keyKind) {
                             KeyKind.MRZ ->
                                 "Check them against the rows printed at the bottom of the " +
-                                    "document rather than the writing above them, and leave " +
-                                    "out the check digits."
+                                    "document, not the text above those rows, and leave out the " +
+                                    "check digits."
                             KeyKind.CAN ->
                                 "The CAN is the short number printed on the document itself, " +
                                     "not the document number."
@@ -329,8 +327,8 @@ private fun FailureCard(
                         Text("Try again")
                     }
                     Text(
-                        "Keeps the $details you already gave. Hold the document flat against " +
-                            "the back of the phone and keep it still.",
+                        "You will not have to enter the $details again. Hold the document flat " +
+                            "against the back of the phone and keep it still.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -535,12 +533,12 @@ private fun ValidationCard(report: DocumentReport) {
                     title = "Authenticated with ${authentication.method}",
                     detail = authentication.algorithm?.let { "Using $it." }
                         ?: if (authentication.paceOffered) {
-                            "Basic Access Control, the older scheme, with a session key derived " +
-                                "from the MRZ alone. The document also offers PACE, which could " +
+                            "Basic Access Control, the older scheme, which makes the session key " +
+                                "from the MRZ alone. The document also offers PACE, but it could " +
                                 "not be used. The warnings below say why."
                         } else {
-                            "Basic Access Control, the older scheme. The document offered " +
-                                "nothing better, so the session key is derived from the MRZ alone."
+                            "Basic Access Control, the older scheme, which makes the session key " +
+                                "from the MRZ alone. The document does not offer PACE."
                         },
                 )
             }
@@ -553,21 +551,21 @@ private fun ValidationCard(report: DocumentReport) {
                     title = "Chip Authentication passed" +
                         (chip.curve?.let { " ($it)" } ?: ""),
                     detail = if (chip.method == "standalone") {
-                        "Run on its own, after the files were read. "
+                        "Run separately, after the files were read. "
                     } else {
                         "Run as part of ${report.authentication?.algorithm ?: "PACE"}. "
-                    } + "The chip holds the private key for the key it published in " +
-                        "${chip.source ?: "the document"}, so it is not a straight copy of " +
-                        "another chip's files. A chip that published a key of its own would " +
-                        "pass as well: nothing checks that key was issued, because EF.SOD's " +
-                        "signature is not verified.",
+                    } + "The chip has the private key for the public key in " +
+                        "${chip.source ?: "the document"}, so it is not just a copy of another " +
+                        "chip's files. A forged chip with its own key would pass too, because " +
+                        "the app does not check EF.SOD's signature and so cannot tell who " +
+                        "issued the key.",
                 )
                 "failed" -> CheckRow(
                     icon = Icons.Default.Cancel,
                     tint = StatusColors.bad,
                     title = "Chip Authentication failed",
-                    detail = "The chip did not prove that it holds the private key for a key " +
-                        "the document published. The chip may not be genuine.",
+                    detail = "The chip did not prove that it has the private key for the public " +
+                        "key in the document. The chip may not be genuine.",
                 )
                 "noKeyAvailable" -> CheckRow(
                     icon = Icons.AutoMirrored.Filled.Help,
@@ -580,16 +578,16 @@ private fun ValidationCard(report: DocumentReport) {
                     icon = Icons.AutoMirrored.Filled.Help,
                     tint = StatusColors.unknown,
                     title = "Chip Authentication incomplete",
-                    detail = "The check could not be carried out, so it says nothing about " +
-                        "the chip either way. The warnings below say why.",
+                    detail = "The check could not be completed, so there is no result for this " +
+                        "chip. The warnings below say why.",
                 )
                 else -> if (report.authentication == null) {
                     CheckRow(
                         icon = Icons.AutoMirrored.Filled.Help,
                         tint = StatusColors.unknown,
                         title = "Chip and Active Authentication not available",
-                        detail = "They run while the chip is being read, and a saved read " +
-                            "holds the files, not that session, so there are no results to show.",
+                        detail = "These checks run while the chip is being read. A saved read " +
+                            "only contains the files, so there are no results to show.",
                     )
                 } else {
                     CheckRow(
@@ -597,11 +595,11 @@ private fun ValidationCard(report: DocumentReport) {
                         tint = StatusColors.unknown,
                         title = "Chip Authentication not attempted",
                         detail = if (chip?.offered == true) {
-                            "The document offers PACE with Chip Authentication Mapping, but " +
-                                "this session was set up another way, and it has no key for " +
-                                "Chip Authentication on its own."
+                            "The document offers PACE with Chip Authentication Mapping, but this " +
+                                "session was set up another way. The document has no key for " +
+                                "running Chip Authentication separately."
                         } else {
-                            "This document does not offer Chip Authentication, on its own " +
+                            "This document does not offer Chip Authentication, either separately " +
                                 "or as part of PACE."
                         },
                     )
@@ -627,24 +625,24 @@ private fun ValidationCard(report: DocumentReport) {
                     tint = StatusColors.bad,
                     title = "${integrity.mismatched.size} of ${integrity.checked.size} " +
                         "data groups do not match EF.SOD",
-                    detail = "Altered, read incorrectly, or an issuer's mistake: " +
-                        integrity.mismatched.joinToString(", ") { "DG$it" },
+                    detail = integrity.mismatched.joinToString(", ") { "DG$it" } +
+                        ". This can be tampering, a read error or a mistake by the issuer.",
                 )
                 integrity.checked.isEmpty() -> CheckRow(
                     icon = Icons.AutoMirrored.Filled.Help,
                     tint = StatusColors.unknown,
                     title = "No data group hashes were checked",
-                    detail = "Nothing EF.SOD covers was read.",
+                    detail = "None of the files that EF.SOD covers were read.",
                 )
                 integrity.uncovered.isNotEmpty() -> CheckRow(
                     icon = Icons.Default.Warning,
                     tint = StatusColors.bad,
                     title = "EF.SOD does not cover " +
                         integrity.uncovered.joinToString(", ") { "DG$it" },
-                    detail = "${integrity.checked.size} data groups match EF.SOD, but " +
-                        "these were read and EF.SOD has no hash for them, so nothing vouches " +
-                        "for what they say. EF.SOD is meant to cover every data group a " +
-                        "document holds; adding one without touching EF.SOD looks like this.",
+                    detail = "EF.SOD has no hash for these, so their contents could not be " +
+                        "checked. It is meant to cover every data group in the document, so one " +
+                        "may have been added without updating EF.SOD. The other " +
+                        "${integrity.checked.size} data groups match.",
                 )
                 else -> CheckRow(
                     icon = Icons.Default.CheckCircle,
@@ -666,15 +664,15 @@ private fun ValidationCard(report: DocumentReport) {
                     icon = Icons.Default.CheckCircle,
                     tint = StatusColors.good,
                     title = "EF.CardAccess matches ${cardAccess.sources.joinToString(" and ")}",
-                    detail = "EF.CardAccess, which PACE options are chosen from, is not signed. " +
+                    detail = "This file lists the document's PACE options and is not signed. " +
                         if (cardAccess.exempt.isEmpty()) {
-                            "Every entry in it is repeated in a file that is meant to be " +
-                                "signed, and none is missing. That file's signature is not " +
-                                "checked either."
+                            "All of its entries are also in a file that is meant to be signed, " +
+                                "and none are missing. The app does not check that file's " +
+                                "signature."
                         } else {
-                            "Every entry that a file meant to be signed should repeat is " +
-                                "there, and none is missing. That file's signature is not " +
-                                "checked either." + exemptNote(cardAccess.exempt)
+                            "All the entries that should also be in a file meant to be signed " +
+                                "are there, and none are missing. The app does not check that " +
+                                "file's signature." + exemptNote(cardAccess.exempt)
                         },
                 )
                 "differs" -> CheckRow(
@@ -684,11 +682,11 @@ private fun ValidationCard(report: DocumentReport) {
                         cardAccess.sources.joinToString(" and "),
                     detail = buildString {
                         append(
-                            "EF.CardAccess is not signed, so this can mean it was altered, " +
-                                "though an issuer's mistake looks the same.",
+                            "EF.CardAccess is not signed, so it may have been altered. A mistake " +
+                                "by the issuer would look the same.",
                         )
                         if (cardAccess.missingFromCardAccess.isNotEmpty()) {
-                            append(" Left out of EF.CardAccess: ")
+                            append(" Missing from EF.CardAccess: ")
                             append(cardAccess.missingFromCardAccess.joinToString("; "))
                             append(".")
                         }
@@ -704,8 +702,8 @@ private fun ValidationCard(report: DocumentReport) {
                     icon = Icons.AutoMirrored.Filled.Help,
                     tint = StatusColors.unknown,
                     title = "EF.CardAccess unchecked",
-                    detail = "Neither DG14 nor EF.CardSecurity could be used to check the " +
-                        "unsigned list of PACE options against.",
+                    detail = "This file lists the document's PACE options and is not signed. " +
+                        "Neither DG14 nor EF.CardSecurity could be used to check it.",
                 )
                 else -> {}
             }
@@ -716,10 +714,9 @@ private fun ValidationCard(report: DocumentReport) {
                 icon = Icons.Default.Warning,
                 tint = StatusColors.unknown,
                 title = "Not checked: is the document genuine?",
-                detail = "EF.SOD's own signature is not verified against a country's signing " +
-                    "certificate, so everything above shows the document is internally " +
-                    "consistent, not that it was issued by anyone. Certificate chain " +
-                    "validation is still to come.",
+                detail = "The app does not check EF.SOD's signature against a country's signing " +
+                    "certificate. The checks above can show that the document's files match each " +
+                    "other, but not that a country issued it.",
             )
         }
     }
@@ -734,8 +731,9 @@ private fun ActiveAuthenticationRow(active: ActiveAuthenticationReport?) {
             title = "Active Authentication passed" + (active.key?.let { " with $it" } ?: ""),
             detail = "The chip signed a random challenge" +
                 (active.hash?.let { ", hashed with $it," } ?: "") +
-                " with the private key for the key in DG15, so it is not a straight copy of another chip's files. As with Chip " +
-                "Authentication, nothing checks that key was issued.",
+                " with the private key for the public key in DG15, so it is not just a copy " +
+                "of another chip's files. As with Chip Authentication, the app cannot tell " +
+                "who issued the key.",
         )
         "failed" -> CheckRow(
             icon = Icons.Default.Cancel,
@@ -748,8 +746,8 @@ private fun ActiveAuthenticationRow(active: ActiveAuthenticationReport?) {
             icon = Icons.AutoMirrored.Filled.Help,
             tint = StatusColors.unknown,
             title = "Active Authentication incomplete",
-            detail = "The check could not be carried out, so it says nothing about the chip " +
-                "either way. The warnings below say why.",
+            detail = "The check could not be completed, so there is no result for this chip. The " +
+                "warnings below say why.",
         )
         else -> CheckRow(
             icon = Icons.AutoMirrored.Filled.Help,
@@ -851,8 +849,8 @@ private fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> U
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Deleted. What is still on screen is only held in memory, and goes " +
-                            "when you leave.",
+                        "Deleted. What is still on screen is only in memory, and is gone once you " +
+                            "leave.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -860,9 +858,9 @@ private fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> U
             }
 
             Text(
-                "$fileCount files are in this app's cache so you can export them. They are " +
-                    "deleted when you read the next document or reopen the app, are never " +
-                    "backed up, and never leave the phone unless you share them.",
+                "$fileCount files are in this app's cache so that you can save them. They are " +
+                    "deleted when you read another document or reopen the app. They are never " +
+                    "backed up, and they only leave the phone if you save them somewhere else.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1182,8 +1180,8 @@ private fun hashStatusText(file: FileReport): String? = when (file.hashStatus) {
     "matches" -> "Matches its hash in EF.SOD."
     "mismatch" -> "Does NOT match EF.SOD.\nExpected ${file.expectedHash}\nGot      ${file.actualHash}"
     "notApplicable" -> null
-    "notCovered" -> "EF.SOD records no hash for this file, so nothing was checked."
-    else -> "EF.SOD was not read, so nothing was checked."
+    "notCovered" -> "EF.SOD has no hash for this file, so it was not checked."
+    else -> "EF.SOD was not read, so this file was not checked."
 }
 
 @Composable
@@ -1439,17 +1437,14 @@ private fun ImportedCard() {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Opened from a file", style = MaterialTheme.typography.titleMedium)
             Text(
-                "These data groups were read from a saved archive, not from a document. " +
-                    "Nothing here shows that a chip was present or that it authenticated: " +
-                    "that happened wherever this was first read, if it happened at all, and " +
-                    "is not something a file can carry.",
+                "These data groups come from a saved file, not from a document. A file cannot " +
+                    "show that there was a chip, or that it authenticated.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "The hash check below still means what it always does, because it is about " +
-                    "these files: the data groups either agree with the EF.SOD next to them " +
-                    "or they do not.",
+                "The hash check below still works, because it only compares the data groups with " +
+                    "the EF.SOD saved alongside them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -44,7 +44,7 @@ object Exporting {
 
     private fun open(context: Context, target: Uri): OutputStream =
         context.contentResolver.openOutputStream(target)
-            ?: throw IOException("The system would not open that file for writing.")
+            ?: throw IOException("That file could not be opened for writing.")
 
     /**
      * What a read is saved as.

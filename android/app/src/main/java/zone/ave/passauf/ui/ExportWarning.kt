@@ -66,14 +66,13 @@ fun ExportWarning(onConfirm: () -> Unit, onDismiss: () -> Unit) {
         title = { Text("Before you save this") },
         text = {
             Text(
-                "This file holds what was on the document: the photograph, the name, " +
-                    "the dates, and the number. Together those are also what unlocks " +
-                    "the chip it came from.\n\n" +
-                    "Keeping your own is your business, though what you may do with it " +
-                    "differs from country to country and is worth knowing where you " +
-                    "are. Holding someone else's is a different question, and one you " +
-                    "should have an answer to before you do it.\n\n" +
-                    "Either way, this is not a file to send anyone.",
+                "This file contains what was on the document: the photo, the name, the dates and " +
+                    "the document number. Those details are also what unlocks the chip.\n\n" +
+                    "Keeping a copy of your own document is your business, but what you may do " +
+                    "with it depends on the country, so check the rules where you are. If the " +
+                    "document is someone else's, find out whether you may keep a copy before you " +
+                    "save one.\n\n" +
+                    "Either way, do not send this file to anyone.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

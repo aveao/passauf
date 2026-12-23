@@ -159,8 +159,8 @@ fun InputScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Read images", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "The portrait and other pictures. These are much larger than the rest, " +
-                            "so leaving them out makes for a noticeably quicker read.",
+                        "Includes the portrait and other pictures. They are much larger than the " +
+                            "other files, so the read is noticeably quicker without them.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -280,7 +280,8 @@ private fun MrzDateField(
             Text(
                 when {
                     date != null -> date.inWords()
-                    wrong -> "Not a date. Year, month and day, two digits each: YYMMDD"
+                    wrong -> "Not a valid date. Use YYMMDD, with two digits each for year, month " +
+                        "and day."
                     else -> "YYMMDD"
                 }
             )
