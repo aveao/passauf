@@ -200,6 +200,23 @@ pub struct EFDG12 {
     pub personalization_device_serial_number: Option<String>,
 }
 
+/// Someone to contact in an emergency.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonToNotify {
+    /// YYYYMMDD
+    pub date_recorded: Option<String>,
+    /// As the MRZ writes one: surname first, with fillers.
+    pub name: Option<String>,
+    pub telephone: Option<String>,
+    pub address: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct EFDG16 {
+    // ICAO 9303 part 10, edition 8, 4.7.16
+    pub persons: Vec<PersonToNotify>,
+}
+
 #[allow(dead_code)]
 #[derive(Debug)]
 pub enum ParsedDataGroup {
@@ -219,4 +236,5 @@ pub enum ParsedDataGroup {
     EFDG7(EFDG7),
     EFDG11(EFDG11),
     EFDG12(EFDG12),
+    EFDG16(EFDG16),
 }

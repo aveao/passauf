@@ -14,6 +14,7 @@ pub mod ef_dg12;
 pub mod ef_dg14;
 #[cfg(feature = "pace")]
 pub mod ef_dg15;
+pub mod ef_dg16;
 pub mod ef_dg2_3_4;
 pub mod ef_dg5;
 pub mod ef_dg7;

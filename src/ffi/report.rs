@@ -954,6 +954,22 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
         }
         ParsedDataGroup::EFDG11(dg11) => details = personal_details(dg11),
         ParsedDataGroup::EFDG12(dg12) => details = document_details(dg12),
+        ParsedDataGroup::EFDG16(dg16) => {
+            for (index, person) in dg16.persons.iter().enumerate() {
+                let label = |field: &str| format!("Person {} {}", index + 1, field);
+                let name = person.name.as_ref().map(|name| {
+                    let (given_names, surname) = dg_helpers::format_mrz_name(name);
+                    format!("{} {}", given_names.trim(), surname.trim())
+                        .trim()
+                        .to_string()
+                });
+                let date = person.date_recorded.as_ref().and_then(date_from_data_group);
+                details.extend(Detail::optional(&label("name"), &name));
+                details.extend(Detail::optional(&label("telephone"), &person.telephone));
+                details.extend(Detail::optional(&label("address"), &person.address));
+                details.extend(Detail::optional(&label("recorded on"), &date));
+            }
+        }
         // The three SecurityInfos files read the same way, through the same
         // describer the CLI uses, so the app and the terminal agree on what an
         // entry says. The label names the protocol as the standards do; the value
