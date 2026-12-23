@@ -245,6 +245,7 @@ private fun FailureCard(
     val lost = tagLost || report.errorKind == "cardLost"
 
     Card(
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
         ),
@@ -336,6 +337,7 @@ private fun FailureCard(
 @Composable
 private fun ImportFailureCard(report: DocumentReport, onBack: () -> Unit) {
     Card(
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
         ),
@@ -359,7 +361,7 @@ private fun IdentityCard(
     portraits: List<String>,
     report: DocumentReport,
 ) {
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Portrait(portraits)
@@ -500,7 +502,7 @@ private fun ExpiryChip(dateOfExpiry: String?) {
  */
 @Composable
 private fun ValidationCard(report: DocumentReport) {
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Checks", style = MaterialTheme.typography.titleMedium)
 
@@ -783,7 +785,7 @@ private fun CheckRow(icon: ImageVector, tint: Color, title: String, detail: Stri
 
 @Composable
 private fun WarningsCard(warnings: List<String>) {
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Warnings", style = MaterialTheme.typography.titleMedium)
             warnings.forEach { warning ->
@@ -813,7 +815,7 @@ private fun WarningsCard(warnings: List<String>) {
  */
 @Composable
 private fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> Unit) {
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Files on this phone", style = MaterialTheme.typography.titleMedium)
 
@@ -862,7 +864,7 @@ private fun CryptographyCard(entries: List<CryptographyEntry>) {
     // pushes the files themselves well down the screen.
     var open by rememberSaveable { mutableStateOf(false) }
 
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier
@@ -904,7 +906,7 @@ private fun CryptographyCard(entries: List<CryptographyEntry>) {
 
 @Composable
 private fun DetailsCard(title: String, details: List<Detail>) {
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
@@ -923,7 +925,7 @@ private fun FileCard(
     // opened should still be open when they come back to it.
     var isOpen by rememberSaveable { mutableStateOf(false) }
 
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier
@@ -1135,7 +1137,7 @@ private fun LogCard(log: List<String>) {
         return
     }
 
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier
@@ -1339,7 +1341,7 @@ private fun formatDate(isoDate: String?): String? {
  */
 @Composable
 private fun ImportedCard() {
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Opened from a file", style = MaterialTheme.typography.titleMedium)
             Text(
