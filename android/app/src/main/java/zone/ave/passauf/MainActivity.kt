@@ -50,6 +50,7 @@ import zone.ave.passauf.ui.SettingsScreen
 import zone.ave.passauf.ui.LicencesScreen
 import zone.ave.passauf.ui.InputScreen
 import zone.ave.passauf.ui.PassaufTheme
+import zone.ave.passauf.ui.ReadHaptics
 import zone.ave.passauf.ui.ReadingScreen
 import zone.ave.passauf.ui.ResultScreen
 import zone.ave.passauf.ui.WaitingScreen
@@ -216,6 +217,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, nfcEnabled: Boolean) {
     val state by viewModel.state.collectAsState()
     val form by viewModel.form.collectAsState()
     val blockScreenshots by viewModel.blockScreenshots.collectAsState()
+
+    ReadHaptics(state)
 
     // Local rather than a ReadState: settings are somewhere you step aside to, not a
     // stage of reading a document, and the back stack should treat them that way.
