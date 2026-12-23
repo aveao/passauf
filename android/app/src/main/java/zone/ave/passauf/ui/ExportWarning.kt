@@ -1,16 +1,18 @@
 package zone.ave.passauf.ui
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 /** How long the confirm button stays out of reach, in seconds. */
@@ -63,7 +65,10 @@ fun ExportWarning(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Before you save this") },
+        title = {
+            Text("Before you save this", style = MaterialTheme.typography.headlineSmall)
+        },
+        textContentColor = MaterialTheme.colorScheme.onSurface,
         text = {
             Text(
                 "This file contains what was on the document: the photo, the name, the dates and " +
@@ -76,19 +81,20 @@ fun ExportWarning(onConfirm: () -> Unit, onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
+        // Both in one slot, since they are too wide to go side by side.
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = remaining == 0) {
-                Text(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MainButton(
                     if (remaining > 0) {
                         "I understand, and I have permission ($remaining)"
                     } else {
                         "I understand, and I have permission"
-                    }
+                    },
+                    onConfirm,
+                    enabled = remaining == 0,
                 )
+                QuietButton("Cancel", onDismiss)
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Go back") }
         },
     )
 }
