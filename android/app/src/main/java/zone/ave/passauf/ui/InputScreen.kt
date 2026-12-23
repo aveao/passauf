@@ -43,14 +43,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import zone.ave.passauf.AccessForm
 import zone.ave.passauf.KeyKind
+import zone.ave.passauf.MrzDate
 import zone.ave.passauf.PassaufNative
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
@@ -207,16 +210,14 @@ private fun MrzFields(form: AccessForm, onChange: ((AccessForm) -> AccessForm) -
     MrzDateField(
         label = "Date of birth",
         value = form.dateOfBirth,
-        // Nobody alive was born after today, and a two-digit year would read a
-        // future date as the 1900s anyway.
-        allowFuture = false,
+        isBirth = true,
         onValueChange = { value -> onChange { it.copy(dateOfBirth = value) } },
     )
 
     MrzDateField(
         label = "Date of expiry",
         value = form.dateOfExpiry,
-        allowFuture = true,
+        isBirth = false,
         onValueChange = { value -> onChange { it.copy(dateOfExpiry = value) } },
     )
 }
@@ -249,17 +250,22 @@ private fun CanField(form: AccessForm, onChange: ((AccessForm) -> AccessForm) ->
  * A YYMMDD field, typed or picked.
  *
  * The chip wants exactly these six characters, so that is what is stored; the
- * picker is there because typing a date backwards is easy to get wrong.
+ * picker is there because typing a date backwards is easy to get wrong. So is the
+ * date in words underneath: it is what shows a day and a month swapped.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MrzDateField(
     label: String,
     value: String,
-    allowFuture: Boolean,
+    isBirth: Boolean,
     onValueChange: (String) -> Unit,
 ) {
     var pickerOpen by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val date = remember(value, isBirth) { MrzDate.parse(value, isBirth) }
+    // Half a date is not wrong while it is still being typed.
+    val wrong = date == null && (value.length == 6 || (value.isNotEmpty() && !focused))
 
     OutlinedTextField(
         value = value,
@@ -267,8 +273,16 @@ private fun MrzDateField(
         // go into the key as they are, and the document would refuse it.
         onValueChange = { typed -> onValueChange(typed.filter { it in '0'..'9' }.take(6)) },
         label = { Text(label) },
-        supportingText = { Text("YYMMDD") },
-        isError = value.isNotEmpty() && value.length != 6,
+        supportingText = {
+            Text(
+                when {
+                    date != null -> date.inWords()
+                    wrong -> "Not a date. Year, month and day, two digits each: YYMMDD"
+                    else -> "YYMMDD"
+                }
+            )
+        },
+        isError = wrong,
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.NumberPassword,
@@ -279,7 +293,9 @@ private fun MrzDateField(
                 Icon(Icons.Default.CalendarMonth, contentDescription = "Pick $label")
             }
         },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused },
     )
 
     if (!pickerOpen) {
@@ -287,9 +303,14 @@ private fun MrzDateField(
     }
 
     val state = rememberDatePickerState(
-        // A passport is valid for at most ten years or so, and nobody is over
-        // 130, so this covers both fields without offering nonsense.
-        yearRange = if (allowFuture) 1900..2100 else 1890..java.time.Year.now().value,
+        // Opens on what is already in the field, if that is a whole date.
+        initialSelectedDateMillis = date?.toLocalDate()
+            ?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+        // The years two digits can stand for, which is what will be made of the choice.
+        yearRange = LocalDate.now().year.let { thisYear ->
+            val latest = if (isBirth) thisYear else thisYear + MrzDate.EXPIRY_HORIZON_YEARS
+            latest - 99..latest
+        },
     )
     DatePickerDialog(
         onDismissRequest = { pickerOpen = false },

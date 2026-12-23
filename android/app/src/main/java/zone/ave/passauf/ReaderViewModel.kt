@@ -57,8 +57,8 @@ data class AccessForm(
         get() = when (kind) {
             KeyKind.MRZ ->
                 documentNumber.isNotBlank() &&
-                    dateOfBirth.length == 6 &&
-                    dateOfExpiry.length == 6
+                    MrzDate.parse(dateOfBirth, isBirth = true) != null &&
+                    MrzDate.parse(dateOfExpiry, isBirth = false) != null
             KeyKind.CAN -> cardAccessNumber.length >= 4
         }
 
