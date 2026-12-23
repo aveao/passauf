@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -384,7 +383,7 @@ private fun IdentityCard(
                             )
                         }
                     }
-                    ExpiryChip(document.dateOfExpiry)
+                    ExpiryNote(document.dateOfExpiry)
                 }
             }
 
@@ -480,26 +479,34 @@ private fun Portrait(paths: List<String>) {
 }
 
 @Composable
-private fun ExpiryChip(dateOfExpiry: String?) {
+private fun ExpiryNote(dateOfExpiry: String?) {
     val expired = remember(dateOfExpiry) {
         dateOfExpiry?.let {
             runCatching { LocalDate.parse(it).isBefore(LocalDate.now()) }.getOrNull()
         }
     } ?: return
 
-    AssistChip(
-        onClick = {},
-        enabled = false,
-        label = { Text(if (expired) "Expired" else "In date") },
-        leadingIcon = {
-            Icon(
-                if (expired) Icons.Default.Warning else Icons.Default.CheckCircle,
-                contentDescription = null,
-                tint = if (expired) StatusColors.bad else StatusColors.good,
-            )
-        },
-        modifier = Modifier.padding(top = 8.dp),
-    )
+    if (!expired) {
+        // Plain, and without a tick: this compares one date with today's. Something
+        // green beside the portrait would read as the document having been approved.
+        Text(
+            "In date",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            Icons.Default.Warning,
+            contentDescription = null,
+            tint = StatusColors.bad,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text("Expired", style = MaterialTheme.typography.bodyMedium, color = StatusColors.bad)
+    }
 }
 
 /**
