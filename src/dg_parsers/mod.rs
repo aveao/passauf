@@ -1,3 +1,4 @@
+pub mod biometrics;
 #[cfg(feature = "pace")]
 pub mod certificates;
 pub mod cms;

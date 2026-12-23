@@ -1,4 +1,6 @@
+use crate::dg_parsers::biometrics;
 use crate::dg_parsers::generic::dumper as generic_dumper;
+#[cfg(feature = "cli")]
 use crate::dg_parsers::helpers as dg_helpers;
 use crate::helpers;
 use crate::types;
@@ -71,7 +73,7 @@ pub fn parser(
     let base_tlv_value = helpers::get_tlv_constructed_value(&base_tlv);
     let biometric_info_template_group_template_tlv =
         helpers::get_tlv_by_tag(&base_tlv_value, 0x7F61)?;
-    let biometrics = dg_helpers::parse_biometric_info_template_group_template(
+    let biometrics = biometrics::parse_biometric_info_template_group_template(
         biometric_info_template_group_template_tlv,
     );
 

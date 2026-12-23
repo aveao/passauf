@@ -1,5 +1,4 @@
 use crate::types::MRZ;
-use strum::FromRepr;
 
 #[derive(Debug, Clone)]
 pub struct EFCom {
@@ -18,12 +17,17 @@ pub struct EFDG1 {
     pub mrz: Option<MRZ>,
 }
 
-#[derive(Debug, FromRepr, PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum BiometricImageFormat {
-    // ISO/IEC 19794:5-2005, 5.7.2
-    Jpeg = 0x00,
-    Jpeg2000 = 0x01,
-    Reserved = 0x02,
+    Jpeg,
+    Jpeg2000,
+    Png,
+    /// 8-bit greyscale samples under a short text header.
+    Pgm,
+    /// The same in colour.
+    Ppm,
+    /// Nothing passauf can put a name to.
+    Reserved,
 }
 
 impl BiometricImageFormat {
@@ -31,6 +35,9 @@ impl BiometricImageFormat {
         match &self {
             BiometricImageFormat::Jpeg => "jpeg",
             BiometricImageFormat::Jpeg2000 => "jp2",
+            BiometricImageFormat::Png => "png",
+            BiometricImageFormat::Pgm => "pgm",
+            BiometricImageFormat::Ppm => "ppm",
             BiometricImageFormat::Reserved => "image_bin",
         }
         .to_string()
