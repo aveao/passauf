@@ -802,17 +802,38 @@ private fun exemptNote(exempt: List<String>): String =
 
 @Composable
 private fun CheckRow(icon: ImageVector, tint: Color, title: String, detail: String) {
-    Row(verticalAlignment = Alignment.Top) {
+    // The titles are the results, and enough on their own for a check that went well.
+    // One that went badly starts open: what it does and does not mean is the first
+    // thing anyone will want to know, and an accusation should not come without it.
+    val bad = tint == StatusColors.bad
+    var open by rememberSaveable(title) { mutableStateOf(bad) }
+
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                onClickLabel = if (open) "Hide the explanation" else "Show the explanation",
+            ) { open = !open },
+    ) {
         Icon(icon, contentDescription = null, tint = tint)
         Spacer(Modifier.width(12.dp))
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (open) {
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
