@@ -501,7 +501,7 @@ private fun Cryptography(entries: List<CryptographyEntry>) {
             },
         ) {
             Column(
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 entries.forEach { entry ->
