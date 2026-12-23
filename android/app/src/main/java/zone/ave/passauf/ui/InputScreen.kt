@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -271,17 +272,22 @@ private fun CodeField(
                         typed = TextFieldValue(longer, TextRange(longer.length))
                         onValueChange(longer)
                     }
-                    if (checkDigit != null) {
-                        Text(
-                            checkDigit.toString(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontFamily = OcrB,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(start = 4.dp, end = 16.dp)
-                                .semantics { contentDescription = "Check digit $checkDigit" },
-                        )
-                    }
+                    // Takes up its room without a digit too, or the buttons beside it would
+                    // move from under a finger as the last character is typed.
+                    Text(
+                        checkDigit?.toString() ?: "0",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontFamily = OcrB,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(start = 4.dp, end = 16.dp)
+                            .alpha(if (checkDigit == null) 0f else 1f)
+                            .clearAndSetSemantics {
+                                if (checkDigit != null) {
+                                    contentDescription = "Check digit $checkDigit"
+                                }
+                            },
+                    )
                 }
             },
             supportingText = { Text(note, style = MaterialTheme.typography.labelMedium) },
