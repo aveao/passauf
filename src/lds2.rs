@@ -171,6 +171,57 @@ fn applications_in(directory: &types::EFDir) -> Vec<Lds2Application> {
         .collect();
 }
 
+/// Check the signatures on everything LDS2 that was read, each against the certificates of
+/// its own application.
+#[cfg(feature = "pace")]
+pub fn check_signatures(reads: &mut [FileRead], warnings: &mut Vec<String>) {
+    use crate::dg_parsers::lds2::SignatureCheck;
+
+    let application_of = |name: &str| {
+        let file = files().iter().find(|file| file.info.name == name)?;
+        return Some(file.application);
+    };
+    for application in Lds2Application::ALL {
+        let certificates = reads
+            .iter()
+            .filter(|read| application_of(read.name) == Some(application))
+            .find_map(|read| match &read.parsed {
+                Some(ParsedDataGroup::SignerCertificates(certificates)) => {
+                    Some(certificates.clone())
+                }
+                _ => None,
+            });
+        let Some(certificates) = certificates else {
+            continue;
+        };
+        for read in reads.iter_mut() {
+            if application_of(read.name) != Some(application) {
+                continue;
+            }
+            let Some(ParsedDataGroup::SignedRecords(records)) = &mut read.parsed else {
+                continue;
+            };
+            for record in records.iter_mut() {
+                record.check_signature(&certificates);
+            }
+            let mismatches = records
+                .iter()
+                .filter(|record| record.check == SignatureCheck::Mismatch)
+                .count();
+            if mismatches > 0 {
+                let warning = format!(
+                    "{} of the {} signatures in {} do NOT match the certificate they name.",
+                    mismatches,
+                    records.len(),
+                    read.name
+                );
+                warn!("{}", warning);
+                warnings.push(warning);
+            }
+        }
+    }
+}
+
 /// Say that a document has LDS2 applications which were not read.
 pub fn warn_unread(applications: &[Lds2Application], reason: &str, warnings: &mut Vec<String>) {
     if applications.is_empty() {

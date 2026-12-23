@@ -1406,6 +1406,8 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
         );
     }
 
+    #[cfg(feature = "pace")]
+    lds2::check_signatures(&mut reads, &mut warnings);
     let card_access_check = check_card_access(&reads, &mut warnings);
 
     return DocumentRead {
@@ -1562,6 +1564,7 @@ fn read_lds2<S>(
             break;
         }
     }
+    lds2::check_signatures(files, warnings);
     if files
         .iter()
         .any(|file| file.name == "EF.SOD" && file.present())
@@ -3908,7 +3911,7 @@ mod chip_check_tests {
 
     /// A document with one entry stamp and one set of additional biometrics.
     fn with_lds2(root: &Issuer) -> Document {
-        use crate::dg_parsers::lds2::tests::{travel_record, travel_template};
+        use crate::dg_parsers::lds2::tests::{certificate_record, travel_record, travel_template};
         let mut document = with_master_file(root);
         let application = |last| {
             let aid = [0xA0, 0x00, 0x00, 0x02, 0x47, 0x20, last];
@@ -3927,6 +3930,11 @@ mod chip_check_tests {
             ],
         );
         document.records.insert((1, 0x0102), vec![]);
+        // A certificate the stamps name and that did not sign them.
+        document.records.insert(
+            (1, 0x011A),
+            vec![certificate_record(&key_pair(EcCurve::BrainpoolP256r1).1)],
+        );
         let biometrics = encode_ber(&[0x5F, 0x2E], &[0xAB; 700]);
         document
             .other_files
@@ -3969,6 +3977,10 @@ mod chip_check_tests {
                 .map(|(_, value)| value.as_str())
                 .collect();
             assert_eq!(dates, ["2026-01-02", "2026-03-04"]);
+            assert!(read
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("2 of the 2 signatures in EF.EntryRecords")));
             let biometrics = read.file("EF.Biometrics7").unwrap();
             assert!(biometrics.parsed.is_some());
             assert_eq!(biometrics.hash, HashCheck::NotCovered);

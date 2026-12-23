@@ -6,8 +6,10 @@
 use iso7816_tlv::ber;
 use simplelog::warn;
 
+use crate::active_authentication::Key;
 use crate::dg_parsers::certificates::{parse_certificate, CertificateSummary};
 use crate::dg_parsers::helpers as dg_helpers;
+use crate::dg_parsers::public_keys::PublicKeyKind;
 use crate::helpers;
 use crate::types::{self, ParsedDataGroup};
 
@@ -22,6 +24,20 @@ pub struct SignedRecord {
     pub signature: Option<Vec<u8>>,
     /// Which record of the application's EF.Certificates has the signer's certificate.
     pub certificate: Option<u8>,
+    pub check: SignatureCheck,
+}
+
+/// What holding a record against its signer's certificate established.
+///
+/// The certificate comes from the same chip, so a match shows that the record was not
+/// changed after it was signed, and not that a border authority signed it. That would take
+/// the certificate of whoever issued it, which is Passive Authentication.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SignatureCheck {
+    /// For this reason.
+    NotChecked(String),
+    Matches,
+    Mismatch,
 }
 
 /// One record of an application's EF.Certificates.
@@ -188,6 +204,7 @@ fn read_record(
         signed: signed.bytes.to_vec(),
         signature: value(0x5F37),
         certificate: value(0x5F38).and_then(|number| number.last().copied()),
+        check: SignatureCheck::NotChecked("its certificate was not read".to_string()),
     });
 }
 
@@ -295,6 +312,56 @@ pub fn certificates(
     return Some(ParsedDataGroup::SignerCertificates(certificates));
 }
 
+impl SignedRecord {
+    /// Hold the signature against the certificate it names, one of its application's.
+    pub fn check_signature(&mut self, certificates: &[SignerCertificate]) {
+        self.check = match self.signature_matches(certificates) {
+            Ok(true) => SignatureCheck::Matches,
+            Ok(false) => SignatureCheck::Mismatch,
+            Err(reason) => SignatureCheck::NotChecked(reason),
+        };
+    }
+
+    fn signature_matches(&self, certificates: &[SignerCertificate]) -> Result<bool, String> {
+        let signature = self.signature.as_ref().ok_or("it has no signature")?;
+        let number = self
+            .certificate
+            .ok_or("it does not say which certificate")?;
+        // Records are numbered from 1.
+        let certificate = usize::from(number)
+            .checked_sub(1)
+            .and_then(|index| certificates.get(index))
+            .ok_or_else(|| format!("there is no certificate {}", number))?;
+        let public_key = certificate
+            .certificate
+            .as_ref()
+            .and_then(|certificate| certificate.public_key.as_ref())
+            .ok_or_else(|| format!("certificate {} could not be read", number))?;
+        // Part 12 section 4.1.7 has every one of these signed with ECDSA.
+        if public_key.kind != PublicKeyKind::Ec {
+            return Err(format!(
+                "the key in certificate {} is not for ECDSA",
+                number
+            ));
+        }
+        let key = Key::from_public_key(public_key)
+            .map_err(|reason| format!("of certificate {}: {}", number, reason))?;
+        return Ok(key.verify(&self.signed, signature).is_some());
+    }
+
+    fn describe_check(&self) -> String {
+        let number = self.certificate.unwrap_or_default();
+        return match &self.check {
+            SignatureCheck::Matches => format!(
+                "Matches certificate {} (who issued that was not checked)",
+                number
+            ),
+            SignatureCheck::Mismatch => format!("Does not match certificate {}", number),
+            SignatureCheck::NotChecked(reason) => format!("Not checked: {}", reason),
+        };
+    }
+}
+
 /// The rows a parsed LDS2 file comes to, or None for any other file.
 pub fn rows(parsed: &ParsedDataGroup) -> Option<Vec<(String, String)>> {
     return match parsed {
@@ -304,13 +371,15 @@ pub fn rows(parsed: &ParsedDataGroup) -> Option<Vec<(String, String)>> {
                 .enumerate()
                 .flat_map(|(index, record)| {
                     let several = records.len() > 1;
-                    record.fields.iter().map(move |(label, value)| {
+                    let check = ("Signature".to_string(), record.describe_check());
+                    let fields = record.fields.iter().cloned().chain([check]);
+                    fields.map(move |(label, value)| {
                         let label = if several {
                             format!("{}. {}", index + 1, label)
                         } else {
-                            label.clone()
+                            label
                         };
-                        (label, value.clone())
+                        (label, value)
                     })
                 })
                 .collect(),
@@ -463,6 +532,96 @@ pub(crate) mod tests {
             (&records[0].signature, records[0].certificate),
             (&None, None)
         );
+    }
+
+    /// An EF.Certificates record, for a key on BrainpoolP256r1.
+    pub fn certificate_record(public_key: &[u8]) -> Vec<u8> {
+        let name = |text: &str| {
+            let common_name = [
+                encode_ber(&[0x06], &[0x55, 0x04, 0x03]),
+                encode_ber(&[0x0C], text.as_bytes()),
+            ];
+            let attribute = encode_ber(&[0x30], &common_name.concat());
+            return encode_ber(&[0x30], &encode_ber(&[0x31], &attribute));
+        };
+        // ecdsa-with-SHA256
+        let algorithm = [0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02];
+        let algorithm = encode_ber(&[0x30], &encode_ber(&[0x06], &algorithm));
+        // id-ecPublicKey, brainpoolP256r1
+        let key_algorithm = [
+            encode_ber(&[0x06], &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01]),
+            encode_ber(
+                &[0x06],
+                &[0x2B, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, 0x07],
+            ),
+        ];
+        let bits = |bytes: &[u8]| encode_ber(&[0x03], &[&[0x00], bytes].concat());
+        let key = [
+            encode_ber(&[0x30], &key_algorithm.concat()),
+            bits(public_key),
+        ];
+        let validity = [
+            encode_ber(&[0x17], b"260101000000Z"),
+            encode_ber(&[0x17], b"271231235959Z"),
+        ];
+        let body = [
+            vec![0x02, 0x01, 0x07],
+            algorithm.clone(),
+            name("UTCSCA001"),
+            encode_ber(&[0x30], &validity.concat()),
+            name("SFO000001"),
+            encode_ber(&[0x30], &key.concat()),
+        ];
+        let certificate = [
+            encode_ber(&[0x30], &body.concat()),
+            algorithm,
+            bits(&[0; 64]),
+        ];
+        return [
+            encode_ber(&[0x5F, 0x3A], b"UT\x07"),
+            encode_ber(&[0x72], &encode_ber(&[0x30], &certificate.concat())),
+        ]
+        .concat();
+    }
+
+    #[test]
+    fn holds_a_record_against_the_certificate_it_names() {
+        use crate::icao9303::DocumentHashAlgorithm;
+        use crate::pace::{domain::EcCurve, ecdh};
+        let curve = EcCurve::BrainpoolP256r1;
+        let (secret, public) = crate::test_document::key_pair(curve);
+        let (_, other) = crate::test_document::key_pair(curve);
+        let file = [certificate_record(&other), certificate_record(&public)].concat();
+        let info = &crate::lds2::files()[2].info;
+        let Some(ParsedDataGroup::SignerCertificates(certificates)) =
+            certificates(&file, info, false)
+        else {
+            panic!("Expected certificates");
+        };
+        let summary = certificates[1].certificate.as_ref().unwrap();
+        assert_eq!(summary.subject, "CN=SFO000001");
+
+        let signed = travel_template(b"20120814");
+        let digest = DocumentHashAlgorithm::Sha256.hash(&signed);
+        let signature = ecdh::ops_for(curve).sign_ecdsa(&secret, &digest).unwrap();
+        let altered = travel_template(b"20120815");
+        for (signed, signature, certificate, expected) in [
+            (&signed, &signature[..], 2, SignatureCheck::Matches),
+            (&altered, &signature[..], 2, SignatureCheck::Mismatch),
+            (&signed, &signature[..], 1, SignatureCheck::Mismatch),
+            (&signed, &[][..], 2, SignatureCheck::Mismatch),
+            (
+                &signed,
+                &signature[..],
+                3,
+                SignatureCheck::NotChecked("there is no certificate 3".to_string()),
+            ),
+        ] {
+            let file = travel_record(signed, signature, certificate);
+            let mut record = parse(file, "EF.ExitRecords").remove(0);
+            record.check_signature(&certificates);
+            assert_eq!(record.check, expected);
+        }
     }
 
     #[test]
