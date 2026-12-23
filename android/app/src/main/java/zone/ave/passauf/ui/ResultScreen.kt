@@ -409,6 +409,7 @@ private fun IdentityCard(
                 DetailRow(
                     "MRZ check digits",
                     if (valid) "All valid" else "Mismatches found",
+                    failed = !valid,
                 )
             }
 
@@ -417,8 +418,16 @@ private fun IdentityCard(
             // How the chip was opened, at a glance. The checks card below says
             // what it means; this is so it can be read without scrolling.
             DetailRow("Read with", accessSummary(report))
-            DetailRow("Chip Authentication", chipAuthenticationSummary(report))
-            DetailRow("Active Authentication", activeAuthenticationSummary(report))
+            DetailRow(
+                "Chip Authentication",
+                chipAuthenticationSummary(report),
+                failed = report.chipAuthentication?.status == "failed",
+            )
+            DetailRow(
+                "Active Authentication",
+                activeAuthenticationSummary(report),
+                failed = report.activeAuthentication?.status == "failed",
+            )
         }
     }
 }
@@ -1198,7 +1207,13 @@ private fun LogLines(log: List<String>) {
 }
 
 @Composable
-private fun DetailRow(label: String, value: String?, monospaceValue: Boolean = false) {
+private fun DetailRow(
+    label: String,
+    value: String?,
+    monospaceValue: Boolean = false,
+    /** A check that went wrong, which should not look like one that went well. */
+    failed: Boolean = false,
+) {
     if (value.isNullOrBlank()) {
         return
     }
@@ -1242,10 +1257,20 @@ private fun DetailRow(label: String, value: String?, monospaceValue: Boolean = f
             modifier = Modifier.width(140.dp),
         )
         // The values one at a time, so that copying one does not take its label along.
+        if (failed) {
+            Icon(
+                Icons.Default.Cancel,
+                contentDescription = null,
+                tint = StatusColors.bad,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         SelectionContainer(Modifier.weight(1f)) {
             Text(
                 value,
                 style = MaterialTheme.typography.bodyMedium,
+                color = if (failed) StatusColors.bad else Color.Unspecified,
                 fontFamily = if (monospaceValue) FontFamily.Monospace else null,
             )
         }
