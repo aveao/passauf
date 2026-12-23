@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -138,12 +140,14 @@ fun InputScreen(
             Group(Modifier.padding(top = 24.dp)) {
                 GroupRow(
                     "Open a saved read",
+                    icon = Icons.Outlined.FolderOpen,
                     onClick = { openSaved.launch(arrayOf("application/zip", "*/*")) },
                 )
                 GroupDivider()
                 ToggleRow(
                     "Read pictures",
                     note = "The read is quicker without them",
+                    icon = Icons.Outlined.Image,
                     checked = form.readImages,
                     onChange = { checked -> onChange { it.copy(readImages = checked) } },
                 )

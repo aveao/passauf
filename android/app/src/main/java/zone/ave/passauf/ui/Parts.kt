@@ -69,6 +69,7 @@ fun GroupRow(
     title: String,
     modifier: Modifier = Modifier,
     note: String? = null,
+    icon: ImageVector? = null,
     /** Something wrong with what this row is about. */
     problem: String? = null,
     onClick: (() -> Unit)? = null,
@@ -90,6 +91,15 @@ fun GroupRow(
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (note != null) {
@@ -120,9 +130,11 @@ fun ToggleRow(
     onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     note: String? = null,
+    icon: ImageVector? = null,
 ) = GroupRow(
     title = title,
     note = note,
+    icon = icon,
     modifier = modifier.toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
     trailing = { Checkbox(checked = checked, onCheckedChange = null) },
 )
