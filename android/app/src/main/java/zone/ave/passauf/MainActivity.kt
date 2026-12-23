@@ -493,7 +493,7 @@ private fun title(state: ReadState): String = when (state) {
     is ReadState.Reading -> if (state.stage == "opening") "Saved read" else "Reading"
     is ReadState.Finished -> when {
         state.imported -> "Saved read"
-        state.report.ok -> state.report.document?.documentType ?: "Result"
+        state.report.ok -> "Result"
         else -> "Read chip"
     }
 }

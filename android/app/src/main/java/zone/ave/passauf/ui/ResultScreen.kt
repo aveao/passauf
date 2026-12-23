@@ -188,6 +188,9 @@ private fun Holder(report: DocumentReport, onExport: (PendingExport) -> Unit) {
             SelectionContainer {
                 Text(document.heading, style = MaterialTheme.typography.titleLarge)
             }
+            document.documentType?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
             document.documentNumber?.let {
                 SelectionContainer {
                     Text(it, style = MaterialTheme.typography.bodyLarge, fontFamily = OcrB)
