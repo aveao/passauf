@@ -102,6 +102,22 @@ pub fn parse_tlv(data: &[u8]) -> Option<ber::Tlv> {
     return ber::Tlv::parse(data).0.ok();
 }
 
+/// Parse BER-TLVs that follow one another, up to padding or anything malformed.
+pub fn parse_tlvs(data: &[u8]) -> Vec<ber::Tlv> {
+    let mut tlvs = vec![];
+    let mut rest = data;
+    // 00 and FF are what the unused end of a file is filled with.
+    while !matches!(rest.first(), None | Some(0x00 | 0xFF)) && tlv_depth_within_limit(rest) {
+        let (tlv, after) = ber::Tlv::parse(rest);
+        match tlv {
+            Ok(tlv) => tlvs.push(tlv),
+            Err(_) => break,
+        }
+        rest = after;
+    }
+    return tlvs;
+}
+
 /// Read an INTEGER's value as an unsigned integer.
 ///
 /// Returns None for negative or oversized values, neither of which any field

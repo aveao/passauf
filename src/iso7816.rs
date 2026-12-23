@@ -616,6 +616,9 @@ pub fn select_and_read_file(
         };
         bytes_to_read = min(min(available, remaining), most) as u16;
     }
+    if let (true, Some(length)) = (dg_info.is_object_list(), file_len) {
+        read_further_objects(smartcard, sm, &mut total_data, length)?;
+    }
     debug!("Read file ({:?}b)", total_data.len());
     // The bytes themselves are the document: a face, a name, a date of birth. Knowing a
     // file arrived and how big it was is what diagnoses a read; the contents are only
@@ -631,6 +634,54 @@ pub fn select_and_read_file(
     } else {
         Some(total_data)
     });
+}
+
+/// Read the objects after the first one, in a file that is a list of them.
+///
+/// `data` is what has been read so far and `end` where its first object ends. Nothing says
+/// where such a file stops, so this goes object by object until the card has no more to
+/// give, or gives padding. However it stops, `data` is left holding whole objects only.
+fn read_further_objects(
+    smartcard: &mut Box<impl Smartcard + ?Sized>,
+    mut sm: Option<&mut SecureMessaging>,
+    data: &mut Vec<u8>,
+    mut end: usize,
+) -> Result<(), ExchangeError> {
+    /// More than any tag and length these files use.
+    const LONGEST_HEADER: usize = 8;
+    // Past this, plain READ BINARY would name another file.
+    while end <= 0x7FFF {
+        let object = &data[end..];
+        let target = match object {
+            [0x00 | 0xFF, ..] => break,
+            // The shortest header there is.
+            [] => end + 2,
+            _ => match file_length_from_header(object) {
+                Some(length) if object.len() >= length => {
+                    end += length;
+                    continue;
+                }
+                Some(length) => end + length,
+                None if object.len() < LONGEST_HEADER => data.len() + 1,
+                None => break,
+            },
+        };
+        if data.len() > 0x7FFF {
+            break;
+        }
+        let wanted = (target - data.len())
+            .min(usize::from(MAX_SECURE_READ))
+            .min(0x8000 - data.len());
+        let mut apdu = apdu_read_binary(data.len() as u16, wanted as u16);
+        let (more, status) = apdu.secure_exchange(smartcard, false, sm.as_deref_mut())?;
+        // 62 is a warning, such as that the file ended before Le did.
+        if more.is_empty() || !matches!(status >> 8, 0x90 | 0x61 | 0x62) {
+            break;
+        }
+        data.extend(more);
+    }
+    data.truncate(end);
+    return Ok(());
 }
 
 /// One secure messaging data object of a response, located in the bytes received.
@@ -1472,6 +1523,54 @@ mod tests {
             select_and_read_file(&mut card, some_file(), None),
             Ok(Some(file))
         );
+    }
+
+    /// EF.DIR is one template after another, and only the first says how long it is.
+    #[test]
+    fn reads_every_object_of_a_list() {
+        let dir = &types::DATA_GROUPS[types::DataGroupEnum::EFDir as usize];
+        let application = |last: u8| {
+            let mut template = vec![0x61, 0x09, 0x4F, 0x07, 0xA0, 0x00, 0x00, 0x02, 0x47];
+            template.extend([0x10, last]);
+            return template;
+        };
+        let long = [vec![0x7F, 0x66, 0x82, 0x01, 0x2C], vec![0x55; 300]].concat();
+        let short = vec![0x43, 0x01, 0xB8];
+        for (objects, trailing) in [
+            (vec![application(1)], vec![]),
+            (vec![application(1), application(2), application(3)], vec![]),
+            (vec![application(1), long.clone(), application(2)], vec![]),
+            // The first read takes five bytes, more than the first object here.
+            (vec![short.clone(), short.clone(), application(1)], vec![]),
+            (vec![application(1), short.clone()], vec![0x00; 40]),
+            (vec![application(1), short.clone()], vec![0xFF; 40]),
+            // One that claims more than the file has.
+            (vec![application(1), short.clone()], vec![0x61, 0x20, 0x01]),
+            (vec![application(1)], vec![0x61]),
+        ] {
+            let whole = objects.concat();
+            let file = [whole.clone(), trailing].concat();
+            for end_status in [[0x62, 0x82], [0x6B, 0x00], [0x67, 0x00]] {
+                let file = file.clone();
+                let mut card = card(move |apdu| {
+                    if apdu[1] == 0xA4 {
+                        return Some(vec![0x90, 0x00]);
+                    }
+                    let offset = usize::from(u16::from_be_bytes([apdu[2], apdu[3]]));
+                    let wanted = usize::from(apdu[4]);
+                    let rest = &file[offset.min(file.len())..];
+                    if rest.len() >= wanted {
+                        return Some([&rest[..wanted], &[0x90, 0x00]].concat());
+                    }
+                    // A card that warns hands over what there is; the others refuse.
+                    return Some(match end_status[0] {
+                        0x62 => [rest, &end_status].concat(),
+                        _ => end_status.to_vec(),
+                    });
+                });
+                assert_eq!(select_and_read_file(&mut card, dir, None), Ok(Some(whole.clone())));
+            }
+        }
     }
 
     /// Past 32 767 bytes plain READ BINARY would select a file by short EF instead,

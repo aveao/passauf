@@ -8,6 +8,33 @@ pub struct EFCom {
     pub data_group_tag_list: Vec<u8>,
 }
 
+/// An application on the document's chip, as EF.DIR lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Application {
+    pub identifier: Vec<u8>,
+    /// The document's own name for it. ICAO 9303 does not ask for one.
+    pub label: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct EFDir {
+    // ICAO 9303 part 10, edition 8, 3.11.2
+    pub applications: Vec<Application>,
+}
+
+/// What the chip can do. Each field is None when the file does not say.
+#[derive(Debug, Default)]
+pub struct EFAtrInfo {
+    // ICAO 9303 part 10, edition 8, 3.11.1
+    pub extended_length: Option<bool>,
+    pub command_chaining: Option<bool>,
+    /// The most bytes a command may have, headers and all.
+    pub max_command: Option<u64>,
+    pub max_response: Option<u64>,
+    /// Everything else in there, by tag.
+    pub others: Vec<(u32, Vec<u8>)>,
+}
+
 #[derive(Debug)]
 pub struct EFDG1 {
     // ICAO 9303 part 10, edition 8, 4.7.1
@@ -221,6 +248,8 @@ pub struct EFDG16 {
 #[derive(Debug)]
 pub enum ParsedDataGroup {
     EFCom(EFCom),
+    EFDir(EFDir),
+    EFAtrInfo(EFAtrInfo),
     EFSOD(EFSOD),
     #[cfg(feature = "pace")]
     EFCardAccess(crate::types::ef_cardaccess::EFCardAccess),

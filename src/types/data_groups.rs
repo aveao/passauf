@@ -55,7 +55,7 @@ pub static DATA_GROUPS: [DataGroup; 22] = [
         pace_only: false,
         eac_only: false,
         in_lds1: false,
-        parser: dg_parsers::generic::parser,
+        parser: dg_parsers::ef_atr_info::parser,
         dumper: dg_parsers::generic::dumper,
         is_binary: false,
     },
@@ -68,7 +68,7 @@ pub static DATA_GROUPS: [DataGroup; 22] = [
         pace_only: false,
         eac_only: false,
         in_lds1: false,
-        parser: dg_parsers::generic::parser,
+        parser: dg_parsers::ef_dir::parser,
         dumper: dg_parsers::generic::dumper,
         is_binary: false,
     },
@@ -360,4 +360,12 @@ pub struct DataGroup {
         &std::path::Path,
         &String,
     ) -> Result<Vec<std::path::PathBuf>, std::io::Error>,
+}
+
+impl DataGroup {
+    /// Whether the file is a list of data objects with nothing around them, so that the
+    /// length of the first says nothing about where the file ends.
+    pub fn is_object_list(&self) -> bool {
+        return matches!(self.name, "EF.DIR" | "EF.ATR/INFO");
+    }
 }

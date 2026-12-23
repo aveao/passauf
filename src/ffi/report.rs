@@ -889,6 +889,19 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
                 data_group_names(&ef_com.data_group_tag_list).join(", "),
             ));
         }
+        ParsedDataGroup::EFDir(dir) => {
+            for application in dir.applications.iter() {
+                details.push(Detail::new(
+                    &application.describe(),
+                    application.identifier_hex(),
+                ));
+            }
+        }
+        ParsedDataGroup::EFAtrInfo(info) => {
+            for (label, value) in info.describe() {
+                details.push(Detail::new(&label, value));
+            }
+        }
         ParsedDataGroup::EFSOD(security_object) => {
             details.push(Detail::new(
                 "Hash algorithm",
