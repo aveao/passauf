@@ -565,6 +565,9 @@ private val CODE = Regex("(?=.*[0-9])[A-Z0-9<]{5,}")
 /** The rows of a machine readable zone. */
 internal val ZONE = Regex("[A-Z0-9<]+(\n[A-Z0-9<]+)+")
 
+/** A hash or a key, written out in hexadecimal. */
+private val HEX = Regex("[0-9a-f]{16,}")
+
 @Composable
 internal fun DetailRow(label: String, value: String?) {
     if (value.isNullOrBlank()) {
@@ -648,11 +651,19 @@ internal fun DetailRow(label: String, value: String?) {
 
 @Composable
 private fun DetailValue(value: String) {
+    // Every character of a hash as wide as the next, so that two can be compared by eye.
+    // Set smaller, as such letters are wider.
+    val isHex = HEX.matches(value)
     Text(
         value,
-        style = MaterialTheme.typography.bodyLarge,
+        style = if (isHex) {
+            MaterialTheme.typography.bodySmall
+        } else {
+            MaterialTheme.typography.bodyLarge
+        },
         fontFamily = when {
             CODE.matches(value) -> OcrB
+            isHex -> FontFamily.Monospace
             else -> null
         },
     )
