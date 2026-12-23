@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -38,6 +38,9 @@ import androidx.compose.ui.window.DialogProperties
 /** How far in a picture can be pinched. */
 private const val MAX_ZOOM = 6f
 
+/** The same in both schemes, so that the picture looks the same in both. */
+private val BACKDROP = Color(0xFF0E1011)
+
 /**
  * One picture over the whole screen, to look at closely and to save.
  *
@@ -59,7 +62,7 @@ fun ImageViewer(image: Bitmap, onSave: () -> Unit, onClose: () -> Unit) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(BACKDROP)
                 .safeDrawingPadding()
         ) {
             Image(
@@ -94,7 +97,7 @@ fun ImageViewer(image: Bitmap, onSave: () -> Unit, onClose: () -> Unit) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.5f))
+                    .background(BACKDROP.copy(alpha = 0.6f))
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -104,7 +107,7 @@ fun ImageViewer(image: Bitmap, onSave: () -> Unit, onClose: () -> Unit) {
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onSave) {
                     Icon(
-                        Icons.Default.Save,
+                        Icons.Outlined.FileDownload,
                         contentDescription = "Save this picture",
                         tint = Color.White,
                     )

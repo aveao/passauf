@@ -20,9 +20,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Contactless
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -335,7 +335,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                             ) { Text("Clear") }
                         }
                         IconButton(onClick = { settings = true }) {
-                            Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                            Icon(Icons.Outlined.Tune, contentDescription = "Settings")
                         }
                     }
                     if (showingLog) {
@@ -348,7 +348,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                                     )
                                 )
                             },
-                        ) { Icon(Icons.Filled.Save, contentDescription = "Save the log") }
+                        ) { Icon(Icons.Outlined.FileDownload, contentDescription = "Save the log") }
                     }
                     // The file itself. What was taken out of it can be saved from its page.
                     file?.takeIf { finished.filesOnDisk }
@@ -356,7 +356,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                         ?.map(::File)?.firstOrNull { it.exists() }
                         ?.let { whole ->
                             IconButton(onClick = { export(PendingExport.One(whole)) }) {
-                                Icon(Icons.Filled.Save, contentDescription = "Save this file")
+                                Icon(Icons.Outlined.FileDownload, contentDescription = "Save this file")
                             }
                         }
                     finished?.takeIf { page == null }?.let { result ->
@@ -365,7 +365,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                         }
                         if (files.isNotEmpty()) {
                             IconButton(onClick = { export(everythingIn(result.report, files)) }) {
-                                Icon(Icons.Filled.Save, contentDescription = "Save all files")
+                                Icon(Icons.Outlined.FileDownload, contentDescription = "Save all files")
                             }
                         }
                     }
