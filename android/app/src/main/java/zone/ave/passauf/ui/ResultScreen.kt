@@ -106,7 +106,9 @@ fun ResultScreen(
     }
 
     Column(modifier.fillMaxSize()) {
-        CollapsingHeader(header, lists[pager.currentPage]) { Holder(report, onExport) }
+        CollapsingHeader(header, lists[pager.currentPage]) {
+            Holder(report, filesOnDisk, onExport)
+        }
         Tabs(
             Tab.entries[pager.currentPage],
             failures = checks.count { it.outcome == Outcome.Failed },
@@ -185,7 +187,11 @@ private fun Tabs(selected: Tab, failures: Int, onSelect: (Tab) -> Unit) {
 
 /** Who the document says it belongs to, above all three tabs. */
 @Composable
-private fun Holder(report: DocumentReport, onExport: (PendingExport) -> Unit) {
+private fun Holder(
+    report: DocumentReport,
+    filesOnDisk: Boolean,
+    onExport: (PendingExport) -> Unit,
+) {
     val document = report.document ?: return
     Row(
         modifier = Modifier
@@ -194,7 +200,7 @@ private fun Holder(report: DocumentReport, onExport: (PendingExport) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Portrait(report.portraits, onExport)
+        Portrait(report.portraits, filesOnDisk, onExport)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SelectionContainer {
                 Text(document.heading, style = MaterialTheme.typography.titleLarge)
@@ -222,7 +228,11 @@ private fun Holder(report: DocumentReport, onExport: (PendingExport) -> Unit) {
  * has no support for.
  */
 @Composable
-private fun Portrait(paths: List<String>, onExport: (PendingExport) -> Unit) {
+private fun Portrait(
+    paths: List<String>,
+    filesOnDisk: Boolean,
+    onExport: (PendingExport) -> Unit,
+) {
     val images = decodedImages(remember(paths) { paths.map(::File) })
     val image = images?.firstOrNull()
     val bitmap = image?.bitmap
@@ -230,9 +240,14 @@ private fun Portrait(paths: List<String>, onExport: (PendingExport) -> Unit) {
     if (viewing && image != null) {
         ImageViewer(
             image = image.bitmap,
-            onSave = {
-                viewing = false
-                onExport(PendingExport.One(image.file))
+            // The picture outlives its file, which can be deleted while it is on screen.
+            onSave = if (filesOnDisk) {
+                {
+                    viewing = false
+                    onExport(PendingExport.One(image.file))
+                }
+            } else {
+                null
             },
             onClose = { viewing = false },
         )
@@ -262,9 +277,9 @@ private fun Portrait(paths: List<String>, onExport: (PendingExport) -> Unit) {
             // Still being decoded, which is no reason to say that it cannot be.
             images == null -> Unit
             // Neither decoder could make sense of any of them. They are all
-            // still saved, so the file can be opened elsewhere.
+            // still saved, so the file can be opened elsewhere, unless they were deleted.
             paths.isNotEmpty() -> Text(
-                "Saved,\nbut not\ndisplayable",
+                if (filesOnDisk) "Saved,\nbut not\ndisplayable" else "Deleted",
                 style = MaterialTheme.typography.labelSmall,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

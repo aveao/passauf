@@ -48,7 +48,12 @@ private val BACKDROP = Color(0xFF0E1011)
  * with it, which is what its default policy does.
  */
 @Composable
-fun ImageViewer(image: Bitmap, onSave: () -> Unit, onClose: () -> Unit) {
+fun ImageViewer(
+    image: Bitmap,
+    /** Null when there is no file left to save. */
+    onSave: (() -> Unit)?,
+    onClose: () -> Unit,
+) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
 
@@ -105,12 +110,14 @@ fun ImageViewer(image: Bitmap, onSave: () -> Unit, onClose: () -> Unit) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onSave) {
-                    Icon(
-                        Icons.Outlined.FileDownload,
-                        contentDescription = "Save this picture",
-                        tint = Color.White,
-                    )
+                if (onSave != null) {
+                    IconButton(onClick = onSave) {
+                        Icon(
+                            Icons.Outlined.FileDownload,
+                            contentDescription = "Save this picture",
+                            tint = Color.White,
+                        )
+                    }
                 }
             }
         }
