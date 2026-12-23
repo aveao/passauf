@@ -96,7 +96,13 @@ sealed interface ReadState {
     /** Form is filled in, waiting for a document to come into range. */
     data object WaitingForTag : ReadState
 
-    data class Reading(val stage: String, val message: String) : ReadState
+    data class Reading(
+        val stage: String,
+        val message: String,
+        /** Which data group this is, from one, or zero when it is not one. */
+        val file: Int = 0,
+        val files: Int = 0,
+    ) : ReadState
 
     data class Finished(
         val report: DocumentReport,
@@ -416,11 +422,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             }
                         }
                     },
-                    progress = { stage, message ->
+                    progress = { stage, message, file, files ->
                         // An abandoned read still reports progress until it unwinds,
                         // and would put a spinner back over the form.
                         if (isActive) {
-                            _state.value = ReadState.Reading(stage, message)
+                            _state.value = ReadState.Reading(stage, message, file, files)
                         }
                     },
                 )

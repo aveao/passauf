@@ -54,10 +54,13 @@ object PassaufNative {
     fun interface ProgressListener {
         /**
          * @param stage one of readingCardAccess, authenticating, authenticated,
-         *   readingFile, checking, done.
+         *   readingFile, checkingChip, checking, done.
          * @param message the same thing in words, ready to show.
+         * @param file which of the document's data groups is being read, from one, or
+         *   zero when the read is not on one of them.
+         * @param files how many there are to read, or zero likewise.
          */
-        fun onProgress(stage: String, message: String)
+        fun onProgress(stage: String, message: String, file: Int, files: Int)
     }
 
     /**

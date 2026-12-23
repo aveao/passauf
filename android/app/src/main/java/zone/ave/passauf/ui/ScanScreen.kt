@@ -9,12 +9,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Contactless
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +29,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import zone.ave.passauf.ReadState
 
 /** Waiting for a document to come into range. */
 @Composable
@@ -79,7 +82,7 @@ fun WaitingScreen(onCancel: () -> Unit, modifier: Modifier = Modifier) {
 
 /** A read in progress, saying what it is doing. */
 @Composable
-fun ReadingScreen(message: String, modifier: Modifier = Modifier) {
+fun ReadingScreen(reading: ReadState.Reading, modifier: Modifier = Modifier) {
     // Nobody touches the phone during a read, so a slow one can outlast the screen
     // timeout. The screen going off pauses the activity, which turns NFC off with it.
     val view = LocalView.current
@@ -97,17 +100,35 @@ fun ReadingScreen(message: String, modifier: Modifier = Modifier) {
     ) {
         CircularProgressIndicator(modifier = Modifier.size(64.dp))
         Text(
-            message,
+            reading.message,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 32.dp),
         )
-        Text(
-            "Keep holding the document still.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
+        if (reading.files > 0) {
+            Text(
+                "File ${reading.file} of ${reading.files}",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            LinearProgressIndicator(
+                // The files already read, not the one under way: a portrait takes most
+                // of the time, and a bar that filled up as it began would look stuck.
+                progress = { (reading.file - 1f) / reading.files },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            )
+        }
+        // A saved read is opened on this screen too, with no document to hold.
+        if (reading.stage != "opening") {
+            Text(
+                "Keep holding the document still.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
     }
 }

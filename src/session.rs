@@ -100,13 +100,23 @@ pub enum Progress {
     Authenticating,
     /// A session is up. The string names how it was established.
     Authenticated(String),
-    /// Reading one file, named as the document names it.
-    ReadingFile(&'static str),
+    /// Reading one file, named as the document names it, and which of how many it is.
+    ///
+    /// Only the data groups are counted: nothing says how many there are until EF.COM
+    /// and EF.SOD, which come first, have been read.
+    ReadingFile(&'static str, Option<FileCount>),
     /// Checking that the chip holds the private key for a key it published.
     CheckingChip,
     /// Holding the data groups against EF.SOD.
     Checking,
     Done,
+}
+
+/// Which file a read is on, counting from one, out of how many it will read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileCount {
+    pub number: usize,
+    pub total: usize,
 }
 
 impl fmt::Display for Progress {
@@ -115,7 +125,7 @@ impl fmt::Display for Progress {
             Progress::ReadingCardAccess => write!(f, "Reading EF.CardAccess"),
             Progress::Authenticating => write!(f, "Authenticating"),
             Progress::Authenticated(method) => write!(f, "Authenticated with {}", method),
-            Progress::ReadingFile(name) => write!(f, "Reading {}", name),
+            Progress::ReadingFile(name, _) => write!(f, "Reading {}", name),
             Progress::CheckingChip => write!(f, "Checking the chip"),
             Progress::Checking => write!(f, "Checking data group hashes"),
             Progress::Done => write!(f, "Done"),
@@ -632,7 +642,7 @@ where
         {
             continue;
         }
-        progress(Progress::ReadingFile(dg_info.name));
+        progress(Progress::ReadingFile(dg_info.name, None));
         files.push(read_one_file(smartcard, dg_info, options, None)?);
     }
 
@@ -698,7 +708,7 @@ where
             // "not found" under secure messaging, which leaves the session up.
             #[cfg(feature = "pace")]
             {
-                progress(Progress::ReadingFile("EF.CardSecurity"));
+                progress(Progress::ReadingFile("EF.CardSecurity", None));
                 let card_security = read_one_file(
                     smartcard,
                     data_group(DataGroupEnum::EFCardSecurity),
@@ -793,7 +803,7 @@ where
     progress(Progress::Authenticated(authentication.to_string()));
 
     // Read EF.COM, which lists the data groups the document says it has.
-    progress(Progress::ReadingFile("EF.COM"));
+    progress(Progress::ReadingFile("EF.COM", None));
     let ef_com_read = read_one_file(
         smartcard,
         data_group(DataGroupEnum::EFCom),
@@ -808,7 +818,7 @@ where
 
     // Read EF.SOD, which records a hash of every data group. It is not itself
     // listed in EF.COM's tag list, so it has to be asked for by name.
-    progress(Progress::ReadingFile("EF.SOD"));
+    progress(Progress::ReadingFile("EF.SOD", None));
     let ef_sod_read = read_one_file(
         smartcard,
         data_group(DataGroupEnum::EFSod),
@@ -865,18 +875,24 @@ where
     }
 
     // Read everything under the LDS1 applet that the document says is there.
-    for dg_info in types::DATA_GROUPS.iter() {
-        if dg_info.name == "EF.COM"
-            || dg_info.name == "EF.SOD"
-            || !dg_info.in_lds1
-            || dg_info.pace_only
-            || (dg_info.is_binary && !options.read_binary_files)
-            || !listed_tags.contains(&dg_info.tag)
-        {
-            continue;
-        }
-
-        progress(Progress::ReadingFile(dg_info.name));
+    let to_read: Vec<_> = types::DATA_GROUPS
+        .iter()
+        .filter(|dg_info| {
+            dg_info.name != "EF.COM"
+                && dg_info.name != "EF.SOD"
+                && dg_info.in_lds1
+                && !dg_info.pace_only
+                && (!dg_info.is_binary || options.read_binary_files)
+                && listed_tags.contains(&dg_info.tag)
+        })
+        .collect();
+    let total = to_read.len();
+    for (index, dg_info) in to_read.into_iter().enumerate() {
+        let count = FileCount {
+            number: index + 1,
+            total,
+        };
+        progress(Progress::ReadingFile(dg_info.name, Some(count)));
         let mut file = read_one_file(smartcard, dg_info, options, Some(&mut sm))?;
 
         // Hash what was actually read and hold it against EF.SOD.
@@ -2640,6 +2656,37 @@ mod chip_check_tests {
         let (mut card, document) = document.present();
         let read = read_document(&mut card, &options(), &mut |_| {}).unwrap();
         return (read, document);
+    }
+
+    /// What a progress bar goes by: one step per data group, from one up to the total.
+    #[test]
+    fn progress_counts_the_data_groups() {
+        let (mut card, _document) = with_dg15(
+            genuine(AES_128, None),
+            crate::active_authentication::tests::ec_chip().0,
+        )
+        .present();
+        let mut counts = Vec::new();
+        let read = read_document(&mut card, &options(), &mut |stage| {
+            if let Progress::ReadingFile(name, Some(count)) = stage {
+                counts.push((name, count.number, count.total));
+            }
+        })
+        .unwrap();
+
+        let data_groups: Vec<_> = read
+            .files
+            .iter()
+            .map(|file| file.name)
+            .filter(|name| name.contains("DG"))
+            .collect();
+        let expected: Vec<_> = data_groups
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (*name, index + 1, data_groups.len()))
+            .collect();
+        assert!(!expected.is_empty());
+        assert_eq!(counts, expected);
     }
 
     fn options() -> ReadOptions {
