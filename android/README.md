@@ -216,8 +216,8 @@ under the cache rather than the app's data directory. That means:
 - **One document at a time.** Starting a read or opening a saved one deletes the
   previous read's files, and so does starting the app, which also clears anything
   a crash left behind.
-- **Delete now if you want.** The result screen says how many files are on the
-  phone and has a button to remove them immediately.
+- **Delete now if you want.** The result's Files tab says that the files are on
+  the phone and has a button to remove them immediately.
 - **Never backed up.** `allowBackup` is off, and the backup and data extraction
   rules exclude everything anyway.
 - **Can be cleared by Android.** The system may delete the cache at any time when
@@ -246,8 +246,10 @@ android/
 │   ├── assets/
 │   │   ├── tessdata/              the OCR-B model
 │   │   └── third_party_notices.txt
+│   ├── res/font/                  Public Sans, and OCR-B for codes
 │   └── java/zone/ave/passauf/
 │       ├── MainActivity.kt        NFC reader mode, NFC on/off, which screen to show
+│       ├── CheckDigit.kt          the check digits shown beside typed details
 │       ├── MrzDate.kt             what a typed YYMMDD date means
 │       ├── ReaderViewModel.kt     form state, the read, opening and saving reads
 │       ├── PassaufNative.kt       the JNI binding and the report's shape
@@ -258,13 +260,19 @@ android/
 │           ├── InputScreen.kt     the form
 │           ├── ScanMrzScreen.kt   the camera
 │           ├── ScanScreen.kt      waiting for and reading the document
-│           ├── ResultScreen.kt    what was read and what the checks show
+│           ├── DocumentPicture.kt the passport or card to hold to the phone
+│           ├── ResultScreen.kt    the result's three tabs
+│           ├── Checks.kt          what the checks and their summary say
+│           ├── Files.kt           the list of files, and a page for each
+│           ├── LogScreen.kt
+│           ├── FailureScreen.kt   a read that failed, and what to do about it
 │           ├── ExportWarning.kt   shown before the first save
 │           ├── Exporter.kt        opens the file picker, after that warning
 │           ├── Haptics.kt         vibration for a chip found, read or lost
 │           ├── ImageViewer.kt     one picture, full screen
 │           ├── SettingsScreen.kt
 │           ├── LicencesScreen.kt
-│           └── Theme.kt
+│           ├── Parts.kt           the rows, groups and buttons they all use
+│           └── Theme.kt           colours and fonts
 └── gradle/libs.versions.toml      dependency versions
 ```

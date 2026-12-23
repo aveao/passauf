@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,20 +47,8 @@ fun WaitingScreen(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxSize().padding(horizontal = PAGE)) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            DocumentPicture(
-                kind,
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(vertical = 28.dp),
-            )
+    val words: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
                 if (isCard) {
                     "Hold the card against the back of your phone"
@@ -78,7 +67,36 @@ fun WaitingScreen(
                 },
             )
         }
-        QuietButton("Change details", onCancel, Modifier.padding(bottom = 18.dp))
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = PAGE)) {
+        val sideways = maxWidth > maxHeight
+        Column {
+            Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                // One beside the other when the phone is on its side, where the picture
+                // alone is about as tall as the screen.
+                if (sideways) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(32.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DocumentPicture(kind)
+                        words()
+                    }
+                } else {
+                    Column(Modifier.padding(bottom = 16.dp)) {
+                        DocumentPicture(
+                            kind,
+                            Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(top = 28.dp, bottom = 44.dp),
+                        )
+                        words()
+                    }
+                }
+            }
+            QuietButton("Change details", onCancel, Modifier.padding(top = 8.dp, bottom = 18.dp))
+        }
     }
 }
 

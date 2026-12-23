@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -243,7 +244,13 @@ private fun CodeField(
                 fontSize = 18.sp,
             ),
             trailingIcon = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // As wide as the field makes room for anyway, so that the digits of all
+                // three fields line up.
+                Row(
+                    modifier = Modifier.widthIn(min = 48.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     trailing()
                     if (checkDigit != null) {
                         Text(

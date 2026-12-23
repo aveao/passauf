@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -30,7 +31,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryTabRow
@@ -153,13 +153,17 @@ private fun Tabs(selected: Tab, failures: Int, onSelect: (Tab) -> Unit) {
                         fontWeight = if (tab == selected) FontWeight.SemiBold else null,
                     )
                     if (tab == Tab.Checks && failures > 0) {
-                        Badge(
-                            containerColor = StatusColors.bad,
-                            contentColor = MaterialTheme.colorScheme.onError,
+                        // Material's badge has a fixed height, which large text outgrows.
+                        Text(
+                            failures.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onError,
                             modifier = Modifier
                                 .padding(start = 6.dp)
+                                .background(StatusColors.bad, CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
                                 .semantics { contentDescription = "$failures failed" },
-                        ) { Text(failures.toString()) }
+                        )
                     }
                 }
             }
