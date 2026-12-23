@@ -30,29 +30,31 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,20 +66,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,11 +90,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import zone.ave.passauf.MrzRecognizer
-import zone.ave.passauf.PassaufNative
 import java.util.concurrent.Executors
 import kotlin.math.exp
 import kotlin.math.roundToInt
+import zone.ave.passauf.MrzRecognizer
+import zone.ave.passauf.PassaufNative
 
 /**
  * The two shapes a machine readable zone comes in, as far as aiming at one goes.
@@ -332,107 +335,132 @@ fun ScanMrzScreen(
         ?.let { it.frameWidth.toFloat() / it.frameHeight.toFloat() }
         ?: (9f / 16f)
 
-    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                // fillMaxSize first so the ratio is fitted inside the screen rather than
-                // driven off the bottom of it on a tall device.
-                .fillMaxSize()
-                .aspectRatio(frameAspect)
+    val finder: @Composable (Modifier) -> Unit = { finderModifier ->
+        BoxWithConstraints(
+            modifier = finderModifier.clipToBounds().background(Color.Black),
+            contentAlignment = Alignment.Center,
         ) {
-            Viewfinder(
-                shape = { currentShape },
-                onFound = { scanned -> if (found == null) found = scanned },
-                onDiagnostics = { latest -> diagnostics = latest },
-                onCamera = { bound -> camera = bound },
-                onUnavailable = { unavailable = it },
-                modifier = Modifier.fillMaxSize(),
-            )
-            GuideOverlay(shape = shape, modifier = Modifier.fillMaxSize())
-        }
+            // As wide as there is room for, and cut off above and below where the frame
+            // is taller than that leaves. The box to aim with is in the middle of the
+            // frame, so cutting both ends alike never moves it. On something very short
+            // the width gives way instead, before the box itself is cut.
+            val width = minOf(maxWidth, maxHeight * WIDEST_FRAME)
+            Box(modifier = Modifier.requiredSize(width, width / frameAspect)) {
+                Viewfinder(
+                    shape = { currentShape },
+                    onFound = { scanned -> if (found == null) found = scanned },
+                    onDiagnostics = { latest -> diagnostics = latest },
+                    onCamera = { bound -> camera = bound },
+                    onUnavailable = { unavailable = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                GuideOverlay(shape = shape, modifier = Modifier.fillMaxSize())
+            }
 
-        if (camera?.cameraInfo?.hasFlashUnit() == true) {
-            IconButton(
-                // The icon follows once the camera reports the change.
-                onClick = { camera?.cameraControl?.enableTorch(!torch) },
-                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-            ) {
-                Icon(
-                    if (torch) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
-                    contentDescription = if (torch) "Turn the light off" else "Turn the light on",
-                    tint = if (torch) Color.White else Color.White.copy(alpha = 0.5f),
+            if (showDiagnostics) {
+                DiagnosticsOverlay(
+                    diagnostics = diagnostics,
+                    // Clear of the row of buttons above it rather than underneath them.
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 12.dp, end = 12.dp, top = 64.dp),
                 )
             }
-        }
 
-        IconButton(
-            onClick = { showDiagnostics = !showDiagnostics },
-            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-        ) {
-            Icon(
-                Icons.Filled.BugReport,
-                contentDescription = if (showDiagnostics) {
+            FinderButton(
+                Icons.Outlined.BugReport,
+                if (showDiagnostics) {
                     "Hide what the camera is reading"
                 } else {
                     "Show what the camera is reading"
                 },
-                tint = if (showDiagnostics) Color.White else Color.White.copy(alpha = 0.5f),
+                on = showDiagnostics,
+                onClick = { showDiagnostics = !showDiagnostics },
+                modifier = Modifier.align(Alignment.TopStart),
             )
-        }
-
-        if (showDiagnostics) {
-            DiagnosticsOverlay(
-                diagnostics = diagnostics,
-                // Clear of the row of buttons above it rather than underneath them.
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 8.dp, end = 8.dp, top = 56.dp),
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(8.dp)
-                // Behind the white text, which a bright page would otherwise swallow.
-                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(24.dp))
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                DocumentShape.entries.forEachIndexed { index, entry ->
-                    SegmentedButton(
-                        selected = shape == entry,
-                        onClick = { shape = entry },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index,
-                            DocumentShape.entries.size,
-                        ),
-                        // Solid, where the default lets the camera's picture through. That
-                        // can be any colour, and the theme's text only suits its own.
-                        colors = SegmentedButtonDefaults.colors(
-                            inactiveContainerColor = MaterialTheme.colorScheme.surface,
-                        ),
-                    ) {
-                        Text(entry.label)
-                    }
-                }
+            if (camera?.cameraInfo?.hasFlashUnit() == true) {
+                FinderButton(
+                    if (torch) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
+                    if (torch) "Turn the light off" else "Turn the light on",
+                    on = torch,
+                    // The icon follows once the camera reports the change.
+                    onClick = { camera?.cameraControl?.enableTorch(!torch) },
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
             }
-            Text(
+        }
+    }
+
+    // Beside or below the picture rather than over it: what the camera sees can be any
+    // colour, and nothing written on top of it stays readable on all of them.
+    val controls: @Composable (Modifier) -> Unit = { controlsModifier ->
+        Column(
+            modifier = controlsModifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = PAGE, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Choice(
+                options = DocumentShape.entries,
+                selected = shape,
+                label = { it.label },
+                onSelect = { shape = it },
+            )
+            Note(
                 unavailable
                     ?: "Fill the box with the rows of letters and chevrons at the bottom of the " +
                         "document. Only text inside the box is read.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White,
-                textAlign = TextAlign.Center,
             )
-            TextButton(onClick = onCancel) {
-                Text("Type it in instead", color = Color.White)
+            QuietButton("Type it in instead", onCancel)
+        }
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        if (maxWidth > maxHeight) {
+            Row {
+                finder(Modifier.weight(1f).fillMaxHeight())
+                controls(Modifier.width(300.dp).fillMaxHeight())
+            }
+        } else {
+            // Large text makes the controls taller, but never at the picture's expense.
+            val most = maxHeight * 0.5f
+            Column {
+                finder(Modifier.weight(1f).fillMaxWidth())
+                controls(Modifier.fillMaxWidth().heightIn(max = most))
             }
         }
+    }
+}
+
+/** How many times wider than the space's height the camera's picture may be drawn. */
+private const val WIDEST_FRAME = 3f
+
+/** A button over the camera's picture, on a background of its own. */
+@Composable
+private fun FinderButton(
+    icon: ImageVector,
+    label: String,
+    on: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilledIconButton(
+        onClick = onClick,
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = if (on) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            contentColor = if (on) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+        ),
+        modifier = modifier.padding(8.dp).size(48.dp),
+    ) {
+        Icon(icon, contentDescription = label)
     }
 }
 
@@ -445,39 +473,30 @@ private fun CameraRefused(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    MessagePage(
+        title = if (refused) "No camera, no scanning" else "Allow the camera to scan the document",
+        icon = Icons.Outlined.PhotoCamera,
+        buttons = {
+            if (blocked) {
+                MainButton("Open settings", onOpenSettings)
+            } else if (refused) {
+                MainButton("Ask again", onRetry)
+            }
+            QuietButton("Type it in instead", onCancel)
+        },
+        modifier = modifier,
     ) {
-        Text(
-            if (refused) "No camera, no scanning" else "Allow the camera to scan the document",
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Text(
+        Note(
             "It is only used to read the rows of letters printed at the bottom of the document, " +
                 "so you do not have to type them. The camera's pictures are not stored or sent " +
                 "anywhere.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
         )
         if (blocked) {
-            Text(
+            Note(
                 "Android stops asking after you have refused twice. You can still allow the " +
                     "camera under this app's permissions in the system settings.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
             )
-            Button(onClick = onOpenSettings) { Text("Open settings") }
-        } else if (refused) {
-            Button(onClick = onRetry) { Text("Ask again") }
         }
-        TextButton(onClick = onCancel) { Text("Type it in instead") }
     }
 }
 
