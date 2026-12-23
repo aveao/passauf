@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -592,6 +593,26 @@ internal fun DetailRow(label: String, value: String?) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
+                )
+            }
+        }
+        return
+    }
+
+    // With the largest text a label no longer fits beside its value without breaking in
+    // the middle of a word.
+    if (LocalDensity.current.fontScale > 1.6f) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SelectionContainer {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontFamily = if (CODE.matches(value)) OcrB else null,
                 )
             }
         }
