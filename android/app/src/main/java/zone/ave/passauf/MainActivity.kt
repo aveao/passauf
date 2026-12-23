@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import zone.ave.passauf.ui.DecodedPictures
+import zone.ave.passauf.ui.DevMenuScreen
 import zone.ave.passauf.ui.FailureScreen
 import zone.ave.passauf.ui.FileScreen
 import zone.ave.passauf.ui.InputScreen
@@ -248,6 +249,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     // One step further aside, reached only from settings.
     var licences by rememberSaveable { mutableStateOf(false) }
     // Likewise, by tapping the version five times.
+    var devMenu by rememberSaveable { mutableStateOf(false) }
+    // And reached only from there.
     var terminal by rememberSaveable { mutableStateOf(false) }
     // The camera is a way of filling the form in, not a step of reading a document, so
     // it is not a ReadState either. Saved, because turning the phone to fit a document
@@ -286,6 +289,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                         when {
                             licences -> "Open-source licences"
                             terminal -> "Terminal Authentication"
+                            devMenu -> "Dev menu"
                             settings -> "Settings"
                             scanning -> "Scan with camera"
                             showingLog -> "Log"
@@ -305,6 +309,13 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                         }
                     } else if (terminal) {
                         IconButton(onClick = { terminal = false }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
+                    } else if (devMenu) {
+                        IconButton(onClick = { devMenu = false }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
@@ -398,6 +409,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
         BackHandler(enabled = settings) { settings = false }
         // Registered last, so it is asked first.
         BackHandler(enabled = licences) { licences = false }
+        BackHandler(enabled = devMenu) { devMenu = false }
         BackHandler(enabled = terminal) { terminal = false }
 
         val modifier = Modifier
@@ -422,6 +434,15 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             return@Scaffold
         }
 
+        if (devMenu) {
+            DevMenuScreen(
+                terminal = terminalFiles.holder,
+                onShowTerminal = { terminal = true },
+                modifier = modifier,
+            )
+            return@Scaffold
+        }
+
         if (settings) {
             SettingsScreen(
                 onShowLicences = { licences = true },
@@ -429,7 +450,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 onBlockScreenshotsChange = viewModel::setBlockScreenshots,
                 detailedLog = form.detailedLog,
                 onDetailedLogChange = { on -> viewModel.updateForm { it.copy(detailedLog = on) } },
-                onShowTerminal = { terminal = true },
+                onShowDevMenu = { devMenu = true },
                 modifier = modifier,
             )
             return@Scaffold

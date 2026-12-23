@@ -50,7 +50,7 @@ fun SettingsScreen(
     onBlockScreenshotsChange: (Boolean) -> Unit,
     detailedLog: Boolean,
     onDetailedLogChange: (Boolean) -> Unit,
-    onShowTerminal: () -> Unit,
+    onShowDevMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -102,7 +102,7 @@ fun SettingsScreen(
             "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().onFiveTaps(onShowTerminal),
+            modifier = Modifier.fillMaxWidth().onFiveTaps(onShowDevMenu),
             textAlign = TextAlign.Center,
         )
     }
