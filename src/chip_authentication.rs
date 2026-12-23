@@ -326,8 +326,9 @@ pub fn run(
 
     // Nothing so far depended on the chip's private key. An answer with a MAC under the
     // new keys does, and a 9000 is only believed when it has one.
+    // DG14 is the one file certain to be there, since the key came out of it.
     let mut select = iso7816::apdu_select_file_by_ef(
-        types::DATA_GROUPS[types::DataGroupEnum::EFCom as usize].file_id,
+        types::DATA_GROUPS[types::DataGroupEnum::EFDg14 as usize].file_id,
     );
     match select.secure_exchange(smartcard, false, Some(&mut new_sm)) {
         Ok((_, status)) if status == iso7816::StatusCode::Ok as u16 => {}

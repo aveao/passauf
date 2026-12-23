@@ -217,7 +217,7 @@ impl fmt::Display for SessionError {
             }
             SessionError::NoFileList => write!(
                 f,
-                "Could not read EF.COM, so there is no list of the document's data groups."
+                "Could not read EF.COM or EF.SOD, so there is no list of the document's data groups."
             ),
             SessionError::CardLost => write!(
                 f,
@@ -801,8 +801,8 @@ where
         Some(&mut sm),
     )?;
     let ef_com = match ef_com_read.parsed {
-        Some(ParsedDataGroup::EFCom(ref ef_com)) => ef_com.clone(),
-        _ => return Err(SessionError::NoFileList),
+        Some(ParsedDataGroup::EFCom(ref ef_com)) => Some(ef_com.clone()),
+        _ => None,
     };
     files.push(ef_com_read);
 
@@ -837,11 +837,26 @@ where
         mark_files_read_before_the_security_object(&mut files);
     }
 
+    // What the read loop below goes by: EF.COM, or without it the data groups EF.SOD has
+    // hashes for, which is the same list for any document that agrees with itself.
+    let listed_tags = match (&ef_com, &security_object) {
+        (Some(ef_com), _) => ef_com.data_group_tag_list.clone(),
+        (None, Some(security_object)) => {
+            let warning = "EF.COM, the document's list of its data groups, could not be read, so \
+                           the list in EF.SOD was used instead."
+                .to_string();
+            warn!("{}", warning);
+            warnings.push(warning);
+            data_group_tags(security_object)
+        }
+        (None, None) => return Err(SessionError::NoFileList),
+    };
+
     // EF.SOD covers the data groups but not EF.COM, so the two can disagree
     // about which are present. Saying so is worthwhile: EF.COM is what the read
     // loop below trusts.
-    if let Some(ref security_object) = security_object {
-        integrity.missing_from_ef_com = data_groups_missing_from_ef_com(&ef_com, security_object);
+    if let (Some(ef_com), Some(security_object)) = (&ef_com, &security_object) {
+        integrity.missing_from_ef_com = data_groups_missing_from_ef_com(ef_com, security_object);
         warn_missing_from_ef_com(
             &integrity.missing_from_ef_com,
             ", so it will not be read",
@@ -849,14 +864,14 @@ where
         );
     }
 
-    // Read everything under the LDS1 applet that EF.COM says is there.
+    // Read everything under the LDS1 applet that the document says is there.
     for dg_info in types::DATA_GROUPS.iter() {
         if dg_info.name == "EF.COM"
             || dg_info.name == "EF.SOD"
             || !dg_info.in_lds1
             || dg_info.pace_only
             || (dg_info.is_binary && !options.read_binary_files)
-            || !ef_com.data_group_tag_list.contains(&dg_info.tag)
+            || !listed_tags.contains(&dg_info.tag)
         {
             continue;
         }
@@ -944,7 +959,7 @@ where
     let mut active_authentication = ActiveAuthentication::NotAttempted;
     #[cfg(feature = "pace")]
     {
-        // There whenever EF.COM lists it, whether or not reading it worked.
+        // There whenever the document lists it, whether or not reading it worked.
         let listed = |name: &str| files.iter().any(|file| file.name == name);
         let mut session_up = true;
         if chip_authentication == ChipAuthentication::NotAttempted && listed("EF.DG14") {
@@ -1707,6 +1722,21 @@ fn mark_files_read_before_the_security_object(files: &mut [FileRead]) {
             file.hash = HashCheck::NotCovered;
         }
     }
+}
+
+/// The tags of the data groups EF.SOD has hashes for, as EF.COM would list them.
+fn data_group_tags(security_object: &types::EFSOD) -> Vec<u8> {
+    return types::DATA_GROUPS
+        .iter()
+        .filter(|dg_info| dg_info.in_lds1 && dg_info.dg_num > 0)
+        .filter(|dg_info| {
+            security_object
+                .data_group_hashes
+                .iter()
+                .any(|hash| hash.data_group_number == u64::from(dg_info.dg_num))
+        })
+        .map(|dg_info| dg_info.tag)
+        .collect();
 }
 
 /// Report where EF.COM's file list and EF.SOD's hash list disagree.
@@ -2608,7 +2638,12 @@ mod chip_check_tests {
 
     fn read(document: Document) -> (DocumentRead, std::rc::Rc<std::cell::RefCell<Document>>) {
         let (mut card, document) = document.present();
-        let options = ReadOptions {
+        let read = read_document(&mut card, &options(), &mut |_| {}).unwrap();
+        return (read, document);
+    }
+
+    fn options() -> ReadOptions {
+        return ReadOptions {
             access_key: AccessKey::Mrz {
                 document_number: DOCUMENT_NUMBER.to_string(),
                 date_of_birth: DATE_OF_BIRTH.to_string(),
@@ -2616,8 +2651,6 @@ mod chip_check_tests {
             },
             ..Default::default()
         };
-        let read = read_document(&mut card, &options, &mut |_| {}).unwrap();
-        return (read, document);
     }
 
     /// A document with a key on BrainpoolP256r1 and one ChipAuthenticationInfo.
@@ -2653,6 +2686,33 @@ mod chip_check_tests {
             assert_eq!(read.chip_authentication, passed(), "cipher {}", cipher_arc);
             assert!(read.warnings.iter().all(|w| !w.contains("Chip Auth")));
         }
+    }
+
+    /// EF.SOD lists the same data groups, so a document without a usable EF.COM still
+    /// reads, checks and all.
+    #[test]
+    fn reads_a_document_without_ef_com() {
+        for ef_com in [None, Some(vec![0x04, 0x01, 0x00])] {
+            let mut document = genuine(AES_128, None);
+            document.files.remove(&0x011E);
+            document.files.extend(ef_com.map(|data| (0x011E, data)));
+            let (read, _) = read(document);
+            assert!(read.file("EF.DG14").unwrap().present());
+            assert_eq!(read.integrity.checked, vec![14]);
+            assert!(read.integrity.missing_from_ef_com.is_empty());
+            assert_eq!(read.chip_authentication, passed());
+            assert!(read.warnings.iter().any(|w| w.starts_with("EF.COM, the")));
+        }
+    }
+
+    #[test]
+    fn a_document_with_no_list_at_all_is_an_error() {
+        let mut document = genuine(AES_128, None);
+        document.files.remove(&0x011E);
+        document.files.remove(&0x011D);
+        let (mut card, _) = document.present();
+        let result = read_document(&mut card, &options(), &mut |_| {});
+        assert!(matches!(result, Err(SessionError::NoFileList)));
     }
 
     /// DH, however the group is given, with either sequence of commands. The 2048-bit keys
