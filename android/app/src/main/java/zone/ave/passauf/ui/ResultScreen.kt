@@ -51,10 +51,10 @@ import zone.ave.passauf.Exporting
 import zone.ave.passauf.PendingExport
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -205,7 +205,7 @@ fun ResultScreen(
         }
 
         if (report.cryptography.isNotEmpty()) {
-            item { CryptographyCard(report.cryptography) }
+            item(key = "cryptography") { CryptographyCard(report.cryptography) }
         }
 
         if (report.files.isNotEmpty()) {
@@ -221,7 +221,7 @@ fun ResultScreen(
             }
         }
 
-        item { LogCard(report.log) }
+        item(key = "log") { LogCard(report.log) }
 
         // A read that wrote nothing has nothing to report here. The card still appears
         // once files have been deleted, because that is worth confirming.
@@ -891,7 +891,7 @@ private fun StorageCard(filesOnDisk: Boolean, fileCount: Int, onDiscard: () -> U
 private fun CryptographyCard(entries: List<CryptographyEntry>) {
     // Closed to begin with, like the files: it is reference material, and open it
     // pushes the files themselves well down the screen.
-    var open by remember(entries) { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
 
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -951,15 +951,16 @@ private fun FileCard(
     onExport: (PendingExport) -> Unit,
 ) {
     val context = LocalContext.current
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
-    val isOpen = expanded[file.name] == true
+    // Saved, because the list throws away whatever scrolls off it, and a file someone
+    // opened should still be open when they come back to it.
+    var isOpen by rememberSaveable { mutableStateOf(false) }
 
     Card {
         Column(Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded[file.name] = !isOpen },
+                    .clickable { isOpen = !isOpen },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 HashIcon(file.hashStatus)
@@ -1149,7 +1150,7 @@ private fun hashStatusText(file: FileReport): String? = when (file.hashStatus) {
 
 @Composable
 private fun LogCard(log: List<String>) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     if (log.isEmpty()) {
         return
     }
