@@ -725,8 +725,9 @@ private fun ActiveAuthenticationRow(active: ActiveAuthenticationReport?) {
             icon = Icons.Default.CheckCircle,
             tint = StatusColors.good,
             title = "Active Authentication passed" + (active.key?.let { " with $it" } ?: ""),
-            detail = "The chip signed a random challenge with the private key for the key in " +
-                "DG15, so it is not a straight copy of another chip's files. As with Chip " +
+            detail = "The chip signed a random challenge" +
+                (active.hash?.let { ", hashed with $it," } ?: "") +
+                " with the private key for the key in DG15, so it is not a straight copy of another chip's files. As with Chip " +
                 "Authentication, nothing checks that key was issued.",
         )
         "failed" -> CheckRow(
@@ -1305,7 +1306,7 @@ private fun accessSummary(report: DocumentReport): String {
     return listOfNotNull(authentication.method, authentication.algorithm).joinToString(" · ")
 }
 
-/** Whether Chip Authentication ran, and over what, in one line. */
+/** How Chip Authentication went, in a word or two. The checks card has the rest. */
 private fun chipAuthenticationSummary(report: DocumentReport): String {
     // A saved read holds the files, not the session, so there is no result to show.
     if (report.authentication == null) {
@@ -1319,27 +1320,23 @@ private fun chipAuthenticationSummary(report: DocumentReport): String {
         else -> ""
     }
     return when (chip.status) {
-        "passed" -> listOfNotNull(
-            "Passed$method",
-            chip.curve,
-            chip.source?.let { "key from $it" },
-        ).joinToString(" · ")
-        "failed" -> "Failed$method — the chip did not prove it holds a published key"
+        "passed" -> "Passed$method"
+        "failed" -> "Failed$method"
         "noKeyAvailable" -> "Ran$method, but there was no usable key to check"
         "incomplete" -> "Could not be completed$method"
         else -> if (chip.offered) "CAM offered, but not used" else "Not offered by this document"
     }
 }
 
-/** Whether the chip signed a challenge, and with what, in one line. */
+/** How Active Authentication went, likewise. */
 private fun activeAuthenticationSummary(report: DocumentReport): String {
     if (report.authentication == null) {
         return "Not kept in a saved read"
     }
     val active = report.activeAuthentication ?: return "Not attempted"
     return when (active.status) {
-        "passed" -> listOfNotNull("Passed", active.key, active.hash).joinToString(" · ")
-        "failed" -> "Failed — the signature is not from the key in DG15"
+        "passed" -> "Passed"
+        "failed" -> "Failed"
         "incomplete" -> "Could not be completed"
         else -> "Not offered by this document"
     }
