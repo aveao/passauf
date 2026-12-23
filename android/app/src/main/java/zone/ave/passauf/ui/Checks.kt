@@ -383,7 +383,7 @@ private fun signInCheck(report: DocumentReport): Check? {
     return Check(
         Topic.SignIn,
         Outcome.Passed,
-        "Signed in with ${authentication.method}",
+        "Authenticated with ${authentication.method}",
         when {
             algorithm != null -> algorithm
             authentication.paceOffered -> "PACE is offered, but could not be used"
