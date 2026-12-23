@@ -774,6 +774,7 @@ pub fn unwrap_secure_response(
     sm.bump_ssc();
     debug!("post-bump ssc: {:02x?}", sm.ssc());
 
+    sm.refused_in_the_clear = body.is_empty();
     if body.is_empty() {
         if status == StatusCode::Ok as u16 || status >> 8 == 0x61 {
             return Err(SmError::MissingMac);

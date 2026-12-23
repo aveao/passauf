@@ -140,6 +140,8 @@ pub struct SecureMessaging {
     ks_mac: Vec<u8>,
     /// Send sequence counter, one block wide, big-endian.
     ssc: Vec<u8>,
+    /// Whether the last answer was a refusal sent in the clear.
+    pub(crate) refused_in_the_clear: bool,
 }
 
 impl SecureMessaging {
@@ -154,6 +156,7 @@ impl SecureMessaging {
             ks_enc,
             ks_mac,
             ssc: vec![0u8; algorithm.block_size()],
+            refused_in_the_clear: false,
         };
     }
 
@@ -167,6 +170,7 @@ impl SecureMessaging {
             ks_enc,
             ks_mac,
             ssc: ssc.to_be_bytes().to_vec(),
+            refused_in_the_clear: false,
         };
     }
 

@@ -996,7 +996,7 @@ where
     {
         // There whenever the document lists it, whether or not reading it worked.
         let listed = |name: &str| files.iter().any(|file| file.name == name);
-        let mut session_up = true;
+        let mut session = SessionAfter::Up;
         if chip_authentication == ChipAuthentication::NotAttempted && listed("EF.DG14") {
             progress(Progress::CheckingChip);
             let mapping_offered = parsed_card_access.as_ref().is_some_and(|card_access| {
@@ -1004,7 +1004,7 @@ where
                     pace_info.algorithm.mapping == crate::pace::oids::Mapping::ChipAuthentication
                 })
             });
-            (chip_authentication, session_up) =
+            (chip_authentication, session) =
                 run_chip_authentication(smartcard, &mut sm, &files, mapping_offered, &mut warnings);
         }
         // Whatever the other established: it is another key and another protocol. It goes
@@ -1013,7 +1013,7 @@ where
         if listed("EF.DG15") {
             progress(Progress::CheckingChip);
             active_authentication =
-                run_active_authentication(smartcard, &mut sm, session_up, &files, &mut warnings);
+                run_active_authentication(smartcard, &mut sm, session, &files, &mut warnings);
         }
     }
 
@@ -1447,10 +1447,21 @@ fn not_vouched_for(name: &str, hash: &HashCheck) -> String {
     };
 }
 
+/// What Chip Authentication left of the session it ran over.
+#[cfg(feature = "pace")]
+#[derive(Clone, Copy, PartialEq)]
+enum SessionAfter {
+    Up,
+    /// The chip may have ended it. ICAO 9303 p11 section 9.8.5 has it do so when it answers
+    /// in the clear, but some chips refuse that way and carry on.
+    Doubtful,
+    Ended,
+}
+
 /// Run Chip Authentication on its own, with the key in DG14.
 ///
 /// Never an error: by now the document has been read, and what goes wrong here takes
-/// nothing away from that. Also returns whether the session is still up afterwards.
+/// nothing away from that. Also returns what became of the session.
 #[cfg(feature = "pace")]
 fn run_chip_authentication<S>(
     smartcard: &mut Box<S>,
@@ -1458,7 +1469,7 @@ fn run_chip_authentication<S>(
     files: &[FileRead],
     mapping_offered: bool,
     warnings: &mut Vec<String>,
-) -> (ChipAuthentication, bool)
+) -> (ChipAuthentication, SessionAfter)
 where
     S: Smartcard + ?Sized,
 {
@@ -1481,16 +1492,16 @@ where
              supports was not run."
                 .to_string(),
         );
-        return (ChipAuthentication::Incomplete, true);
+        return (ChipAuthentication::Incomplete, SessionAfter::Up);
     };
     let variant = match chip_authentication::offer(&dg14.security_infos, mapping_offered) {
-        Offer::None => return (ChipAuthentication::NotAttempted, true),
+        Offer::None => return (ChipAuthentication::NotAttempted, SessionAfter::Up),
         Offer::Unsupported(reason) => {
             warn_that(format!(
                 "The document supports Chip Authentication, but {}, so it was not run.",
                 reason
             ));
-            return (ChipAuthentication::Incomplete, true);
+            return (ChipAuthentication::Incomplete, SessionAfter::Up);
         }
         Offer::Usable(variant) => variant,
     };
@@ -1501,7 +1512,7 @@ where
              checked.",
             not_vouched_for("DG14", hash)
         ));
-        return (ChipAuthentication::Incomplete, true);
+        return (ChipAuthentication::Incomplete, SessionAfter::Up);
     }
 
     info!("<d>Starting Chip Authentication</>");
@@ -1521,7 +1532,7 @@ where
                 source: "DG14".to_string(),
                 curve: variant.group.to_string(),
             };
-            return (passed, true);
+            return (passed, SessionAfter::Up);
         }
         Err(Failure::NotProven(reason)) => {
             warn_that(format!(
@@ -1531,7 +1542,7 @@ where
             let failed = ChipAuthentication::Failed {
                 method: ChipAuthenticationMethod::Standalone,
             };
-            return (failed, false);
+            return (failed, SessionAfter::Ended);
         }
         Err(Failure::Refused(status)) => {
             warn_that(format!(
@@ -1541,7 +1552,12 @@ where
                 status,
                 iso7816::status_text(status)
             ));
-            return (ChipAuthentication::Incomplete, true);
+            let session = if sm.refused_in_the_clear {
+                SessionAfter::Doubtful
+            } else {
+                SessionAfter::Up
+            };
+            return (ChipAuthentication::Incomplete, session);
         }
         Err(Failure::Interrupted(error)) => {
             let mut warning = format!(
@@ -1554,7 +1570,7 @@ where
                 );
             }
             warn_that(warning);
-            return (ChipAuthentication::Incomplete, false);
+            return (ChipAuthentication::Incomplete, SessionAfter::Ended);
         }
     }
 }
@@ -1566,7 +1582,7 @@ where
 fn run_active_authentication<S>(
     smartcard: &mut Box<S>,
     sm: &mut SecureMessaging,
-    session_up: bool,
+    session: SessionAfter,
     files: &[FileRead],
     warnings: &mut Vec<String>,
 ) -> ActiveAuthentication
@@ -1608,7 +1624,7 @@ where
             not_vouched_for("DG15", hash)
         ));
     }
-    if !session_up {
+    if session == SessionAfter::Ended {
         return incomplete(
             "Active Authentication was not run, because the session with the document ended \
              during Chip Authentication."
@@ -1641,6 +1657,16 @@ where
             warn!("{}", warning);
             warnings.push(warning);
             return ActiveAuthentication::Failed;
+        }
+        // The refusal may only mean that there was no session left to ask over, so it says
+        // nothing about the chip.
+        Err(Failure::Refused(status)) if session == SessionAfter::Doubtful => {
+            return incomplete(format!(
+                "Active Authentication could not be run ({:04X}, {}). The session with the \
+                 document had probably ended when the chip refused Chip Authentication.",
+                status,
+                iso7816::status_text(status)
+            ))
         }
         Err(Failure::Refused(status)) => {
             return incomplete(format!(
@@ -2931,6 +2957,29 @@ mod chip_check_tests {
             assert_eq!(read.chip_authentication, ChipAuthentication::Incomplete);
             assert!(read.warnings.iter().any(|w| w.contains(reason)));
             assert_eq!(read.integrity.checked, vec![14]);
+        }
+    }
+
+    /// A chip that ends the session over Chip Authentication has not refused to sign, and
+    /// one that only refuses in the clear can still do so.
+    #[test]
+    fn a_session_lost_to_chip_authentication_is_not_a_refusal_to_sign() {
+        use crate::active_authentication::tests::ec_chip;
+        for keeps_session in [false, true] {
+            let (dg15, signer) = ec_chip();
+            let mut document = with_dg15(genuine(AES_128, None), dg15);
+            document.signer = Some(signer);
+            document.refuses_in_the_clear = Some((0x22, keeps_session));
+            let (read, _) = read(document);
+            assert_eq!(read.chip_authentication, ChipAuthentication::Incomplete);
+            let passed = matches!(
+                read.active_authentication,
+                ActiveAuthentication::Passed { .. }
+            );
+            assert_eq!(passed, keeps_session, "{:?}", read.warnings);
+            let said = |text: &str| read.warnings.iter().any(|w| w.contains(text));
+            assert!(!said("refused to sign"));
+            assert_eq!(said("had probably ended"), !keeps_session);
         }
     }
 

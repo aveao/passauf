@@ -47,12 +47,16 @@ pub struct Document {
     pub signer: Option<Box<dyn Fn(&[u8]) -> Vec<u8>>>,
     /// Stop answering, as a document taken away does, once this instruction arrives.
     pub vanishes_at: Option<u8>,
+    /// Answer this instruction with an unprotected refusal, and whether the session is
+    /// still there afterwards.
+    pub refuses_in_the_clear: Option<(u8, bool)>,
     /// Every command received, as its header and its data in the clear.
     pub received: Vec<(Vec<u8>, Vec<u8>)>,
     selected: Option<u16>,
     sm: Option<SecureMessaging>,
     chosen_cipher: Option<SmAlgorithm>,
     gone: bool,
+    session_ended: bool,
 }
 
 /// A key pair on a curve's own generator.
@@ -271,6 +275,9 @@ impl Document {
             return Some([answer, status.to_be_bytes().to_vec()].concat());
         }
 
+        if self.session_ended {
+            return Some(vec![0x69, 0x88]);
+        }
         // Taken out for the exchange, so a switch of keys part way through it is seen.
         let mut sm = self.sm.take()?;
         sm.bump_ssc();
@@ -297,6 +304,14 @@ impl Document {
         if sm.mac(&sm.pad(&covered)) != mac {
             // Section 9.8.5: an SM error is answered in the clear, and ends the session.
             return Some(vec![0x69, 0x88]);
+        }
+        if let Some((instruction, keeps_session)) = self.refuses_in_the_clear {
+            if header[1] == instruction {
+                sm.bump_ssc();
+                self.sm = Some(sm);
+                self.session_ended = !keeps_session;
+                return Some(vec![0x69, 0x88]);
+            }
         }
         let command = cryptogram
             .map(|cryptogram| padding_method_2_unpad(&sm.decrypt(&cryptogram).unwrap()))
