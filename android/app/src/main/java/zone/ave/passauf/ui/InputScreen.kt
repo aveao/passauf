@@ -126,7 +126,9 @@ fun InputScreen(
                     onClick = { onChange { it.copy(kind = kind) } },
                     shape = SegmentedButtonDefaults.itemShape(index, KeyKind.entries.size),
                 ) {
-                    Text(if (kind == KeyKind.MRZ) "Document number" else "CAN")
+                    // Short enough to stay on one line with large text, where a second
+                    // one makes this half of the switch taller than the other.
+                    Text(if (kind == KeyKind.MRZ) "MRZ" else "CAN")
                 }
             }
         }
@@ -235,7 +237,7 @@ private fun CanField(form: AccessForm, onChange: ((AccessForm) -> AccessForm) ->
             Text(
                 "Usually six digits. On the identity page, on the back of a card, or " +
                     "sometimes on the page after. It only works on documents that offer " +
-                    "PACE; for an older one, use the document number instead."
+                    "PACE; for an older one, use the MRZ details instead."
             )
         },
         singleLine = true,
