@@ -259,7 +259,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                             licences -> "Open-source licences"
                             settings -> "Settings"
                             scanning -> "Scan with camera"
-                            else -> "passauf"
+                            else -> title(state)
                         },
                     )
                 },
@@ -393,6 +393,14 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             )
         }
     }
+}
+
+/** What the bar calls the step the app is on. */
+private fun title(state: ReadState): String = when (state) {
+    is ReadState.Editing -> "passauf"
+    is ReadState.WaitingForTag -> "Read chip"
+    is ReadState.Reading -> if (state.stage == "opening") "Saved read" else "Reading"
+    is ReadState.Finished -> if (state.imported) "Saved read" else "Result"
 }
 
 @Composable
