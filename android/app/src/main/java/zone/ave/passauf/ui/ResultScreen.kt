@@ -138,8 +138,13 @@ fun ResultScreen(
         }
 
         report.document?.let { document ->
-            if (document.personalDetails.isNotEmpty()) {
-                item { DetailsCard("Additional personal details", document.personalDetails) }
+            // DG11's name is what the document is headed with, so not again here. The
+            // file's own rows further down still have it.
+            val personal = document.personalDetails.filterNot {
+                it.label == "Full name" && document.heading.startsWith(it.value)
+            }
+            if (personal.isNotEmpty()) {
+                item { DetailsCard("Additional personal details", personal) }
             }
             if (document.documentDetails.isNotEmpty()) {
                 item { DetailsCard("Additional document details", document.documentDetails) }
@@ -389,12 +394,10 @@ private fun IdentityCard(
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
 
-            // Only when the name above came out of DG11, in which case the zone's copy
-            // of it is worth having too: it is truncated to fit and transliterated into
-            // A-Z, and whether the two agree is the sort of thing someone reading a
-            // document against its chip is here to find out. Without a DG11 name the
-            // heading already is the zone's, and this would be the same string twice.
-            if (document.fullName != null) {
+            // Only when it says something the name above does not. That one comes from
+            // DG11 where there is one, and the zone's copy is truncated to fit and
+            // transliterated into A-Z, so where the two part ways is worth seeing.
+            if (!document.mrzName.equals(document.heading, ignoreCase = true)) {
                 DetailRow("MRZ full name", document.mrzName)
             }
             DetailRow("Nationality", document.nationality)
