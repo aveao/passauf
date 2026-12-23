@@ -52,7 +52,10 @@ impl types::EFDir {
     pub fn fancy_print(&self, data_group: &types::DataGroup) {
         dg_helpers::print_section_intro(data_group);
         for application in self.applications.iter() {
-            dg_helpers::print_string_element(&application.describe(), &application.identifier_hex());
+            dg_helpers::print_string_element(
+                &application.describe(),
+                &application.identifier_hex(),
+            );
         }
         simplelog::info!("");
     }
@@ -109,7 +112,9 @@ mod tests {
     #[test]
     fn names_the_applications() {
         let data = [
-            &[0x61, 0x09, 0x4F, 0x07, 0xA0, 0x00, 0x00, 0x02, 0x47, 0x10, 0x01][..],
+            &[
+                0x61, 0x09, 0x4F, 0x07, 0xA0, 0x00, 0x00, 0x02, 0x47, 0x10, 0x01,
+            ][..],
             // One nobody here knows, which says what it is.
             &[
                 0x61, 0x09, 0x4F, 0x02, 0xF0, 0x01, 0x50, 0x03, b'B', b'u', b's',

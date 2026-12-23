@@ -1552,7 +1552,7 @@ mod tests {
             let file = [whole.clone(), trailing].concat();
             for end_status in [[0x62, 0x82], [0x6B, 0x00], [0x67, 0x00]] {
                 let file = file.clone();
-                let mut card = card(move |apdu| {
+                let mut card = fake_card(move |apdu: &[u8]| {
                     if apdu[1] == 0xA4 {
                         return Some(vec![0x90, 0x00]);
                     }
@@ -1568,7 +1568,10 @@ mod tests {
                         _ => end_status.to_vec(),
                     });
                 });
-                assert_eq!(select_and_read_file(&mut card, dir, None), Ok(Some(whole.clone())));
+                assert_eq!(
+                    select_and_read_file(&mut card, dir, None),
+                    Ok(Some(whole.clone()))
+                );
             }
         }
     }

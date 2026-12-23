@@ -22,7 +22,7 @@ the screens.
   it will not work on a BAC-only document. The app only ever tries the details you
   give it, once per read.
 - **Read.** EF.CardAccess, EF.CardSecurity, EF.COM, EF.SOD, and every data group
-  EF.COM lists. The image data groups are large and slow to read, so there is a
+  EF.COM lists, or EF.SOD if EF.COM cannot be read. The image data groups are large and slow to read, so there is a
   switch for leaving them out.
 - **Check.** See [what is and is not checked](#what-is-and-is-not-checked) below.
 - **Save.** The result screen saves all the files as one zip, or a single file,
@@ -193,8 +193,10 @@ What is **not** checked:
   p11 sections 4.4.3.5.2 and 6.2.2 require Passive Authentication alongside Chip
   Authentication, so until it exists a pass there cannot show the chip is genuine
   either.
-- **Terminal Authentication**. Without it the EAC-protected data groups,
-  fingerprints (DG3) and iris (DG4), cannot be read at all.
+- **Terminal Authentication**. Without it a document that protects its
+  fingerprints (DG3) and irises (DG4) with Extended Access Control will not hand
+  them over. The app reads them if a document does not ask for it, but cannot
+  display fingerprints compressed with WSQ.
 
 ## Privacy
 

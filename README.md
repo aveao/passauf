@@ -77,7 +77,7 @@ Accessing an eMRTD works like so:
 - Assuming authentication succeeds, we establish secure communication and read the rest of the files we can access.
     - After the authentication stage, all communications are encrypted.
     - We parse a large number of documents, which come in variety of shapes but are generally stored in BER-TLV structures.
-        - As an extreme example of "variety of shapes": Reading the picture requires additionally implementing two other standards, ISO/IEC 19794-5 and ISO/IEC 39794, as they're used as the biometric container.
+        - As an extreme example of "variety of shapes": Reading the picture requires additionally implementing two other standards, ISO/IEC 19794-5 and its successor ISO/IEC 39794-5, as they're used as the biometric container. Fingerprints and irises have their own parts of both (4 and 6).
         - These parsed files are then displayed for the user to peruse.
     - We also dump the read files to a file if the user requests it.
         - Here, some files (like those containing biometrics) have custom dumpers, as having a raw jpeg you pull out of your passport has some cool factor to it.
@@ -172,13 +172,13 @@ RSA (ISO/IEC 9796-2 scheme 1, with SHA-1 or SHA-2) and ECDSA on the curves liste
 
 - Explicit (non-standardized) domain parameters carried in a `PACEDomainParameterInfo`. Documents that use these are rejected with an explanation rather than guessed at.
 - The trust half of Passive Authentication: verifying `EF.SOD`'s signature and building a certificate path to a Country Signing CA. See below for what *is* done.
-- Terminal Authentication, and with it the `0x7F4C` Certificate Holder Authorization Template in MSE:Set AT. This is what would be needed to read EAC-protected data groups such as DG3 (fingerprints).
+- Terminal Authentication, and with it the `0x7F4C` Certificate Holder Authorization Template in MSE:Set AT. This is what would be needed to read EAC-protected data groups such as DG3 (fingerprints) and DG4 (irises). Both are parsed when a document hands them over without it. Fingerprints are usually compressed with WSQ, which passauf saves but does not decode.
 
 ### Data group hashes (half of Passive Authentication)
 
 `EF.SOD`, the Document Security Object, records a hash of every data group and is signed by the issuing country. passauf reads it, parses the `LDSSecurityObject` out of its CMS eContent, and checks each data group it read against the hash recorded for it. The hash algorithm is taken from the document rather than assumed; one we cannot compute is refused rather than guessed at.
 
-It also reports data groups that `EF.SOD` covers but `EF.COM` omits. `EF.COM` is the file list the read loop follows, and it is *not* covered by `EF.SOD`'s signature — so an entry removed from it cannot be detected by that signature, and is worth flagging.
+It also reports data groups that `EF.SOD` covers but `EF.COM` omits. `EF.COM` is the file list the read loop follows (or, if it cannot be read, the list in `EF.SOD`), and it is *not* covered by `EF.SOD`'s signature — so an entry removed from it cannot be detected by that signature, and is worth flagging.
 
 **This is only half of Passive Authentication.** `EF.SOD`'s own signature is not verified and no certificate path is built, so what a pass shows is that the data groups match what `EF.SOD` says they should be — internal consistency. It does not show that `EF.SOD` came from a real issuing authority: anyone able to re-sign the whole document produces a set that agrees with itself perfectly.
 
