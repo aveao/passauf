@@ -48,6 +48,7 @@ import zone.ave.passauf.Exporting
 import zone.ave.passauf.PendingExport
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -80,6 +81,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Locale
 
 private val LOCAL_DATE: DateTimeFormatter =
     DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
@@ -156,15 +158,8 @@ fun ResultScreen(
         }
 
         if (report.files.isNotEmpty()) {
-            item {
-                Text(
-                    "Files",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-            items(report.files.filter { it.present }, key = { it.name }) { file ->
-                FileCard(file, filesOnDisk, onExport)
+            item(key = "files") {
+                FilesCard(report.files.filter { it.present }, filesOnDisk, onExport)
             }
         }
 
@@ -934,8 +929,35 @@ private fun DetailsCard(title: String, details: List<Detail>) {
     }
 }
 
+/**
+ * Every file that was read, a row each, opening to what it says.
+ *
+ * One card rather than a card per file: there can be a dozen and more, and most people
+ * scroll past them.
+ */
 @Composable
-private fun FileCard(
+private fun FilesCard(
+    files: List<FileReport>,
+    filesOnDisk: Boolean,
+    onExport: (PendingExport) -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp)) {
+            Text("Files", style = MaterialTheme.typography.titleMedium)
+            files.forEachIndexed { index, file ->
+                key(file.name) {
+                    if (index > 0) {
+                        HorizontalDivider()
+                    }
+                    FileRow(file, filesOnDisk, onExport)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileRow(
     file: FileReport,
     filesOnDisk: Boolean,
     onExport: (PendingExport) -> Unit,
@@ -944,85 +966,89 @@ private fun FileCard(
     // opened should still be open when they come back to it.
     var isOpen by rememberSaveable { mutableStateOf(false) }
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { isOpen = !isOpen },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HashIcon(file.hashStatus)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(file.name, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "${file.description} · ${file.size} bytes · ${file.fileId}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    if (isOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (isOpen) "Collapse" else "Expand",
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { isOpen = !isOpen }
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HashIcon(file.hashStatus)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(file.name, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "${file.description} · ${sizeInWords(file.size)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Icon(
+                if (isOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (isOpen) "Collapse" else "Expand",
+            )
+        }
 
-            if (!isOpen) {
-                return@Column
-            }
+        if (!isOpen) {
+            return@Column
+        }
 
-            hashStatusText(file)?.let { status ->
-                Spacer(Modifier.height(12.dp))
-                SelectionContainer { Text(status, style = MaterialTheme.typography.bodySmall) }
-            }
+        hashStatusText(file)?.let { status ->
+            Spacer(Modifier.height(12.dp))
+            SelectionContainer { Text(status, style = MaterialTheme.typography.bodySmall) }
+        }
 
-            val dumped = if (!filesOnDisk) {
+        val dumped = if (!filesOnDisk) {
+            emptyList()
+        } else {
+            file.dumped.map(::File).filter { it.exists() }
+        }
+
+        // Which of the dumped files are pictures is the library's call,
+        // not something to infer from a file extension here: a face image
+        // whose format the document failed to name is dumped as
+        // .image_bin, and guessing by extension hid it.
+        val images = remember(file, filesOnDisk) {
+            if (!filesOnDisk) {
                 emptyList()
             } else {
-                file.dumped.map(::File).filter { it.exists() }
+                file.images.map(::File).filter { it.exists() }
             }
+        }
+        if (images.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            ImageStrip(images, onExport)
+        }
 
-            // Which of the dumped files are pictures is the library's call,
-            // not something to infer from a file extension here: a face image
-            // whose format the document failed to name is dumped as
-            // .image_bin, and guessing by extension hid it.
-            val images = remember(file, filesOnDisk) {
-                if (!filesOnDisk) {
-                    emptyList()
-                } else {
-                    file.images.map(::File).filter { it.exists() }
-                }
-            }
-            if (images.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                ImageStrip(images, onExport)
-            }
+        Spacer(Modifier.height(8.dp))
+        DetailRow("File ID", file.fileId, monospaceValue = true)
+        file.details.forEach { DetailRow(it.label, it.value, monospaceValue = true) }
 
-            if (file.details.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                file.details.forEach { DetailRow(it.label, it.value, monospaceValue = true) }
-            }
-
-            if (dumped.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                dumped.forEach { saved ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClickLabel = "Save") { onExport(PendingExport.One(saved)) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = null)
-                        Spacer(Modifier.width(12.dp))
-                        Text(saved.name, style = MaterialTheme.typography.bodySmall)
-                    }
+        if (dumped.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            dumped.forEach { saved ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClickLabel = "Save") { onExport(PendingExport.One(saved)) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null)
+                    Spacer(Modifier.width(12.dp))
+                    Text(saved.name, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
+        // Clear of the line under it.
+        Spacer(Modifier.height(12.dp))
     }
 }
+
+/** A size to read at a glance, in the units a phone's file manager uses. */
+internal fun sizeInWords(bytes: Int, locale: Locale = Locale.getDefault()): String =
+    if (bytes < 1000) "$bytes bytes" else String.format(locale, "%.1f KB", bytes / 1000.0)
 
 /**
  * The pictures a data group held, side by side and big enough to look at.
