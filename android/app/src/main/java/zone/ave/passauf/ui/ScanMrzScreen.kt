@@ -634,7 +634,16 @@ private fun Viewfinder(
             }
             provider.value = cameraProvider
 
-            val preview = Preview.Builder().build()
+            // The same shape as the frames that are read, which the guide over it assumes.
+            val preview = Preview.Builder()
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(
+                            AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                        )
+                        .build()
+                )
+                .build()
             preview.surfaceProvider = previewView.surfaceProvider
 
             val analysis = ImageAnalysis.Builder()
