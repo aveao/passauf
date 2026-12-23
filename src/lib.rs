@@ -27,6 +27,7 @@ pub mod images;
 #[cfg(feature = "pace")]
 pub mod inventory;
 pub mod iso7816;
+pub mod lds2;
 #[cfg(feature = "pace")]
 pub mod pace;
 #[cfg(feature = "proxmark")]

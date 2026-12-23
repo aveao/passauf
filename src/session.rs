@@ -16,7 +16,7 @@ use crate::pace::ChipAuthenticationProof;
 use crate::secure_messaging::SecureMessaging;
 use crate::smartcard_abstractions::Smartcard;
 use crate::types::{self, DataGroupEnum, ParsedDataGroup};
-use crate::{helpers, icao9303};
+use crate::{helpers, icao9303, lds2};
 
 /// What the reader knows about the document, which is what unlocks it.
 ///
@@ -649,6 +649,12 @@ where
         progress(Progress::ReadingFile(dg_info.name, None));
         files.push(read_one_file(smartcard, dg_info, options, None)?);
     }
+
+    lds2::warn_unread(
+        &lds2::listed(&files).unwrap_or_default(),
+        lds2::NEEDS_TERMINAL_AUTHENTICATION,
+        &mut warnings,
+    );
 
     // Authenticate, preferring PACE when the document offers a variant we can
     // run, and falling back to BAC otherwise.
@@ -2693,6 +2699,7 @@ mod card_access_tests {
 mod chip_check_tests {
     use super::*;
     use crate::chip_authentication::Group;
+    use crate::helpers::encode_ber;
     use crate::icao9303::DocumentHashAlgorithm;
     use crate::pace::domain::EcCurve;
     use crate::test_document::{
@@ -2981,6 +2988,21 @@ mod chip_check_tests {
             assert!(!said("refused to sign"));
             assert_eq!(said("had probably ended"), !keeps_session);
         }
+    }
+
+    /// Nothing else would say that there is more on the chip than was read.
+    #[test]
+    fn says_when_a_document_has_travel_records() {
+        let mut document = genuine(AES_128, None);
+        let aid = lds2::Lds2Application::TravelRecords.identifier();
+        document
+            .files
+            .insert(0x2F00, encode_ber(&[0x61], &encode_ber(&[0x4F], &aid)));
+        let (read, _) = read(document);
+        assert!(read
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("travel records")));
     }
 
     /// A key EF.SOD does not vouch for is one a forged chip could have put there.

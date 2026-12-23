@@ -345,8 +345,10 @@ impl Document {
             (0xA4, 0x04, _) => return (vec![], OK),
             (0xA4, _, _) => {
                 let file_id = u16::from_be_bytes([data[0], data[1]]);
-                // The data groups are only there once BAC has been through.
-                if self.received.iter().all(|(header, _)| header[1] != 0x82)
+                // The data groups are only there once BAC has been through, while anyone
+                // may read EF.DIR.
+                let open = file_id == 0x2F00;
+                if (!open && self.received.iter().all(|(header, _)| header[1] != 0x82))
                     || !self.files.contains_key(&file_id)
                 {
                     return (vec![], 0x6A82);
