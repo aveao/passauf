@@ -258,6 +258,7 @@ android/
 │   │   └── third_party_notices.txt
 │   └── java/zone/ave/passauf/
 │       ├── MainActivity.kt        NFC reader mode, NFC on/off, which screen to show
+│       ├── MrzDate.kt             what a typed YYMMDD date means
 │       ├── ReaderViewModel.kt     form state, the read, opening and saving reads
 │       ├── PassaufNative.kt       the JNI binding and the report's shape
 │       ├── Exporting.kt           saving to and opening from a zip
@@ -269,6 +270,9 @@ android/
 │           ├── ScanScreen.kt      waiting for and reading the document
 │           ├── ResultScreen.kt    what was read and what the checks show
 │           ├── ExportWarning.kt   shown before the first save
+│           ├── Exporter.kt        the one way to the file picker, past that warning
+│           ├── Haptics.kt         vibration for a chip found, read or lost
+│           ├── ImageViewer.kt     one picture, full screen
 │           ├── SettingsScreen.kt
 │           ├── LicencesScreen.kt
 │           └── Theme.kt
