@@ -183,6 +183,8 @@ passauf -n A123B234 -b 030201 -e 350212 --export --terminal-cert dv.cvcert --ter
 - It runs after the other files have been read and after CAM or Chip Authentication, which it needs. If it fails, you only miss the restricted files.
 - Fingerprints and irises are only read with `--export`. Fingerprints are usually compressed with WSQ, which the CLI saves without decoding. The Android app can display it.
 
+**This is provided as is, for researchers with specimen documents.** That goes for LDS2 below too. If you use either in production, you do so at your own risk.
+
 **This can change a chip for good.** A chip takes the dates in valid certificates as a sign of what day it is, and remembers them. After that it refuses certificates that had expired by then. A link certificate can also replace the key it trusts. Without `--terminal-cert`, passauf sends none of this.
 
 ### LDS2
@@ -220,7 +222,7 @@ The missing half would verify `EF.SOD`'s CMS signature against the Document Sign
 
 ICAO has no worked example for Chip Authentication, so the tests read a simulated document, once as a genuine chip and once as a copy without the private key. Terminal Authentication and LDS2 are tested against the same simulated document, with certificates made for the test, and RSA-PSS against a signature from OpenSSL. PACE is also run against the simulated document with every parameter set in the table above and every cipher. Each curve is checked against keys, shared secrets and signatures made with OpenSSL.
 
-**None of this shows how a real chip behaves.** The parameter sets and keys that are rare on real documents have only been tried in software, and so have Terminal Authentication and LDS2.
+**None of this shows how a real chip behaves.** The parameter sets and keys that are rare on real documents have only been tried in software, and so has LDS2. Terminal Authentication has worked on one specimen document so far.
 
 If you compare against those appendices yourself, watch out for two things:
 

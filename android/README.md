@@ -194,7 +194,8 @@ What is **not** checked:
   and irises (DG4) will not hand them over without it, and it takes certificates from the
   issuer. passauf comes with none. Those who have some can load them under "Terminal
   Authentication" in Settings. That is only there as a test and must not be relied on, so
-  the app forgets them when it closes.
+  the app forgets them when it closes. It is provided as is, for researchers with specimen
+  documents, and anyone who uses it in production does so at their own risk.
   LDS2 travel records, visas and more biometrics always need it. The app can also show them
   from a zip of the files the command-line tool saved.
 

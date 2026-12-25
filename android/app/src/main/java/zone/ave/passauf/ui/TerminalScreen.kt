@@ -42,8 +42,13 @@ fun TerminalScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Note(
-            "This is only here as a test. It works, but do not rely on it. That is also why " +
-                "certificates and keys are not kept: they are gone once the app closes.",
+            "This is only here as a test, provided as is for researchers with specimen " +
+                "documents. It works, but do not rely on it. If you use it in production, you " +
+                "do so at your own risk.",
+        )
+        Note(
+            "That is also why certificates and keys are not kept: they are gone once the app " +
+                "closes.",
         )
         Note(
             "Some files, such as fingerprints, are only for readers with a certificate from " +
