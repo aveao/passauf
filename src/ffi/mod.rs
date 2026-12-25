@@ -298,25 +298,25 @@ fn read_document<'local>(
     return to_java_string(env, &report);
 }
 
-/// Decode a JPEG 2000 image so the app can draw it.
+/// Decode a JPEG 2000 or WSQ image so the app can draw it.
 ///
-/// Android's BitmapFactory has no JPEG 2000 decoder, and a good many issuers
-/// encode DG2 that way. This has nothing to do with reading or checking a
+/// Android's BitmapFactory has no decoder for either. A good many issuers encode
+/// DG2 as JPEG 2000, and fingerprints are usually WSQ. This has nothing to do with reading or checking a
 /// document: it is the app asking for help with a picture it already has.
 ///
 /// Returns an int array of `[width, height, pixels...]`, one packed ARGB_8888
 /// pixel each, or null if the data does not decode. The header is an internal
-/// arrangement between this function and `PassaufNative.decodeJpeg2000`.
+/// arrangement between this function and `PassaufNative.decodeImage`.
 #[no_mangle]
-pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeDecodeJpeg2000<'local>(
+pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeDecodeImage<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     data: JByteArray<'local>,
 ) -> jintArray {
-    return entry_point(&mut unowned_env, |env| decode_jpeg2000(env, &data));
+    return entry_point(&mut unowned_env, |env| decode_image(env, &data));
 }
 
-fn decode_jpeg2000<'local>(env: &mut Env<'local>, data: &JByteArray<'local>) -> jintArray {
+fn decode_image<'local>(env: &mut Env<'local>, data: &JByteArray<'local>) -> jintArray {
     logger::install();
 
     let bytes = match env.convert_byte_array(data) {
@@ -330,11 +330,11 @@ fn decode_jpeg2000<'local>(env: &mut Env<'local>, data: &JByteArray<'local>) -> 
     // The bytes came off a chip or out of an archive, and a decoder fed something
     // malformed is the likeliest thing in this file to panic. Unwinding out of an
     // extern "system" function aborts the whole app.
-    let image = match catch_unwind(AssertUnwindSafe(|| crate::images::decode_jpeg2000(&bytes))) {
+    let image = match catch_unwind(AssertUnwindSafe(|| crate::images::decode(&bytes))) {
         Ok(Some(image)) => image,
         Ok(None) => return JObject::null().into_raw(),
         Err(payload) => {
-            log::error!("The JPEG 2000 decoder crashed: {}", panic_message(&payload));
+            log::error!("The image decoder crashed: {}", panic_message(&payload));
             return JObject::null().into_raw();
         }
     };

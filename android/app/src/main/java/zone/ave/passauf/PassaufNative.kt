@@ -92,7 +92,7 @@ object PassaufNative {
         progress: ProgressListener?,
     ): String?
 
-    private external fun nativeDecodeJpeg2000(data: ByteArray): IntArray?
+    private external fun nativeDecodeImage(data: ByteArray): IntArray?
 
     private external fun nativeParseMrz(text: String): String?
 
@@ -185,18 +185,18 @@ object PassaufNative {
     }
 
     /**
-     * Decode a JPEG 2000 image, which Android cannot do on its own.
+     * Decode a JPEG 2000 or WSQ image, which Android cannot do on its own.
      *
-     * A good many issuers encode the face in DG2 as JPEG 2000, and
-     * BitmapFactory has no decoder for it, so this borrows the one in the
-     * passauf library. Try BitmapFactory first: it is hardware-accelerated and
+     * A good many issuers encode the face in DG2 as JPEG 2000, and fingerprints are
+     * usually WSQ. BitmapFactory has no decoder for either, so this borrows the ones
+     * in the passauf library. Try BitmapFactory first: it is hardware-accelerated and
      * handles the JPEG case, which is the other half of the documents.
      *
-     * @return the image, or null if it is not JPEG 2000 or will not decode.
+     * @return the image, or null if it is neither or will not decode.
      */
-    fun decodeJpeg2000(data: ByteArray): Bitmap? {
+    fun decodeImage(data: ByteArray): Bitmap? {
         // [width, height, then one packed ARGB_8888 pixel each].
-        val decoded = nativeDecodeJpeg2000(data) ?: return null
+        val decoded = nativeDecodeImage(data) ?: return null
         if (decoded.size < 2) {
             return null
         }

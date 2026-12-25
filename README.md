@@ -181,7 +181,7 @@ passauf -n A123B234 -b 030201 -e 350212 --export --terminal-cert dv.cvcert --ter
 - The key can be PEM or DER, as PKCS #8 or in the older format for EC or RSA keys. It can't be encrypted.
 - ECDSA and RSA-PSS are supported. The older RSA PKCS #1 v1.5 signatures are not.
 - It runs after the other files have been read and after CAM or Chip Authentication, which it needs. If it fails, you only miss the restricted files.
-- Fingerprints and irises are only read with `--export`. Fingerprints are usually compressed with WSQ, which passauf saves but does not decode.
+- Fingerprints and irises are only read with `--export`. Fingerprints are usually compressed with WSQ, which the CLI saves without decoding. The Android app can display it.
 
 **This can change a chip for good.** A chip takes the dates in valid certificates as a sign of what day it is, and remembers them. After that it refuses certificates that had expired by then. A link certificate can also replace the key it trusts. Without `--terminal-cert`, passauf sends none of this.
 
@@ -256,7 +256,7 @@ The PC/SC and Proxmark backends, the CLI and PACE are all features, so you can l
 cargo build --no-default-features --features pace
 ```
 
-The `android` feature adds JNI entry points for the app in `android/`, see [its README](android/README.md) for how the two fit together. It also turns on the `jpeg2000` feature, which adds a decoder for the images in DG2, DG5 and DG7. That decoder is only used to display images, not to read or check a document.
+The `android` feature adds JNI entry points for the app in `android/`, see [its README](android/README.md) for how the two fit together. It also turns on the `jpeg2000` feature, which adds a decoder for the images in DG2, DG5 and DG7. That decoder, and the one for WSQ fingerprints, are only used to display images, not to read or check a document.
 
 ### Dependency cooldown
 

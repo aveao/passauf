@@ -32,8 +32,8 @@ the NFC connection, the camera and the screens.
   show how the app authenticated or whether Chip Authentication passed.
 
 Android's `BitmapFactory` cannot decode JPEG 2000, which many issuers use for the
-photo in DG2. The app tries `BitmapFactory` first and then the JPEG 2000 decoder in
-the Rust library.
+photo in DG2, or WSQ, which most use for fingerprints. The app tries `BitmapFactory`
+first and then the decoders in the Rust library.
 
 The scanner runs Tesseract (through Tesseract4Android) with a model trained on
 OCR-B, the typeface every MRZ is printed in. The model and how it was trained are
@@ -142,7 +142,7 @@ no Proxmark, no CLI, and JNI entry points instead. There are four, all in
 | `nativeReadDocument` | Reads a document. Takes the options as JSON, a `Transceiver` and an optional `ProgressListener`, and returns the report as JSON. |
 | `nativeReadFiles` | Builds the same report from files unpacked out of a saved zip. Touches no card. |
 | `nativeParseMrz` | Finds an MRZ in the lines the camera's recogniser produced. Called for every frame. |
-| `nativeDecodeJpeg2000` | Decodes a JPEG 2000 image to ARGB pixels. |
+| `nativeDecodeImage` | Decodes a JPEG 2000 or WSQ image to ARGB pixels. |
 
 `Transceiver.transceive(ByteArray): ByteArray?` is called for every APDU, and the app
 implements it with `IsoDep.transceive`. It returns `null` if the document left the
@@ -189,7 +189,7 @@ What is **not** checked:
 - **Files that need Terminal Authentication.** Documents that restrict fingerprints (DG3)
   and irises (DG4) will not hand them over without it, and it takes certificates from the
   issuer. The command-line tool can run it for those who have some. The app reads these
-  files if the document allows it, but cannot display fingerprints compressed with WSQ.
+  files if the document allows it.
   LDS2 travel records, visas and more biometrics always need it. The app can show them
   from a zip of the files the command-line tool saved.
 

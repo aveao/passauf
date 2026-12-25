@@ -354,15 +354,15 @@ internal fun decodedImages(files: List<File>): List<DecodedImage>? {
  * Decode an image a document carried, whatever it was encoded as.
  *
  * BitmapFactory first, since it handles JPEG and is hardware-accelerated;
- * passauf's decoder second, for the JPEG 2000 that Android has no support for
- * and that a great many issuers use for DG2.
+ * passauf's decoders second, for what Android has no support for: the JPEG 2000 that a
+ * great many issuers use for DG2, and the WSQ that fingerprints usually are.
  */
 private fun decodeImage(file: File): Bitmap? {
     if (!file.exists()) {
         return null
     }
     BitmapFactory.decodeFile(file.absolutePath)?.let { return it }
-    return PassaufNative.decodeJpeg2000(file.readBytes())
+    return PassaufNative.decodeImage(file.readBytes())
 }
 
 /**

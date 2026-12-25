@@ -39,6 +39,7 @@ pub mod smartcard_abstractions;
 #[cfg(feature = "pace")]
 pub mod terminal_authentication;
 pub mod types;
+pub mod wsq;
 
 #[cfg(all(test, feature = "pace"))]
 mod test_document;

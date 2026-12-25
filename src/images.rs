@@ -6,7 +6,7 @@
 //! exists so a frontend can put a face on screen.
 //!
 //! It is here rather than in the frontend because the frontend in question is
-//! Android, which has no JPEG 2000 decoder and no safe way to get one.
+//! Android, which has no decoder for JPEG 2000 or WSQ and no safe way to get one.
 
 use simplelog::debug;
 
@@ -14,8 +14,12 @@ use simplelog::debug;
 ///
 /// ICAO 9303 p10 expects a face image a few hundred pixels across, and a whole
 /// data group is tens of kilobytes, so nothing genuine comes close.
-#[cfg(any(feature = "jpeg2000", test))]
 const MAX_PIXELS: u64 = 4096 * 4096;
+
+/// Whether an image claims to be larger than anything a document holds.
+pub(crate) fn is_too_large(width: u64, height: u64) -> bool {
+    return width * height > MAX_PIXELS;
+}
 
 /// A decoded image as 8-bit RGBA, ready to hand to whatever draws it.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +65,20 @@ pub fn looks_like_jpeg(data: &[u8]) -> bool {
     return data.starts_with(&[0xFF, 0xD8, 0xFF]);
 }
 
+/// Decode an image in one of the formats that need this, JPEG 2000 and WSQ.
+///
+/// Returns None for anything else and for anything that does not decode.
+pub fn decode(data: &[u8]) -> Option<Rgba8> {
+    if !crate::wsq::looks_like_wsq(data) {
+        return decode_jpeg2000(data);
+    }
+    let image = crate::wsq::decode(data);
+    if image.is_none() {
+        debug!("The image is not usable WSQ.");
+    }
+    return image;
+}
+
 /// Decode a JPEG 2000 image, in either the JP2 or bare codestream form.
 ///
 /// Returns None for anything that does not decode, rather than propagating a
@@ -81,7 +99,7 @@ pub fn decode_jpeg2000(data: &[u8]) -> Option<Rgba8> {
         // bytes can ask for gigabytes of output. The face image on a document
         // is a few hundred pixels across; this ceiling is far above anything
         // real and well below anything that would take the process down.
-        if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        if is_too_large(width.into(), height.into()) {
             debug!(
                 "Refusing to decode a {}x{} image, which is larger than anything a document \
                  holds.",
@@ -228,6 +246,14 @@ mod tests {
         assert_eq!(decode_jpeg2000(&JP2[..JP2.len() / 2]), None);
         // Right header, nothing behind it.
         assert_eq!(decode_jpeg2000(&JP2[..16]), None);
+    }
+
+    #[test]
+    fn decodes_whichever_format_it_is() {
+        let rings = include_bytes!("../tests/fixtures/rings.wsq");
+        assert_eq!(decode(rings).unwrap().width, 149);
+        assert_eq!(decode(JP2).is_some(), cfg!(feature = "jpeg2000"));
+        assert_eq!(decode(b"not an image at all"), None);
     }
 
     /// Greyscale is common for a face image, and has to widen to RGB rather

@@ -546,8 +546,7 @@ fn resolve_image_format(
 ) -> types::BiometricImageFormat {
     let sniffed = if crate::images::looks_like_jpeg2000(data) {
         Some(types::BiometricImageFormat::Jpeg2000)
-    } else if data.starts_with(&[0xFF, 0xA0]) {
-        // The marker WSQ opens with, which is laid out much like a JPEG otherwise.
+    } else if crate::wsq::looks_like_wsq(data) {
         Some(types::BiometricImageFormat::Wsq)
     } else if declared == Some(types::BiometricImageFormat::JpegLs) {
         // Opens with the same marker as a JPEG, so the bytes would not tell them apart.
