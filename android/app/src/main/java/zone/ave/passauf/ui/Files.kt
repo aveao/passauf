@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -219,15 +220,29 @@ private fun MachineReadableZone(label: String, rows: String) {
                     // longer fit.
                     val density = LocalDensity.current
                     val unscaled = Density(density.density, fontScale = 1f)
-                    val measured = measurer
-                        .measure(rows, style, softWrap = false, density = unscaled)
-                        .size.width
-                    val fitted = style.fontSize * (constraints.maxWidth * 0.99f / measured)
+                    val width = constraints.maxWidth
+                    val fitted = remember(rows, style, width, unscaled) {
+                        fun widthAt(size: TextUnit) = measurer.measure(
+                            rows,
+                            style.copy(fontSize = size),
+                            softWrap = false,
+                            density = unscaled,
+                        ).size.width
+
+                        val scale = width.toFloat() / widthAt(style.fontSize)
+                        var size = minOf(style.fontSize.value * scale, 20f)
+                        // Characters are rounded to whole pixels, which over a row can add
+                        // up to more than a character, so the size is only an estimate.
+                        while (size > 6f && widthAt(size.sp) > width) {
+                            size -= 0.2f
+                        }
+                        size.sp
+                    }
                     CompositionLocalProvider(LocalDensity provides unscaled) {
                         Text(
                             rows,
                             style = style,
-                            fontSize = if (fitted.value < 20f) fitted else 20.sp,
+                            fontSize = fitted,
                             softWrap = false,
                         )
                     }
