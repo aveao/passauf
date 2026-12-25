@@ -4,11 +4,9 @@ use crate::dg_parsers::generic::dumper as generic_dumper;
 use crate::dg_parsers::helpers as dg_helpers;
 use crate::helpers;
 use crate::types;
-use simplelog::{info, trace, warn};
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+#[cfg(feature = "cli")]
+use simplelog::info;
+use simplelog::{trace, warn};
 
 impl types::EFDG2_3_4 {
     #[cfg(feature = "cli")]
@@ -100,14 +98,13 @@ pub fn parser(
 pub fn dumper(
     file_data: &Vec<u8>,
     parsed_data: &Option<types::ParsedDataGroup>,
-    base_path: &Path,
-    base_filename: &String,
-) -> Result<Vec<PathBuf>, io::Error> {
-    let mut written = generic_dumper(file_data, parsed_data, base_path, &base_filename)?;
+    base_filename: &str,
+) -> Vec<types::DumpedFile> {
+    let mut dumped = generic_dumper(file_data, parsed_data, base_filename);
 
     if parsed_data.is_none() {
-        warn!("Could not dump EF_DG2/3/4 pictures, parsed data is empty.");
-        return Ok(written);
+        warn!("Could not take the pictures out of EF_DG2/3/4, parsed data is empty.");
+        return dumped;
     }
 
     let ef_dg2_file: &types::EFDG2_3_4 = match parsed_data.as_ref().unwrap() {
@@ -119,17 +116,15 @@ pub fn dumper(
 
     // Dump all biometrics
     for (i, biometric) in ef_dg2_file.biometrics.iter().enumerate() {
-        let image_filename = format!("{}-pic{}", base_filename, i + 1);
-        let mut file_path = base_path.join(image_filename);
-        file_path.set_extension(biometric.image_format.get_extension());
-
-        crate::dg_parsers::generic::write_file(&file_path, &biometric.data)?;
-
-        info!(
-            "<magenta>Saved image to {}</>",
-            &file_path.to_string_lossy()
-        );
-        written.push(file_path);
+        dumped.push(types::DumpedFile {
+            name: format!(
+                "{}-pic{}.{}",
+                base_filename,
+                i + 1,
+                biometric.image_format.get_extension()
+            ),
+            data: biometric.data.clone(),
+        });
     }
-    return Ok(written);
+    return dumped;
 }

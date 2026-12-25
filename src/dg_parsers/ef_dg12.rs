@@ -2,11 +2,9 @@ use crate::dg_parsers::generic::dumper as generic_dumper;
 use crate::dg_parsers::helpers as dg_helpers;
 use crate::helpers;
 use crate::types;
-use simplelog::{info, trace, warn};
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+#[cfg(feature = "cli")]
+use simplelog::info;
+use simplelog::{trace, warn};
 
 impl types::EFDG12 {
     #[cfg(feature = "cli")]
@@ -85,21 +83,20 @@ pub fn parser(
     return Some(types::ParsedDataGroup::EFDG12(result));
 }
 
-/// Write the file out, plus any image it carries.
+/// The file itself, plus any image it carries.
 ///
 /// DG12 can carry scans of the document itself, front and back.
 pub fn dumper(
     file_data: &Vec<u8>,
     parsed_data: &Option<types::ParsedDataGroup>,
-    base_path: &Path,
-    base_filename: &String,
-) -> Result<Vec<PathBuf>, io::Error> {
-    let mut written = generic_dumper(file_data, parsed_data, base_path, &base_filename)?;
+    base_filename: &str,
+) -> Vec<types::DumpedFile> {
+    let mut dumped = generic_dumper(file_data, parsed_data, base_filename);
 
     let parsed = match parsed_data {
         Some(types::ParsedDataGroup::EFDG12(parsed)) => parsed,
         // Nothing parsed, so there is nothing to pull an image out of.
-        _ => return Ok(written),
+        _ => return dumped,
     };
 
     for (name, image) in [
@@ -110,18 +107,17 @@ pub fn dumper(
             Some(image) => image,
             None => continue,
         };
-        let mut file_path = base_path.join(format!("{}-{}", base_filename, name));
-        file_path.set_extension(crate::images::file_extension(image));
-
-        crate::dg_parsers::generic::write_file(&file_path, image)?;
-
-        info!(
-            "<magenta>Saved image to {}</>",
-            &file_path.to_string_lossy()
-        );
-        written.push(file_path);
+        dumped.push(types::DumpedFile {
+            name: format!(
+                "{}-{}.{}",
+                base_filename,
+                name,
+                crate::images::file_extension(image)
+            ),
+            data: image.clone(),
+        });
     }
-    return Ok(written);
+    return dumped;
 }
 
 #[cfg(test)]
@@ -170,17 +166,10 @@ mod tests {
         }
     }
 
-    /// The images DG12 carries have to reach disk and be reported, or the app
-    /// shows a byte count for a picture it cannot display.
+    /// The images DG12 carries have to be taken out of it, or the app shows a byte
+    /// count for a picture it cannot display.
     #[test]
-    fn writes_out_the_document_scans() {
-        let directory = std::env::temp_dir().join(format!(
-            "passauf-dg12-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-
+    fn takes_out_the_document_scans() {
         let parsed = Some(types::ParsedDataGroup::EFDG12(types::EFDG12 {
             issuing_authority: None,
             date_of_issue: None,
@@ -193,19 +182,10 @@ mod tests {
             personalization_device_serial_number: None,
         }));
 
-        let written = dumper(
-            &b"the raw file".to_vec(),
-            &parsed,
-            &directory,
-            &"doc-EF_DG12".to_string(),
-        )
-        .unwrap();
+        let written = dumper(&b"the raw file".to_vec(), &parsed, "doc-EF_DG12");
 
-        // The raw file, then one path per image, in the order they are listed.
-        let names: Vec<String> = written
-            .iter()
-            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
+        // The raw file, then one per image, in the order they are listed.
+        let names: Vec<&str> = written.iter().map(|file| file.name.as_str()).collect();
         assert_eq!(
             names,
             vec![
@@ -214,29 +194,14 @@ mod tests {
                 "doc-EF_DG12-rear.jpeg",
             ]
         );
-        assert_eq!(
-            std::fs::read(&written[1]).unwrap(),
-            b"front of the card".to_vec()
-        );
-        assert_eq!(
-            std::fs::read(&written[2]).unwrap(),
-            b"rear of the card".to_vec()
-        );
-
-        let _ = std::fs::remove_dir_all(&directory);
+        assert_eq!(written[1].data, b"front of the card".to_vec());
+        assert_eq!(written[2].data, b"rear of the card".to_vec());
     }
 
-    /// A document that fills in neither image writes only the raw file, rather
+    /// A document that fills in neither image has only the raw file, rather
     /// than an empty one per missing field.
     #[test]
-    fn writes_nothing_extra_when_there_are_no_images() {
-        let directory = std::env::temp_dir().join(format!(
-            "passauf-dg12-empty-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-
+    fn takes_out_nothing_extra_when_there_are_no_images() {
         let parsed = Some(types::ParsedDataGroup::EFDG12(types::EFDG12 {
             issuing_authority: Some("Some Authority".to_string()),
             date_of_issue: None,
@@ -249,15 +214,7 @@ mod tests {
             personalization_device_serial_number: None,
         }));
 
-        let written = dumper(
-            &b"the raw file".to_vec(),
-            &parsed,
-            &directory,
-            &"doc-EF_DG12".to_string(),
-        )
-        .unwrap();
+        let written = dumper(&b"the raw file".to_vec(), &parsed, "doc-EF_DG12");
         assert_eq!(written.len(), 1);
-
-        let _ = std::fs::remove_dir_all(&directory);
     }
 }

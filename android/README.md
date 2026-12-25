@@ -217,20 +217,15 @@ and holds itself so that the receiver for NFC being switched on or off cannot be
 called by other apps.
 
 The data groups contain the holder's name, date of birth and face, which is biometric
-data, so the app deletes them from the phone as soon as it can.
+data, so the app does not write them to the phone unless you save them. The library
+passes a read's files to the app in memory, and opening a saved read unpacks it in memory
+too. That means:
 
-A read writes its files to `cache/documents/<timestamp>-<document number>/`,
-under the cache rather than the app's data directory. That means:
-
-- **One document at a time.** Starting a read or opening a saved one deletes the
-  previous read's files, and so does starting the app, which also clears anything
-  a crash left behind.
-- **Delete now if you want.** The result's Files tab says that the files are on
-  the phone and has a button to remove them immediately.
-- **Never backed up.** `allowBackup` is off, and the backup and data extraction
-  rules exclude everything anyway.
-- **Can be cleared by Android.** The system may delete the cache at any time when
-  storage runs low.
+- **One document at a time.** Leaving a result or closing the app drops its files.
+- **Nothing to clean up.** Versions up to 0.5.0 wrote a read's files to
+  `cache/documents/`. The app deletes that directory at start if it is still there.
+- **Not in backups.** `allowBackup` is off, and the backup and data extraction rules
+  exclude everything anyway.
 
 Saved files are named like `passauf-export-L898-2026-08-05-NEVER-SHARE.zip`:
 the date, and only the first four characters of the document number.

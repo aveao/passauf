@@ -10,7 +10,6 @@ class ReadMomentTest {
     private fun finished(ok: Boolean, tagLost: Boolean = false, imported: Boolean = false) =
         ReadState.Finished(
             DocumentReport(ok = ok),
-            directory = null,
             keyKind = KeyKind.MRZ,
             tagLost = tagLost,
             imported = imported,

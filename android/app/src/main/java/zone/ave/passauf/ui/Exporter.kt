@@ -11,24 +11,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import zone.ave.passauf.DocumentReport
 import zone.ave.passauf.Exporting
+import zone.ave.passauf.HeldFiles
 import zone.ave.passauf.PendingExport
-import java.io.File
 import java.time.LocalDate
 
-/** The files of [report] that are still on the phone. */
-fun savedFiles(report: DocumentReport, filesOnDisk: Boolean): List<File> =
-    if (!filesOnDisk) {
-        emptyList()
-    } else {
-        report.files.flatMap { it.dumped }.map(::File).filter { it.exists() }
-    }
-
 /** Saving all of [files], under the name the archive should have. */
-fun everythingIn(report: DocumentReport, files: List<File>): PendingExport =
+fun everythingIn(report: DocumentReport, files: HeldFiles): PendingExport =
     PendingExport.Everything(
         Exporting.exportName(report.document?.documentNumber, LocalDate.now()),
-        files,
-        report.files.flatMap { it.images }.map(::File).filter { it in files },
+        files.all,
+        files.named(report.files.flatMap { it.images }),
     )
 
 /**
@@ -64,7 +56,7 @@ fun rememberExporter(
                 is PendingExport.Everything -> job.name
                 is PendingExport.Log -> job.name
                 is PendingExport.One ->
-                    Exporting.singleFileName(job.file, documentNumber, LocalDate.now())
+                    Exporting.singleFileName(job.file.name, documentNumber, LocalDate.now())
                 is PendingExport.AsPng ->
                     Exporting.pngName(job.picture, documentNumber, LocalDate.now())
             }

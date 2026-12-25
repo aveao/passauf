@@ -5,13 +5,15 @@
 //! a `Transceiver` to talk through. Everything it learns comes back as JSON,
 //! which keeps the boundary one string wide rather than a Kotlin class per
 //! data group.
+//!
+//! The document's files are the exception. They go to a `FileReceiver`, one byte array
+//! each, and the JSON only names them. Nothing in here writes one to disk.
 
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
 
 use jni::errors::LogErrorAndDefault;
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jintArray, jobject, jstring};
 use jni::{jni_sig, jni_str, Env, EnvUnowned};
 use log::LevelFilter;
@@ -62,10 +64,6 @@ struct Options {
     access_key: JsonAccessKey,
     #[serde(default)]
     read_binary_files: bool,
-    /// Where to write the document's files. The app passes a directory inside
-    /// its own storage, which it has already created.
-    #[serde(default)]
-    dump_path: Option<String>,
     #[serde(default)]
     file_prefix: Option<String>,
     /// One of trace/debug/info/warn/error. Anything else means info.
@@ -227,9 +225,10 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadDocument<'l
     options_json: JString<'local>,
     transceiver: JObject<'local>,
     progress: JObject<'local>,
+    receiver: JObject<'local>,
 ) -> jstring {
     return entry_point(&mut unowned_env, |env| {
-        read_document(env, &options_json, &transceiver, &progress)
+        read_document(env, &options_json, &transceiver, &progress, &receiver)
     });
 }
 
@@ -238,6 +237,7 @@ fn read_document<'local>(
     options_json: &JString<'local>,
     transceiver: &JObject<'local>,
     progress: &JObject<'local>,
+    receiver: &JObject<'local>,
 ) -> jstring {
     logger::install();
 
@@ -280,7 +280,7 @@ fn read_document<'local>(
     let log = logger::take_capture();
 
     let report = match outcome {
-        Ok(Ok(read)) => build_report(&read, log),
+        Ok(Ok(read)) => hand_over(env, receiver, &read, log),
         Ok(Err((kind, error))) => Report {
             log,
             error_kind: Some(kind),
@@ -482,65 +482,49 @@ fn parse_mrz<'local>(env: &mut Env<'local>, text: &JString<'local>) -> jstring {
 
 /// Rebuild a read from files the app unpacked out of an archive.
 ///
-/// Takes a JSON array of paths, returns the same report shape a live read produces, with
-/// the session part left out because there was none. Touches no card, so it is nothing
-/// like the read above; it is the app asking what a folder of data groups amounts to.
+/// Takes their names and, in the same order, their contents. Returns the same report
+/// shape a live read produces, with the session part left out because there was none, and
+/// hands over the files in the same way. Touches no card, so it is nothing like the read
+/// above; it is the app asking what a set of data groups amounts to.
 #[no_mangle]
 pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeReadFiles<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
-    paths_json: JString<'local>,
+    names: JObjectArray<'local, JString<'local>>,
+    contents: JObjectArray<'local, JByteArray<'local>>,
+    receiver: JObject<'local>,
 ) -> jstring {
-    return entry_point(&mut unowned_env, |env| read_files(env, &paths_json));
+    return entry_point(&mut unowned_env, |env| {
+        read_files(env, &names, &contents, &receiver)
+    });
 }
 
-fn read_files<'local>(env: &mut Env<'local>, paths_json: &JString<'local>) -> jstring {
+fn read_files<'local>(
+    env: &mut Env<'local>,
+    names: &JObjectArray<'local, JString<'local>>,
+    contents: &JObjectArray<'local, JByteArray<'local>>,
+    receiver: &JObject<'local>,
+) -> jstring {
     logger::install();
     logger::begin_capture(LevelFilter::Info);
 
-    let paths_json: String = match paths_json.try_to_string(env) {
-        Ok(text) => text,
+    let files = match take_files(env, names, contents) {
+        Ok(files) => files,
         Err(error) => {
             return to_java_string(
                 env,
-                &Report::failure(format!("Could not read the file list: {}", error)),
+                &Report::failure(format!("Could not take in the files: {}", error)),
             )
         }
     };
-
-    let paths: Vec<String> = match serde_json::from_str(&paths_json) {
-        Ok(paths) => paths,
-        Err(error) => {
-            return to_java_string(
-                env,
-                &Report::failure(format!("Could not understand the file list: {}", error)),
-            )
-        }
-    };
-
-    let mut files: Vec<(String, Vec<u8>)> = vec![];
-    for path in paths {
-        match std::fs::read(&path) {
-            Ok(bytes) => files.push((path, bytes)),
-            Err(error) => log::warn!("Could not read {}: {}", path, error),
-        }
-    }
-
-    // Beside the files themselves, which is where the app unpacked them and where
-    // anything pulled back out of them belongs.
-    let directory = files
-        .first()
-        .and_then(|(path, _)| PathBuf::from(path).parent().map(PathBuf::from));
 
     // Same guard as the read above: the parsers below assert in places, and a file
     // someone hand-edited is exactly the sort of input that finds one.
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        session::read_from_files(&files, directory.as_deref())
-    }));
+    let outcome = catch_unwind(AssertUnwindSafe(|| session::read_from_files(&files)));
     let log = logger::take_capture();
 
     let report = match outcome {
-        Ok(read) => build_report(&read, log),
+        Ok(read) => hand_over(env, receiver, &read, log),
         Err(payload) => Report {
             log,
             ..Report::failure(format!(
@@ -550,6 +534,25 @@ fn read_files<'local>(env: &mut Env<'local>, paths_json: &JString<'local>) -> js
         },
     };
     return to_java_string(env, &report);
+}
+
+/// Copy files out of the two arrays the app put them in.
+fn take_files(
+    env: &mut Env<'_>,
+    names: &JObjectArray<'_, JString<'_>>,
+    contents: &JObjectArray<'_, JByteArray<'_>>,
+) -> jni::errors::Result<Vec<(String, Vec<u8>)>> {
+    let mut files = vec![];
+    for index in 0..names.len(env)? {
+        // In a frame each, for the reason [`transceive`] gives.
+        let file = env.with_local_frame(4, |env| -> jni::errors::Result<_> {
+            let name = names.get_element(env, index)?.try_to_string(env)?;
+            let data = contents.get_element(env, index)?;
+            return Ok((name, env.convert_byte_array(&data)?));
+        })?;
+        files.push(file);
+    }
+    return Ok(files);
 }
 
 /// Look at certificates and a key for Terminal Authentication, without using them.
@@ -638,7 +641,8 @@ fn read<'local>(
             .unwrap_or_else(|| session::file_prefix_for(&access_key)),
         access_key,
         read_binary_files: options.read_binary_files,
-        dump_path: options.dump_path.map(PathBuf::from),
+        // The app gets the files in memory, once the read is done.
+        dump_path: None,
         // Nothing here has a terminal to print to.
         print: false,
         require_pace: false,
@@ -821,6 +825,45 @@ fn report(env: &mut Env<'_>, progress: &JObject<'_>, stage: &session::Progress) 
     let _ = called;
 }
 
+/// Give the app a finished read's files, and make the report that names them.
+///
+/// Files first, and without them no report: it would name a file the app does not have,
+/// which would then be missing from what it saves without anyone being told.
+fn hand_over(
+    env: &mut Env<'_>,
+    receiver: &JObject<'_>,
+    read: &session::DocumentRead,
+    log: Vec<String>,
+) -> Report {
+    for file in read.files.iter().flat_map(|file| &file.dumped) {
+        let given = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+            let name = env.new_string(&file.name)?;
+            let data = env.byte_array_from_slice(&file.data)?;
+            env.call_method(
+                receiver,
+                jni_str!("onFile"),
+                jni_sig!("(Ljava/lang/String;[B)V"),
+                &[JValue::Object(&name), JValue::Object(&data)],
+            )?;
+            return Ok(());
+        });
+        // The app running out of memory arrives here as an exception.
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        if let Err(error) = given {
+            return Report {
+                log,
+                ..Report::failure(format!(
+                    "Could not pass the document's files to the app: {}",
+                    error
+                ))
+            };
+        }
+    }
+    return build_report(read, log);
+}
+
 /// Turn a finished read into its report, without letting a panic out.
 ///
 /// The report walks every parsed structure again, MRZ check digits included, so input
@@ -892,11 +935,10 @@ mod tests {
         let options: Options = serde_json::from_str(
             r#"{"accessKey":{"type":"mrz","documentNumber":"A123B234",
                 "dateOfBirth":"030201","dateOfExpiry":"350212"},
-                "readBinaryFiles":true,"dumpPath":"/tmp/x"}"#,
+                "readBinaryFiles":true}"#,
         )
         .unwrap();
         assert!(options.read_binary_files);
-        assert_eq!(options.dump_path, Some("/tmp/x".to_string()));
         match AccessKey::from(options.access_key) {
             AccessKey::Mrz {
                 document_number,
@@ -914,7 +956,6 @@ mod tests {
             serde_json::from_str(r#"{"accessKey":{"type":"can","value":"123456"}}"#).unwrap();
         // Anything the app leaves out has to take a safe default.
         assert!(!options.read_binary_files);
-        assert_eq!(options.dump_path, None);
         match AccessKey::from(options.access_key) {
             AccessKey::Can(value) => assert_eq!(value, "123456"),
             _ => panic!("expected a CAN access key"),

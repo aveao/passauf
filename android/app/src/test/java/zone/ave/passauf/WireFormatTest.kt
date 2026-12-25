@@ -34,8 +34,8 @@ class WireFormatTest {
         assertContains(json, "\"logLevel\":\"info\"")
         assertFalse(json.contains("\"logLevel\":\"debug\""), json)
         // Nulls are the exception: Rust has its own default for an absent
-        // dumpPath, and sending null would mean the same thing more loudly.
-        assertFalse(json.contains("dumpPath"), json)
+        // filePrefix, and sending null would mean the same thing more loudly.
+        assertFalse(json.contains("filePrefix"), json)
     }
 
     /** The tag and field names the Rust enum is spelled with. */
@@ -107,13 +107,13 @@ class WireFormatTest {
         assertEquals("0x0101", file.fileId)
         assertEquals("matches", file.hashStatus)
         assertEquals(93, file.size)
-        assertEquals(listOf("/tmp/x-EF_DG1.bin"), file.dumped)
+        assertEquals(listOf("x-EF_DG1.bin"), file.dumped)
         // Which of the dumped files are pictures comes from the library, not
         // from guessing at extensions here.
         assertEquals(emptyList(), file.images)
         assertEquals("MRZ", file.details.first().label)
 
-        assertEquals(listOf("/tmp/x-EF_DG2-pic1.jpeg"), report.portraits)
+        assertEquals(listOf("x-EF_DG2-pic1.jpeg"), report.portraits)
         assertEquals(1, report.log.size)
         // Absent optionals are left out entirely rather than sent as null.
         assertEquals(null, report.error)
@@ -189,9 +189,9 @@ class WireFormatTest {
              "document":{"surname":"MUSTERMANN","personalDetails":[],"documentDetails":[]},
              "files":[{"name":"EF.DG1","description":"Details recorded in MRZ","fileId":"0x0101",
                        "present":true,"size":93,"hashStatus":"matches",
-                       "dumped":["/tmp/x-EF_DG1.bin"],"images":[],
+                       "dumped":["x-EF_DG1.bin"],"images":[],
                        "details":[{"label":"MRZ","value":"P<UTO..."}]}],
-             "portraits":["/tmp/x-EF_DG2-pic1.jpeg"],
+             "portraits":["x-EF_DG2-pic1.jpeg"],
              "warnings":[],
              "log":["INFO  Selecting EF.DG1"]}
         """

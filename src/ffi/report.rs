@@ -53,7 +53,7 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document: Option<DocumentReport>,
     pub files: Vec<FileReport>,
-    /// Paths of every portrait image that was extracted, best first.
+    /// Names of every portrait image that was extracted, best first.
     pub portraits: Vec<String>,
     pub warnings: Vec<String>,
     /// passauf's own log for this read, with terminal colours removed.
@@ -189,7 +189,8 @@ pub struct FileReport {
     pub expected_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actual_hash: Option<String>,
-    /// Paths of everything written out for this file.
+    /// Names of everything there is to keep of this file. The app is handed what is in
+    /// them separately.
     pub dumped: Vec<String>,
     /// Of those, the ones that are pictures pulled out of the file, so a
     /// frontend can show them without having to work out which is which.
@@ -530,17 +531,8 @@ fn file(file: &FileRead) -> FileReport {
         hash_status: hash_status.to_string(),
         expected_hash,
         actual_hash,
-        dumped: file
-            .dumped
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect(),
-        images: file
-            .dumped
-            .iter()
-            .filter(|path| is_extracted_image(path))
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect(),
+        dumped: file.dumped.iter().map(|one| one.name.clone()).collect(),
+        images: images(file).collect(),
         details: file.parsed.as_ref().map_or_else(Vec::new, details),
     };
 }
@@ -557,9 +549,7 @@ fn portraits(read: &DocumentRead) -> Vec<String> {
             Some(file) => file,
             None => continue,
         };
-        for path in file.dumped.iter().filter(|path| is_extracted_image(path)) {
-            portraits.push(path.to_string_lossy().into_owned());
-        }
+        portraits.extend(images(file));
     }
     return portraits;
 }
@@ -576,17 +566,26 @@ fn covered_by_security_object(file: &FileRead) -> bool {
         .any(|dg_info| dg_info.name == file.name && dg_info.in_lds1 && dg_info.dg_num > 0);
 }
 
-/// Whether a dumped path is a picture pulled out of a file, rather than the
+/// The names of the pictures that were pulled out of a file.
+fn images(file: &FileRead) -> impl Iterator<Item = String> + '_ {
+    return file
+        .dumped
+        .iter()
+        .filter(|one| is_extracted_image(&one.name))
+        .map(|one| one.name.clone());
+}
+
+/// Whether a dumped file is a picture pulled out of a file, rather than the
 /// file's own contents.
 ///
-/// Every dumper writes the raw file as `.bin` and gives anything it extracted
+/// Every dumper names the raw file `.bin` and gives anything it extracted
 /// a name of its own, so that is the whole rule. It is stated here and nowhere
 /// else on purpose: the app used to decide this from a list of known
 /// extensions, and a face image whose format could not be named came out as
 /// `.image_bin`, which that list did not have, so a picture the decoder
 /// handles perfectly well was never shown.
-fn is_extracted_image(path: &std::path::Path) -> bool {
-    return path
+fn is_extracted_image(name: &str) -> bool {
+    return std::path::Path::new(name)
         .extension()
         .map_or(false, |extension| extension != "bin");
 }
@@ -1184,7 +1183,7 @@ mod tests {
                 crate::session::import_tests::sod_over(&[(1, digest)]),
             ),
         ];
-        let read = crate::session::read_from_files(&files, None);
+        let read = crate::session::read_from_files(&files);
         let json = serde_json::to_string(&build(&read, vec![])).unwrap();
 
         assert!(json.contains("\"securityObjectRead\":true"), "{}", json);
@@ -1208,7 +1207,7 @@ mod tests {
             ]
         };
         let offered = |files: Vec<(String, Vec<u8>)>| {
-            let mut read = crate::session::read_from_files(&files, None);
+            let mut read = crate::session::read_from_files(&files);
             read.authentication = Some(Authentication::Bac);
             let report = build(&read, vec![]);
             (
@@ -1285,11 +1284,11 @@ mod tests {
                 hash_status: "matches".to_string(),
                 expected_hash: None,
                 actual_hash: None,
-                dumped: vec!["/tmp/x-EF_DG1.bin".to_string()],
+                dumped: vec!["x-EF_DG1.bin".to_string()],
                 images: vec![],
                 details: vec![Detail::new("MRZ", "P<UTO...")],
             }],
-            portraits: vec!["/tmp/x-EF_DG2-pic1.jpeg".to_string()],
+            portraits: vec!["x-EF_DG2-pic1.jpeg".to_string()],
             warnings: vec![],
             log: vec!["INFO  Selecting EF.DG1".to_string()],
             error: None,
@@ -1337,17 +1336,14 @@ mod tests {
     /// .image_bin, and calling that "not an image" is what hid it from the app.
     #[test]
     fn an_unnamed_image_format_is_still_an_image() {
-        use std::path::Path;
-        assert!(is_extracted_image(Path::new("/tmp/x-EF_DG2-pic1.jp2")));
-        assert!(is_extracted_image(Path::new("/tmp/x-EF_DG2-pic1.jpeg")));
-        assert!(is_extracted_image(Path::new(
-            "/tmp/x-EF_DG2-pic1.image_bin"
-        )));
-        assert!(is_extracted_image(Path::new("/tmp/x-EF_DG12-front.jpeg")));
+        assert!(is_extracted_image("x-EF_DG2-pic1.jp2"));
+        assert!(is_extracted_image("x-EF_DG2-pic1.jpeg"));
+        assert!(is_extracted_image("x-EF_DG2-pic1.image_bin"));
+        assert!(is_extracted_image("x-EF_DG12-front.jpeg"));
         // The file's own contents are not one of its images.
-        assert!(!is_extracted_image(Path::new("/tmp/x-EF_DG2.bin")));
-        assert!(!is_extracted_image(Path::new("/tmp/x-EF_DG1.bin")));
-        assert!(!is_extracted_image(Path::new("/tmp/no-extension")));
+        assert!(!is_extracted_image("x-EF_DG2.bin"));
+        assert!(!is_extracted_image("x-EF_DG1.bin"));
+        assert!(!is_extracted_image("no-extension"));
     }
 
     /// The app shows dates as ISO and formats them itself, so a two-digit year

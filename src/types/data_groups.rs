@@ -352,14 +352,16 @@ pub struct DataGroup {
     // Whether this file should be read when printing info
     pub is_binary: bool,
     pub parser: fn(&Vec<u8>, &DataGroup, bool) -> Option<types::ParsedDataGroup>,
-    /// Writes the file out, returning every path it created. A data group that
-    /// holds images writes those alongside the raw file.
-    pub dumper: fn(
-        &Vec<u8>,
-        &Option<types::ParsedDataGroup>,
-        &std::path::Path,
-        &String,
-    ) -> Result<Vec<std::path::PathBuf>, std::io::Error>,
+    /// What there is to keep of the file: its contents, and any images that are in it.
+    /// Takes the name to give them, without an extension.
+    pub dumper: fn(&Vec<u8>, &Option<types::ParsedDataGroup>, &str) -> Vec<DumpedFile>,
+}
+
+/// A file as it can be kept, in memory: what the chip holds, or an image out of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DumpedFile {
+    pub name: String,
+    pub data: Vec<u8>,
 }
 
 impl DataGroup {

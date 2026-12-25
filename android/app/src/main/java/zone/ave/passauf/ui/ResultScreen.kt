@@ -62,7 +62,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -70,6 +69,8 @@ import kotlinx.coroutines.launch
 import zone.ave.passauf.CryptographyEntry
 import zone.ave.passauf.DocumentReport
 import zone.ave.passauf.FileReport
+import zone.ave.passauf.HeldFile
+import zone.ave.passauf.HeldFiles
 import zone.ave.passauf.PendingExport
 
 /** The form's style too, with the month as a word so it cannot be taken for the day. */
@@ -87,8 +88,7 @@ private enum class Tab { Details, Checks, Files }
 @Composable
 fun ResultScreen(
     report: DocumentReport,
-    filesOnDisk: Boolean,
-    onDiscardFiles: () -> Unit,
+    held: HeldFiles,
     /** Null while saving is turned off. */
     onExport: ((PendingExport) -> Unit)?,
     onOpenFile: (FileReport) -> Unit,
@@ -100,7 +100,6 @@ fun ResultScreen(
     val lists = Tab.entries.map { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val checks = remember(report) { checks(report) }
-    val saved = remember(report, filesOnDisk) { savedFiles(report, filesOnDisk) }
     val show = { chosen: Tab ->
         scope.launch { pager.animateScrollToPage(chosen.ordinal) }
         Unit
@@ -108,7 +107,7 @@ fun ResultScreen(
 
     Column(modifier.fillMaxSize()) {
         CollapsingHeader(header, lists[pager.currentPage]) {
-            Holder(report, filesOnDisk, onExport)
+            Holder(report, held, onExport)
         }
         Tabs(
             Tab.entries[pager.currentPage],
@@ -129,14 +128,11 @@ fun ResultScreen(
                     when (tab) {
                         Tab.Details -> details(report, onShowChecks = { show(Tab.Checks) })
                         Tab.Checks -> checks(report, checks)
-                        Tab.Files -> files(report, filesOnDisk, onOpenFile, onShowLog)
+                        Tab.Files -> files(report, held, onOpenFile, onShowLog)
                     }
                 }
-                if (tab == Tab.Files && saved.isNotEmpty()) {
-                    FileActions(
-                        onDiscardFiles,
-                        onSaveAll = onExport?.let { { it(everythingIn(report, saved)) } },
-                    )
+                if (tab == Tab.Files && held.all.isNotEmpty() && onExport != null) {
+                    SaveAll { onExport(everythingIn(report, held)) }
                 }
             }
         }
@@ -193,7 +189,7 @@ private fun Tabs(selected: Tab, failures: Int, onSelect: (Tab) -> Unit) {
 @Composable
 private fun Holder(
     report: DocumentReport,
-    filesOnDisk: Boolean,
+    held: HeldFiles,
     onExport: ((PendingExport) -> Unit)?,
 ) {
     val document = report.document ?: return
@@ -204,7 +200,7 @@ private fun Holder(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Portrait(report.portraits, filesOnDisk, onExport)
+        Portrait(remember(report, held) { held.named(report.portraits) }, onExport)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SelectionContainer {
                 Text(document.heading, style = MaterialTheme.typography.titleLarge)
@@ -233,25 +229,21 @@ private fun Holder(
  */
 @Composable
 private fun Portrait(
-    paths: List<String>,
-    filesOnDisk: Boolean,
+    files: List<HeldFile>,
     onExport: ((PendingExport) -> Unit)?,
 ) {
-    val images = decodedImages(remember(paths) { paths.map(::File) })
+    val images = decodedImages(files)
     val image = images?.firstOrNull()
     val bitmap = image?.bitmap
-    var viewing by remember(paths) { mutableStateOf(false) }
+    var viewing by remember(files) { mutableStateOf(false) }
     if (viewing && image != null) {
         ImageViewer(
             image = image.bitmap,
-            // The picture outlives its file, which can be deleted while it is on screen.
-            onSave = if (filesOnDisk && onExport != null) {
+            onSave = onExport?.let {
                 {
                     viewing = false
-                    onExport(PendingExport.One(image.file))
+                    it(PendingExport.One(image.file))
                 }
-            } else {
-                null
             },
             onClose = { viewing = false },
         )
@@ -281,9 +273,9 @@ private fun Portrait(
             // Still being decoded, which is no reason to say that it cannot be.
             images == null -> Unit
             // Neither decoder could make sense of any of them. The file can still be saved
-            // and opened elsewhere, unless it was deleted.
-            paths.isNotEmpty() -> Text(
-                if (filesOnDisk) "Portrait\ncannot be\nshown" else "Deleted",
+            // and opened elsewhere.
+            files.isNotEmpty() -> Text(
+                "Portrait\ncannot be\nshown",
                 style = MaterialTheme.typography.labelSmall,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -542,7 +534,7 @@ private fun Cryptography(entries: List<CryptographyEntry>) {
 
 private fun LazyListScope.files(
     report: DocumentReport,
-    filesOnDisk: Boolean,
+    held: HeldFiles,
     onOpenFile: (FileReport) -> Unit,
     onShowLog: () -> Unit,
 ) {
@@ -555,42 +547,26 @@ private fun LazyListScope.files(
             Group { GroupRow("Log", note = lineCount(report.log.size), onClick = onShowLog) }
         }
     }
-    // A read that wrote nothing has nothing to say here. It still says so once files have
-    // been deleted, because that is worth confirming.
-    if (!filesOnDisk || savedFiles(report, filesOnDisk).isNotEmpty()) {
+    if (held.all.isNotEmpty()) {
         part("storage") {
             Note(
-                if (filesOnDisk) {
-                    "These files are only in this app's cache, and are never backed up. They " +
-                        "are deleted when you read another document or reopen the app."
-                } else {
-                    "The files were deleted. What is still on screen is only in memory, and is " +
-                        "gone once you leave."
-                },
+                "The app keeps these files in memory only. They are gone once you leave this " +
+                    "document or close the app.",
             )
         }
     }
 }
 
-/**
- * Deleting or saving the files, always in reach while looking at them.
- *
- * They carry the holder's name, date of birth and face. Somebody who has read a document
- * and moved on should not have to guess whether a copy is still sitting on the phone.
- */
+/** Saving all of the files, always in reach while looking at them. */
 @Composable
-private fun FileActions(onDiscard: () -> Unit, onSaveAll: (() -> Unit)?) {
+private fun SaveAll(onSaveAll: () -> Unit) {
     Column {
         GroupDivider()
-        Row(
-            modifier = Modifier.padding(start = PAGE, top = 12.dp, end = PAGE, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            QuietButton("Delete now", onDiscard, Modifier.weight(1f))
-            if (onSaveAll != null) {
-                MainButton("Save all", onSaveAll, Modifier.weight(1f))
-            }
-        }
+        MainButton(
+            "Save all",
+            onSaveAll,
+            Modifier.fillMaxWidth().padding(start = PAGE, top = 12.dp, end = PAGE, bottom = 16.dp),
+        )
     }
 }
 

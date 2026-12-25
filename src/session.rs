@@ -70,10 +70,11 @@ pub struct ReadOptions {
     /// These are much larger than the rest, so a read that only wants the
     /// printed details is considerably quicker without them.
     pub read_binary_files: bool,
-    /// Where to write each file's contents, if anywhere. Data groups holding
-    /// images write those out next to the raw file.
+    /// Where to write each file's contents, if anywhere, with any images that are in it
+    /// next to it. They are in [`FileRead::dumped`] either way, so a caller that would
+    /// rather not have a document on disk leaves this out.
     pub dump_path: Option<PathBuf>,
-    /// Prefixed to every dumped filename, to keep documents apart.
+    /// Prefixed to the name of everything in [`FileRead::dumped`], to keep documents apart.
     pub file_prefix: String,
     /// Have the parsers print what they found, which is the CLI's output.
     pub print: bool,
@@ -427,8 +428,8 @@ pub struct FileRead {
     /// understood what it got.
     pub parsed: Option<ParsedDataGroup>,
     pub hash: HashCheck,
-    /// Everything written to disk for this file, when dumping was asked for.
-    pub dumped: Vec<PathBuf>,
+    /// What there is to keep of this file: its contents, then any images out of it.
+    pub dumped: Vec<types::DumpedFile>,
 }
 
 impl FileRead {
@@ -1283,7 +1284,7 @@ where
     });
 }
 
-/// Rebuild a read from files this app wrote out earlier.
+/// Rebuild a read from files that were saved earlier.
 ///
 /// Files are matched to data groups by name: a dump is written as `<prefix>-EF_DG1.bin`,
 /// so the part after the last dash says which file it is. Anything unrecognised is
@@ -1298,7 +1299,7 @@ where
 /// data groups are hashed and held against the EF.SOD sitting beside them. That is a
 /// property of the archive itself and needs no document present. It shows the set is
 /// internally consistent — the same thing it shows after a live read, and no more.
-pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) -> DocumentRead {
+pub fn read_from_files(files: &[(String, Vec<u8>)]) -> DocumentRead {
     let mut reads: Vec<FileRead> = vec![];
     let mut warnings: Vec<String> = vec![];
 
@@ -1308,45 +1309,27 @@ pub fn read_from_files(files: &[(String, Vec<u8>)], dump_path: Option<&Path>) ->
     let lds2_files = std::iter::empty();
     for dg_info in types::DATA_GROUPS.iter().chain(lds2_files) {
         let wanted = dump_name(dg_info.name);
-        let data = files
+        let Some((source, data)) = files
             .iter()
             .find(|(name, _)| file_stem_names(name) == wanted)
-            .map(|(_, bytes)| bytes.clone());
-        if data.is_none() {
+        else {
             continue;
-        }
+        };
 
-        let parsed = data
-            .as_ref()
-            .and_then(|bytes| (dg_info.parser)(bytes, dg_info, false));
+        let parsed = (dg_info.parser)(data, dg_info, false);
 
-        // The pictures a data group carries are not sitting in it ready to look at;
-        // they come out of it, and everything downstream — the portrait, a file's image
-        // strip — is a list of paths to ones that have been pulled out. So the same
-        // dumpers run here as after a live read, writing beside the files they came
-        // from and under the same names, which is what the archive already held.
-        let mut dumped = vec![];
-        if let (Some(dump_path), Some(file_data)) = (dump_path, &data) {
-            let source = files
-                .iter()
-                .find(|(name, _)| file_stem_names(name) == wanted)
-                .map(|(name, _)| name.as_str())
-                .unwrap_or(dg_info.name);
-            let base = Path::new(source)
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| dump_name(dg_info.name));
-            match (dg_info.dumper)(file_data, &parsed, dump_path, &base) {
-                Ok(paths) => dumped = paths,
-                Err(error) => warn!("Could not write {} out again: {}", dg_info.name, error),
-            }
-        }
+        // The pictures a data group carries are not sitting in it ready to look at, so
+        // they are taken out again here as after a live read, under the names they had.
+        let base = Path::new(source)
+            .file_stem()
+            .map_or(wanted, |stem| stem.to_string_lossy().into_owned());
+        let dumped = (dg_info.dumper)(data, &parsed, &base);
 
         reads.push(FileRead {
             name: dg_info.name,
             description: dg_info.description,
             file_id: dg_info.file_id,
-            data,
+            data: Some(data.clone()),
             parsed,
             hash: HashCheck::NoSecurityObject,
             dumped,
@@ -1492,7 +1475,19 @@ where
     return Ok(finish_file(dg_info, data, options, options.print));
 }
 
-/// Parse and (if asked) dump what was read of a file.
+/// Write files into a directory, which has to exist.
+fn write_files(files: &[types::DumpedFile], directory: &Path) -> std::io::Result<()> {
+    for file in files {
+        let path = directory.join(&file.name);
+        let mut target = std::fs::File::create(&path)?;
+        std::io::Write::write_all(&mut target, &file.data)?;
+        target.sync_all()?;
+        info!("<magenta>Saved to {}</>", path.to_string_lossy());
+    }
+    return Ok(());
+}
+
+/// Parse what was read of a file, and (if asked) write it out.
 fn finish_file(
     dg_info: &'static types::DataGroup,
     data: Option<Vec<u8>>,
@@ -1505,11 +1500,12 @@ fn finish_file(
     if let Some(ref file_data) = data {
         parsed = (dg_info.parser)(file_data, dg_info, print);
 
+        let filename = dump_name(&format!("{}-{}", options.file_prefix, dg_info.name));
+        dumped = (dg_info.dumper)(file_data, &parsed, &filename);
+        // Now rather than at the end, so that a read which fails later leaves these behind.
         if let Some(ref dump_path) = options.dump_path {
-            let filename = dump_name(&format!("{}-{}", options.file_prefix, dg_info.name));
-            match (dg_info.dumper)(file_data, &parsed, dump_path, &filename) {
-                Ok(paths) => dumped = paths,
-                Err(error) => warn!("Could not write {} out: {}", dg_info.name, error),
+            if let Err(error) = write_files(&dumped, dump_path) {
+                warn!("Could not write {} out: {}", dg_info.name, error);
             }
         }
     }
@@ -3019,7 +3015,7 @@ pub(crate) mod import_tests {
             ("X-EF_SOD.bin".to_string(), sod_over(&[(1, digest)])),
         ];
 
-        let read = read_from_files(&files, None);
+        let read = read_from_files(&files);
 
         assert!(
             read.integrity.security_object_read,
@@ -3048,7 +3044,7 @@ pub(crate) mod import_tests {
             ("X-EF_SOD.bin".to_string(), sod_over(&hashes)),
         ];
 
-        let read = read_from_files(&files, None);
+        let read = read_from_files(&files);
 
         assert_eq!(read.integrity.missing_from_ef_com, vec![14]);
         assert!(read
@@ -3084,7 +3080,7 @@ pub(crate) mod import_tests {
             ("X-EF_DG1.bin".to_string(), dg1),
             ("X-EF_SOD.bin".to_string(), sod_over(&[(1, digest)])),
         ];
-        let read = read_from_files(&files, None);
+        let read = read_from_files(&files);
         assert_eq!(read.file("EF.SOD").unwrap().hash, HashCheck::NotCovered);
         assert_eq!(read.file("EF.DG1").unwrap().hash, HashCheck::Matches);
     }
@@ -3098,7 +3094,7 @@ pub(crate) mod import_tests {
             ("X-EF_SOD.bin".to_string(), sod_over(&[(1, digest)])),
         ];
 
-        let read = read_from_files(&files, None);
+        let read = read_from_files(&files);
         assert_eq!(read.integrity.mismatched, vec![1]);
     }
 }
@@ -4002,18 +3998,29 @@ mod chip_check_tests {
         options.dump_path = Some(directory.clone());
         let (live, _) = read_with(with_lds2(&root), &options);
 
-        // What was saved reads the same as what came from the chip.
-        let saved: Vec<(String, Vec<u8>)> = live
+        // What the read hands over is also what was written, and nothing else was.
+        let mut saved: Vec<(String, Vec<u8>)> = live
             .files
             .iter()
             .flat_map(|file| &file.dumped)
-            .map(|path| {
-                let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                return (name, std::fs::read(path).unwrap());
+            .map(|file| (file.name.clone(), file.data.clone()))
+            .collect();
+        let mut written: Vec<(String, Vec<u8>)> = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let name = entry.file_name().into_string().unwrap();
+                return (name, std::fs::read(entry.path()).unwrap());
             })
             .collect();
         std::fs::remove_dir_all(&directory).unwrap();
-        let again = read_from_files(&saved, None);
+        saved.sort();
+        written.sort();
+        assert!(!saved.is_empty());
+        assert!(saved == written);
+
+        // What was saved reads the same as what came from the chip.
+        let again = read_from_files(&saved);
 
         for read in [&live, &again] {
             let Some(ParsedDataGroup::SignedRecords(stamps)) =

@@ -6,7 +6,6 @@ import android.util.Log
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.File
 
 /**
  * How both sides of the JNI boundary agree to spell things.
@@ -88,10 +87,16 @@ object PassaufNative {
     private fun withoutInput(error: Exception): String =
         error.javaClass.simpleName ?: "an exception"
 
+    /** Takes a document's files, once a read is through and before it returns. */
+    fun interface FileReceiver {
+        fun onFile(name: String, data: ByteArray)
+    }
+
     private external fun nativeReadDocument(
         optionsJson: String,
         transceiver: Transceiver,
         progress: ProgressListener?,
+        receiver: FileReceiver,
     ): String?
 
     private external fun nativeDecodeImage(data: ByteArray): IntArray?
@@ -126,10 +131,14 @@ object PassaufNative {
         }
     }
 
-    private external fun nativeReadFiles(pathsJson: String): String?
+    private external fun nativeReadFiles(
+        names: Array<String>,
+        contents: Array<ByteArray>,
+        receiver: FileReceiver,
+    ): String?
 
     /**
-     * Work out what a folder of data groups amounts to.
+     * Work out what a set of data groups amounts to.
      *
      * For opening a read that was saved earlier. Files are matched to data groups by
      * name, and what comes back has no session in it, because there was none: how a chip
@@ -139,14 +148,22 @@ object PassaufNative {
      * held against the EF.SOD beside them — because that is a property of the files
      * themselves.
      */
-    fun readFiles(paths: List<String>): DocumentReport {
-        val json = nativeReadFiles(passaufJson.encodeToString(paths))
-            ?: return DocumentReport(ok = false, error = "The passauf library returned nothing.")
+    fun readFiles(files: List<HeldFile>): DocumentRead {
+        val received = mutableListOf<HeldFile>()
+        val json = nativeReadFiles(
+            files.map { it.name }.toTypedArray(),
+            files.map { it.data }.toTypedArray(),
+        ) { name, data -> received.add(HeldFile(name, data)) }
+            ?: return DocumentRead(
+                DocumentReport(ok = false, error = "The passauf library returned nothing."),
+            )
         return try {
-            passaufJson.decodeFromString<DocumentReport>(json)
+            DocumentRead(passaufJson.decodeFromString<DocumentReport>(json), HeldFiles(received))
         } catch (error: Exception) {
             Log.e(TAG, "Could not read what passauf made of those files: ${withoutInput(error)}")
-            DocumentReport(ok = false, error = "Could not read what passauf returned.")
+            DocumentRead(
+                DocumentReport(ok = false, error = "Could not read what passauf returned."),
+            )
         }
     }
 
@@ -208,12 +225,9 @@ object PassaufNative {
      * passauf's decoders second, for what Android has no support for: the JPEG 2000 that a
      * great many issuers use for DG2, and the WSQ that fingerprints usually are.
      */
-    fun decodePicture(file: File): Bitmap? {
-        if (!file.exists()) {
-            return null
-        }
-        return BitmapFactory.decodeFile(file.absolutePath) ?: decodeImage(file.readBytes())
-    }
+    fun decodePicture(picture: HeldFile): Bitmap? =
+        BitmapFactory.decodeByteArray(picture.data, 0, picture.data.size)
+            ?: decodeImage(picture.data)
 
     /**
      * Decode a JPEG 2000 or WSQ image, which Android cannot do on its own.
@@ -254,22 +268,34 @@ object PassaufNative {
         options: ReadOptions,
         transceiver: Transceiver,
         progress: ProgressListener? = null,
-    ): DocumentReport {
-        val reportJson = nativeReadDocument(passaufJson.encodeToString(options), transceiver, progress)
-            ?: return DocumentReport(
-                ok = false,
-                error = "The passauf library returned nothing at all.",
+    ): DocumentRead {
+        val received = mutableListOf<HeldFile>()
+        val reportJson = nativeReadDocument(
+            passaufJson.encodeToString(options),
+            transceiver,
+            progress,
+        ) { name, data -> received.add(HeldFile(name, data)) }
+            ?: return DocumentRead(
+                DocumentReport(
+                    ok = false,
+                    error = "The passauf library returned nothing at all.",
+                ),
             )
 
         return try {
-            passaufJson.decodeFromString<DocumentReport>(reportJson)
+            DocumentRead(
+                passaufJson.decodeFromString<DocumentReport>(reportJson),
+                HeldFiles(received),
+            )
         } catch (error: Exception) {
             // A report we cannot read is still worth surfacing, since the raw
             // JSON usually says what went wrong.
-            DocumentReport(
-                ok = false,
-                error = "Could not read the report passauf returned: ${error.message}",
-                log = listOf(reportJson),
+            DocumentRead(
+                DocumentReport(
+                    ok = false,
+                    error = "Could not read the report passauf returned: ${error.message}",
+                    log = listOf(reportJson),
+                ),
             )
         }
     }
@@ -280,8 +306,6 @@ data class ReadOptions(
     val accessKey: AccessKey,
     /** Read DG2 and friends too. They hold the images, and are much larger. */
     val readBinaryFiles: Boolean = true,
-    /** Directory to write the document's files into. Must already exist. */
-    val dumpPath: String? = null,
     val filePrefix: String? = null,
     /**
      * One of info, debug, warn, error, off.
@@ -383,7 +407,7 @@ data class DocumentReport(
     val cardAccessCheck: CardAccessCheckReport? = null,
     val document: DocumentDetails? = null,
     val files: List<FileReport> = emptyList(),
-    /** Paths of the portraits that were extracted, best first. */
+    /** Names of the portraits that were extracted, best first; see [HeldFiles]. */
     val portraits: List<String> = emptyList(),
     val warnings: List<String> = emptyList(),
     val log: List<String> = emptyList(),
@@ -559,6 +583,7 @@ data class FileReport(
     val hashStatus: String,
     val expectedHash: String? = null,
     val actualHash: String? = null,
+    /** Names of what there is to keep of this file; see [HeldFiles]. */
     val dumped: List<String> = emptyList(),
     /** Of [dumped], the ones that are pictures the library pulled out. */
     val images: List<String> = emptyList(),

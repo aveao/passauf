@@ -47,12 +47,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import zone.ave.passauf.FileReport
+import zone.ave.passauf.HeldFile
+import zone.ave.passauf.HeldFiles
 import zone.ave.passauf.PassaufNative
 import zone.ave.passauf.Exporting
 import zone.ave.passauf.PendingExport
@@ -84,16 +85,16 @@ fun FileList(files: List<FileReport>, onOpen: (FileReport) -> Unit) {
 @Composable
 fun FileScreen(
     file: FileReport,
-    filesOnDisk: Boolean,
+    held: HeldFiles,
     /** Null while saving is turned off. */
     onExport: ((PendingExport) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val saved = remember(file, filesOnDisk) { onDisk(file.dumped, filesOnDisk) }
+    val saved = remember(file, held) { held.named(file.dumped) }
     // Which of the dumped files are pictures is the library's call, not something to
     // infer from a file extension here: a face image whose format the document failed to
     // name is dumped as .image_bin, and guessing by extension hid it.
-    val images = remember(file, filesOnDisk) { onDisk(file.images, filesOnDisk) }
+    val images = remember(file, held) { held.named(file.images) }
     // The page waits for its pictures, which are at the top of it: everything below would
     // jump down when they arrived.
     val pictures = decodedImages(images)
@@ -192,9 +193,6 @@ private fun SlowLoading(modifier: Modifier = Modifier) {
         }
     }
 }
-
-private fun onDisk(paths: List<String>, filesOnDisk: Boolean): List<File> =
-    if (filesOnDisk) paths.map(::File).filter { it.exists() } else emptyList()
 
 /** The rows of a machine readable zone, as wide as they are on the document. */
 @Composable
@@ -327,7 +325,7 @@ private fun ImageStrip(decoded: List<DecodedImage>, onExport: ((PendingExport) -
 }
 
 /** A picture, and the file it was decoded from. */
-internal data class DecodedImage(val file: File, val bitmap: Bitmap)
+internal data class DecodedImage(val file: HeldFile, val bitmap: Bitmap)
 
 /**
  * The pictures of one read that have been decoded, and null for those that could not be.
@@ -336,7 +334,7 @@ internal data class DecodedImage(val file: File, val bitmap: Bitmap)
  * not have to wait for it. One is made for each read and goes when the read does.
  */
 class DecodedPictures {
-    internal val byFile = mutableMapOf<File, Bitmap?>()
+    internal val byFile = mutableMapOf<HeldFile, Bitmap?>()
 }
 
 val LocalDecodedPictures = compositionLocalOf { DecodedPictures() }
@@ -351,7 +349,7 @@ val LocalDecodedPictures = compositionLocalOf { DecodedPictures() }
  * position here is not its position in [files].
  */
 @Composable
-internal fun decodedImages(files: List<File>): List<DecodedImage>? {
+internal fun decodedImages(files: List<HeldFile>): List<DecodedImage>? {
     val known = LocalDecodedPictures.current.byFile
     fun ready(): List<DecodedImage>? =
         if (known.keys.containsAll(files)) {

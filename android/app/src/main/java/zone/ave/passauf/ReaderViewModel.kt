@@ -116,7 +116,7 @@ data class AccessForm(
         KeyKind.CAN -> AccessKey.Can(cardAccessNumber.trim())
     }
 
-    /** Something to name this document's dump directory after. */
+    /** What the names of this document's files start with. */
     fun dumpName(): String = when (kind) {
         KeyKind.MRZ -> documentNumber.trim().uppercase().ifBlank { "document" }
         // A CAN is a shared secret rather than an identifier, so it does not go
@@ -185,7 +185,6 @@ sealed interface ReadState {
 
     data class Finished(
         val report: DocumentReport,
-        val directory: File?,
         /** What this read was unlocked with, so a failure can name the right fields. */
         val keyKind: KeyKind,
         /**
@@ -203,8 +202,8 @@ sealed interface ReadState {
          * answer is all it was denied.
          */
         val commandTooLong: Boolean = false,
-        /** False once the read's files have been deleted, by us or by the user. */
-        val filesOnDisk: Boolean = true,
+        /** The document's files, in memory only: they go when this does. */
+        val files: HeldFiles = HeldFiles(),
         /** Whether this came out of a saved file rather than off a chip. */
         val imported: Boolean = false,
     ) : ReadState
@@ -327,15 +326,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      */
     private var pendingExport: PendingExport? = null
 
-    /** A save being written, which the files it reads from must outlast. */
-    private var exportJob: Job? = null
-
-    /**
-     * A discard still waiting to sweep. A read waits for it before taking its own
-     * directory, or the late sweep would delete the new read's files mid-dump.
-     */
-    private var discardJob: Job? = null
-
     fun beginExport(export: PendingExport) {
         pendingExport = export
     }
@@ -360,7 +350,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             toast("Nothing was saved: the read was no longer open.")
             return
         }
-        exportJob = viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val message = try {
                 Exporting.write(context, target, export)
                 "Saved."
@@ -384,10 +374,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
-        // Anything still here belongs to a previous run of the app, which by
-        // now has either been exported or is not wanted. A crash mid-read is
-        // the usual reason for finding something.
-        sweepDocuments(keep = null)
+        // Reads are only held in memory, but up to 0.5.0 their files were written here, and
+        // an update leaves them behind.
+        val leftBehind = File(getApplication<Application>().cacheDir, "documents")
+        if (leftBehind.exists() && !leftBehind.deleteRecursively()) {
+            Log.w(TAG, "Could not delete what an older version left in the cache.")
+        }
     }
 
     fun updateForm(update: (AccessForm) -> AccessForm) {
@@ -444,32 +436,29 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _state.value = ReadState.Reading("opening", "Opening the saved read")
 
         readJob = viewModelScope.launch(Dispatchers.IO) {
-            // See onTagDiscovered: the directory below sweeps the old one away.
             previous?.join()
-            exportJob?.join()
-            discardJob?.join()
-            val directory = documentDirectory(name = "imported")
-            val report = try {
-                val files = Exporting.importFrom(getApplication(), source, directory)
+            val read = try {
+                val files = Exporting.importFrom(getApplication(), source)
                 if (files.isEmpty()) {
-                    DocumentReport(ok = false, error = "There was nothing in that file.")
+                    DocumentRead(
+                        DocumentReport(ok = false, error = "There was nothing in that file."),
+                    )
                 } else {
-                    PassaufNative.readFiles(files.map { it.absolutePath })
+                    PassaufNative.readFiles(files)
                 }
             } catch (error: Throwable) {
                 Log.e(TAG, "Could not open the saved read", error)
-                DocumentReport(
-                    ok = false,
-                    error = error.message ?: error.javaClass.simpleName,
+                DocumentRead(
+                    DocumentReport(
+                        ok = false,
+                        error = error.message ?: error.javaClass.simpleName,
+                    ),
                 )
-            }
-            if (!report.ok || !isActive) {
-                deleteFilesOf(directory)
             }
             if (isActive) {
                 _state.value = ReadState.Finished(
-                    report = report,
-                    directory = directory,
+                    report = read.report,
+                    files = read.files,
                     keyKind = _form.value.kind,
                     imported = true,
                 )
@@ -487,8 +476,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * the job is no longer active, so the read unwinds at the next APDU instead.
      *
      * Returns the job, which may still be inside that native call. Whatever starts next
-     * waits for it: it holds the tag and is writing into its own directory, and the next
-     * read would otherwise start talking to the same chip and sweep that directory away.
+     * waits for it: it holds the tag, and the next read would otherwise start talking to
+     * the same chip.
      */
     private fun abandonRead(): Job? {
         val job = readJob
@@ -523,10 +512,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         readJob = viewModelScope.launch(Dispatchers.IO) {
             previous?.join()
-            // Likewise a save still reading the last read's files, and a discard
-            // waiting on that save to sweep them.
-            exportJob?.join()
-            discardJob?.join()
             val form = _form.value
             val isoDep = IsoDep.get(tag)
             if (isoDep == null) {
@@ -535,16 +520,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         ok = false,
                         error = "That tag does not speak ISO-DEP, so it is not an eMRTD.",
                     ),
-                    null,
                     form.kind,
                 )
                 return@launch
             }
 
-            var directory: File? = null
             var method: String? = null
-            // Whether this read's files are ones the user has been shown.
-            var shown = false
             var link: TagLink? = null
             try {
                 isoDep.connect()
@@ -561,12 +542,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 link = chip
 
-                directory = documentDirectory(form)
-                val report = PassaufNative.readDocument(
+                val read = PassaufNative.readDocument(
                     options = ReadOptions(
                         accessKey = form.toAccessKey(),
                         readBinaryFiles = form.readImages,
-                        dumpPath = directory.absolutePath,
                         filePrefix = form.dumpName(),
                         logLevel = if (form.detailedLog) "debug" else "info",
                         terminal = _terminal.value.forReading(),
@@ -603,13 +582,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 if (isActive) {
                     _state.value =
                         ReadState.Finished(
-                            report,
-                            directory,
+                            read.report,
                             form.kind,
                             tagLost = chip.lost,
                             commandTooLong = chip.commandTooLong,
+                            files = read.files,
                         )
-                    shown = report.ok
                 }
             } catch (abandoned: CancellationException) {
                 Log.i(TAG, "Read abandoned.")
@@ -628,86 +606,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             ok = false,
                             error = error.message ?: error.javaClass.simpleName,
                         ),
-                        directory,
                         form.kind,
                         link?.lost == true,
                     )
                 }
             } finally {
                 runCatching { isoDep.close() }
-                // A read that failed, or that the user walked away from, has already
-                // written whatever it got to. Its report lists none of that, so nothing
-                // on screen would say the files are there or offer to delete them.
-                if (!shown) {
-                    directory?.let(::deleteFilesOf)
-                }
                 Log.i(TAG, "Read finished, tag released.")
             }
-        }
-    }
-
-    /**
-     * Delete the files of the read currently on screen.
-     *
-     * A document's data groups hold the holder's name, date of birth and face.
-     * The face is biometric data, so the less time it spends on disk the
-     * better; this is for a user who has looked at a read and wants it gone
-     * without waiting for the next one to clear it.
-     */
-    fun discardFiles() {
-        val finished = _state.value as? ReadState.Finished ?: return
-        _state.value = finished.copy(filesOnDisk = false)
-        // After any save in progress, which is reading them.
-        val export = exportJob
-        discardJob = viewModelScope.launch(Dispatchers.IO) {
-            export?.join()
-            sweepDocuments(keep = null)
-        }
-    }
-
-    /**
-     * A fresh directory for this read's files.
-     *
-     * Under the cache rather than the app's data directory: these files are
-     * disposable, the system may reclaim them under storage pressure, and they
-     * are never backed up or carried to a new device. Each read gets its own
-     * directory, and taking a new one deletes the last, so at most one
-     * document's files are ever on disk.
-     */
-    private fun documentDirectory(form: AccessForm): File = documentDirectory(form.dumpName())
-
-    private fun documentDirectory(name: String): File {
-        val root = File(getApplication<Application>().cacheDir, "documents")
-        val directory = File(root, "${System.currentTimeMillis()}-$name")
-        sweepDocuments(keep = directory)
-        directory.mkdirs()
-        return directory
-    }
-
-    /**
-     * Delete every read's files except, optionally, one.
-     *
-     * Deliberately not called when the user merely navigates back: a share
-     * hands the receiving app a content URI it may not have finished reading,
-     * and pulling the file out from under it would fail the export the user
-     * just asked for. Clearing on the next read and on the next start bounds
-     * this to one document, and [discardFiles] is there for right now.
-     */
-    private fun sweepDocuments(keep: File?) {
-        val root = File(getApplication<Application>().cacheDir, "documents")
-        val previous = root.listFiles() ?: return
-        for (directory in previous) {
-            if (directory != keep) {
-                deleteFilesOf(directory)
-            }
-        }
-    }
-
-    /** Delete one read's directory. */
-    private fun deleteFilesOf(directory: File) {
-        if (!directory.deleteRecursively()) {
-            // Not by name: a read's directory is named after its document number.
-            Log.w(TAG, "Could not delete a read's files.")
         }
     }
 }

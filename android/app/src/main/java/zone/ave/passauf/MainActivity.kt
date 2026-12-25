@@ -46,7 +46,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -73,7 +72,6 @@ import zone.ave.passauf.ui.TerminalScreen
 import zone.ave.passauf.ui.WaitingScreen
 import zone.ave.passauf.ui.everythingIn
 import zone.ave.passauf.ui.rememberExporter
-import zone.ave.passauf.ui.savedFiles
 
 /**
  * The whole app.
@@ -382,20 +380,19 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                         ) { Icon(Icons.Outlined.FileDownload, contentDescription = "Save the log") }
                     }
                     // The file itself. What was taken out of it can be saved from its page.
-                    file?.takeIf { finished.filesOnDisk && export != null }
-                        ?.let { it.dumped - it.images.toSet() }
-                        ?.map(::File)?.firstOrNull { it.exists() }
+                    file?.takeIf { export != null }
+                        ?.let { finished.files.named(it.dumped - it.images.toSet()) }
+                        ?.firstOrNull()
                         ?.let { whole ->
                             IconButton(onClick = { exporter(PendingExport.One(whole)) }) {
                                 Icon(Icons.Outlined.FileDownload, contentDescription = "Save this file")
                             }
                         }
                     finished?.takeIf { page == null && export != null }?.let { result ->
-                        val files = remember(result) {
-                            savedFiles(result.report, result.filesOnDisk)
-                        }
-                        if (files.isNotEmpty()) {
-                            IconButton(onClick = { exporter(everythingIn(result.report, files)) }) {
+                        if (result.files.all.isNotEmpty()) {
+                            IconButton(
+                                onClick = { exporter(everythingIn(result.report, result.files)) },
+                            ) {
                                 Icon(Icons.Outlined.FileDownload, contentDescription = "Save all files")
                             }
                         }
@@ -478,7 +475,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
 
         if (file != null) {
             CompositionLocalProvider(LocalDecodedPictures provides pictures) {
-                FileScreen(file, finished.filesOnDisk, onExport = export, modifier = modifier)
+                FileScreen(file, finished.files, onExport = export, modifier = modifier)
             }
             return@Scaffold
         }
@@ -531,8 +528,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 CompositionLocalProvider(LocalDecodedPictures provides pictures) {
                     ResultScreen(
                         report = current.report,
-                        filesOnDisk = current.filesOnDisk,
-                        onDiscardFiles = viewModel::discardFiles,
+                        held = current.files,
                         onExport = export,
                         onOpenFile = { page = it.name },
                         onShowLog = { page = LOG_PAGE },

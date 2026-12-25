@@ -251,15 +251,12 @@ mod tests {
         );
         let sod = crate::dg_parsers::certificates::tests::signed_sod(&lds_security_object);
 
-        let read = read_from_files(
-            &[
-                ("x-EF_CardAccess.bin".to_string(), card_access),
-                ("x-EF_CardSecurity.bin".to_string(), card_security),
-                ("x-EF_DG14.bin".to_string(), dg14),
-                ("x-EF_SOD.bin".to_string(), sod),
-            ],
-            None,
-        );
+        let read = read_from_files(&[
+            ("x-EF_CardAccess.bin".to_string(), card_access),
+            ("x-EF_CardSecurity.bin".to_string(), card_security),
+            ("x-EF_DG14.bin".to_string(), dg14),
+            ("x-EF_SOD.bin".to_string(), sod),
+        ]);
         let entries = cryptography(&read);
         let find = |mechanism: &str| {
             entries

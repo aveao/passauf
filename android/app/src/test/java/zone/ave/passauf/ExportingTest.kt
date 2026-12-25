@@ -78,25 +78,31 @@ class ExportingTest {
     /** A single file is named the same way, never after the whole document number. */
     @Test
     fun a_single_file_keeps_what_it_is_but_not_the_number() {
-        val file = java.io.File("/cache/documents/1-L898902C3/L898902C3-EF_DG2-pic1.jpeg")
+        val file = "L898902C3-EF_DG2-pic1.jpeg"
         val name = Exporting.singleFileName(file, "L898902C3", day)
         assertEquals("passauf-L898-2026-08-05-EF_DG2-pic1-NEVER-SHARE.jpeg", name)
         assertFalse(name.contains("902C"), "the whole document number is in the filename")
     }
 
-    /** An archive with files left out must not be reported as saved. */
+    private fun held(name: String) = HeldFile(name, byteArrayOf())
+
+    /** The report names its files, and only the ones that were handed over are found. */
     @Test
-    fun a_file_that_is_gone_fails_the_export() {
-        val present = java.io.File.createTempFile("passauf", ".bin")
-        try {
-            Exporting.requireAllPresent(listOf(present))
-            val error = assertFailsWith<java.io.IOException> {
-                Exporting.requireAllPresent(listOf(present, java.io.File("/nowhere/EF_DG2.bin")))
-            }
-            assertEquals("1 of 2 files are no longer on this phone.", error.message)
-        } finally {
-            present.delete()
-        }
+    fun files_are_found_by_the_names_a_report_gives_them() {
+        val files = HeldFiles(listOf(held("a-EF_DG2.bin"), held("a-EF_DG2-pic1.jpeg")))
+        val report = DocumentReport(
+            ok = true,
+            files = listOf(
+                FileReport(
+                    name = "EF.DG2", description = "", fileId = "", present = true, size = 0,
+                    hashStatus = "", images = listOf("a-EF_DG2-pic1.jpeg", "a-EF_DG2-pic2.jpeg"),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(files.all[1]),
+            files.named(report.files.flatMap { it.images }),
+        )
     }
 
     private fun zipOf(vararg entries: Pair<String, ByteArray>): java.io.InputStream {
@@ -111,41 +117,31 @@ class ExportingTest {
         return bytes.toByteArray().inputStream()
     }
 
-    private fun inScratchDirectory(block: (java.io.File) -> Unit) {
-        val directory = kotlin.io.path.createTempDirectory("passauf").toFile()
-        try {
-            block(directory)
-        } finally {
-            directory.deleteRecursively()
-        }
-    }
-
-    /** Entries land in the directory given, whatever path they claim. */
+    /** An entry is called by its bare name, whatever path it claims. */
     @Test
-    fun a_saved_read_unpacks_into_its_own_directory() = inScratchDirectory { directory ->
+    fun a_saved_read_unpacks_into_memory() {
         val archive = zipOf("a-EF_DG1.bin" to byteArrayOf(1, 2), "../../b-EF_COM.bin" to byteArrayOf(3))
-        val files = Exporting.unpack(archive, directory)
+        val files = Exporting.unpack(archive)
         assertEquals(listOf("a-EF_DG1.bin", "b-EF_COM.bin"), files.map { it.name })
-        assertEquals(listOf(directory, directory), files.map { it.parentFile })
-        assertEquals(listOf<Byte>(1, 2), files.first().readBytes().toList())
+        assertEquals(listOf<Byte>(1, 2), files.first().data.toList())
     }
 
     @Test
-    fun an_archive_too_large_to_be_a_read_is_refused() = inScratchDirectory { directory ->
+    fun an_archive_too_large_to_be_a_read_is_refused() {
         // The limit is on everything together, not on each file.
         val entries = arrayOf("a" to ByteArray(600), "b" to ByteArray(600))
-        assertEquals(2, Exporting.unpack(zipOf(*entries), directory, maxBytes = 1200).size)
+        assertEquals(2, Exporting.unpack(zipOf(*entries), maxBytes = 1200).size)
         assertFailsWith<java.io.IOException> {
-            Exporting.unpack(zipOf(*entries), directory, maxBytes = 1199)
+            Exporting.unpack(zipOf(*entries), maxBytes = 1199)
         }
         assertFailsWith<java.io.IOException> {
-            Exporting.unpack(zipOf(*entries), directory, maxEntries = 1)
+            Exporting.unpack(zipOf(*entries), maxEntries = 1)
         }
     }
 
     @Test
     fun a_file_without_a_data_group_name_is_called_by_its_extension() {
-        val file = java.io.File("/cache/documents/1-x/L898902C3.bin")
+        val file = "L898902C3.bin"
         assertEquals(
             "passauf-L898-2026-08-05-file-NEVER-SHARE.bin",
             Exporting.singleFileName(file, "L898902C3", day),
@@ -155,15 +151,15 @@ class ExportingTest {
     /** Nothing but the extension tells the two apart, and the number stays out of both. */
     @Test
     fun a_picture_few_apps_open_is_also_offered_as_a_png() {
-        val print = java.io.File("/x/L898902C-EF_DG3-pic1.wsq")
+        val print = held("L898902C-EF_DG3-pic1.wsq")
         assertEquals(
             "passauf-L898-2026-08-05-EF_DG3-pic1-NEVER-SHARE.png",
             Exporting.pngName(print, "L898902C", day),
         )
         assertEquals(true, Exporting.offersPng(print))
-        assertEquals(true, Exporting.offersPng(java.io.File("/x/L898902C-EF_DG2-pic1.jp2")))
-        assertFalse(Exporting.offersPng(java.io.File("/x/L898902C-EF_DG2-pic1.jpeg")))
-        assertFalse(Exporting.offersPng(java.io.File("/x/L898902C-EF_DG2-pic1.png")))
+        assertEquals(true, Exporting.offersPng(held("L898902C-EF_DG2-pic1.jp2")))
+        assertFalse(Exporting.offersPng(held("L898902C-EF_DG2-pic1.jpeg")))
+        assertFalse(Exporting.offersPng(held("L898902C-EF_DG2-pic1.png")))
     }
 
     /** Every picture but one that is a PNG already, which would be in there twice. */
@@ -173,7 +169,7 @@ class ExportingTest {
             "A-EF_DG2.bin", "A-EF_DG2-pic1.jp2", "A-EF_DG3-pic1.wsq", "A-EF_DG3-pic2.wsq",
             "A-EF_DG4-pic1.png", "A-EF_DG7-pic1.jpeg",
         )
-        val files = names.map { java.io.File("/x/$it") }
+        val files = names.map(::held)
         val pngs = Exporting.pngsFor(files, files.drop(1))
         assertEquals(
             listOf(

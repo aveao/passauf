@@ -83,8 +83,8 @@ fun SettingsScreen(
                 explanation = "Shows buttons to save a document's files and pictures, and the " +
                     "log, to this phone.\n\n" +
                     "Off by default, since a saved copy stays until you delete it, and other " +
-                    "apps may be able to open it. What a read leaves in this app is deleted " +
-                    "when you read another document or reopen the app.",
+                    "apps may be able to open it. Otherwise the app only keeps a " +
+                    "document in memory, until you leave it.",
                 checked = allowSaving,
                 onChange = onAllowSavingChange,
             )
