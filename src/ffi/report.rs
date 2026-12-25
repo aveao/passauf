@@ -9,7 +9,7 @@
 use serde::Serialize;
 
 use crate::dg_parsers::helpers as dg_helpers;
-use crate::dg_parsers::helpers::DateKind;
+use crate::dg_parsers::helpers::{DateKind, SigningPeriod, YearMonthDay};
 use crate::session::{
     self, ActiveAuthentication, Authentication, CardAccessCheck, ChipAuthentication,
     ChipAuthenticationMethod, DocumentRead, FileRead, HashCheck, Integrity, TerminalAuthentication,
@@ -306,7 +306,11 @@ pub fn build(read: &DocumentRead, log: Vec<String>) -> Report {
         cryptography: cryptography(read),
         card_access_check: card_access_check(&read.card_access_check),
         document: Some(document(read)),
-        files: read.files.iter().map(file).collect(),
+        files: read
+            .files
+            .iter()
+            .map(|one| file(one, signing_period(read)))
+            .collect(),
         portraits: portraits(read),
         warnings: read.warnings.clone(),
         log,
@@ -500,7 +504,7 @@ fn integrity(integrity: &Integrity) -> IntegrityReport {
     };
 }
 
-fn file(file: &FileRead) -> FileReport {
+fn file(file: &FileRead, signed: Option<SigningPeriod>) -> FileReport {
     let (hash_status, expected_hash, actual_hash) = match &file.hash {
         // For a file EF.SOD could never cover there is no check to have gone
         // missing, and saying one "was not checked" invites the reader to
@@ -533,7 +537,10 @@ fn file(file: &FileRead) -> FileReport {
         actual_hash,
         dumped: file.dumped.iter().map(|one| one.name.clone()).collect(),
         images: images(file).collect(),
-        details: file.parsed.as_ref().map_or_else(Vec::new, details),
+        details: file
+            .parsed
+            .as_ref()
+            .map_or_else(Vec::new, |parsed| details(parsed, signed)),
     };
 }
 
@@ -595,7 +602,7 @@ fn document(read: &DocumentRead) -> DocumentReport {
     let mut document = DocumentReport::default();
 
     if let Some(mrz) = read.mrz() {
-        fill_from_mrz(&mut document, mrz);
+        fill_from_mrz(&mut document, mrz, signing_period(read));
     } else if let Some(ParsedDataGroup::EFDG1(dg1)) =
         read.file("EF.DG1").and_then(|file| file.parsed.as_ref())
     {
@@ -618,7 +625,27 @@ fn document(read: &DocumentRead) -> DocumentReport {
     return document;
 }
 
-fn fill_from_mrz(document: &mut DocumentReport, mrz: &types::MRZ) {
+/// When the document can have been signed, as far as the certificate in EF.SOD says.
+fn signing_period(read: &DocumentRead) -> Option<SigningPeriod> {
+    let Some(ParsedDataGroup::EFSOD(sod)) =
+        read.file("EF.SOD").and_then(|file| file.parsed.as_ref())
+    else {
+        return None;
+    };
+    let date = |text: &Option<String>| -> Option<YearMonthDay> {
+        let text = text.as_ref()?.replace('-', "");
+        let (day, month, year) = dg_helpers::parse_dg_date(&text)?;
+        return Some((year, month, day));
+    };
+    let certificate = sod.signer.certificate.as_ref()?;
+    let from = date(&certificate.not_before)?;
+    return Some(SigningPeriod {
+        from,
+        until: date(&certificate.signs_until).filter(|until| *until >= from),
+    });
+}
+
+fn fill_from_mrz(document: &mut DocumentReport, mrz: &types::MRZ, signed: Option<SigningPeriod>) {
     // The two layouts hold the same fields in different places, so pull them
     // out once and fill the report the same way for both.
     let (
@@ -700,11 +727,12 @@ fn fill_from_mrz(document: &mut DocumentReport, mrz: &types::MRZ) {
     // filler throughout was never filled in, and is left out.
     let birth = DateKind::Birth {
         expiry: date_of_expiry,
+        signed,
     };
     document.date_of_birth =
         iso_date_from_mrz(date_of_birth, birth).or_else(|| raw_date(date_of_birth));
-    document.date_of_expiry =
-        iso_date_from_mrz(date_of_expiry, DateKind::Expiry).or_else(|| raw_date(date_of_expiry));
+    document.date_of_expiry = iso_date_from_mrz(date_of_expiry, DateKind::Expiry { signed })
+        .or_else(|| raw_date(date_of_expiry));
     document.optional_data = Some(optional_data).filter(|text| !text.is_empty());
 }
 
@@ -830,9 +858,9 @@ fn personal_details(dg11: &types::EFDG11) -> Vec<Detail> {
 /// came from. Here they are this file's contents, next to the rows they were read out
 /// of, so EF.DG1 can be checked on its own terms — which of those forty-four characters
 /// became the date of birth is not something anyone should have to count out by hand.
-fn mrz_details(mrz: &types::MRZ) -> Vec<Detail> {
+fn mrz_details(mrz: &types::MRZ, signed: Option<SigningPeriod>) -> Vec<Detail> {
     let mut document = DocumentReport::default();
-    fill_from_mrz(&mut document, mrz);
+    fill_from_mrz(&mut document, mrz, signed);
 
     let mut details = vec![];
     details.extend(Detail::optional("Format", &document.mrz_format));
@@ -921,7 +949,7 @@ fn document_details(dg12: &types::EFDG12) -> Vec<Detail> {
 }
 
 /// The rows to show for one file's parsed contents.
-fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
+fn details(parsed: &ParsedDataGroup, signed: Option<SigningPeriod>) -> Vec<Detail> {
     let mut details = vec![];
     match parsed {
         ParsedDataGroup::EFCom(ef_com) => {
@@ -975,7 +1003,7 @@ fn details(parsed: &ParsedDataGroup) -> Vec<Detail> {
             // whether or not it parsed: it is what the chip said either way.
             details.push(Detail::new("MRZ", types::mrz_rows(&dg1.raw_mrz).join("\n")));
             match &dg1.mrz {
-                Some(mrz) => details.extend(mrz_details(mrz)),
+                Some(mrz) => details.extend(mrz_details(mrz, signed)),
                 None => details.push(Detail::new("Contents", "Could not be parsed")),
             }
         }
@@ -1349,6 +1377,47 @@ mod tests {
         assert!(!is_extracted_image("no-extension"));
     }
 
+    /// The certificate in EF.SOD could sign from January to April 2024, so nobody in a
+    /// document it signed was born in May.
+    #[test]
+    fn the_signer_settles_the_century_of_a_birth() {
+        let ber = crate::helpers::encode_ber;
+        let sha256 = [
+            &[0x30, 0x0D, 0x06, 0x09][..],
+            &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01],
+            &[0x05, 0x00],
+        ]
+        .concat();
+        let hash = [&[0x02, 0x01, 0x01][..], &ber(&[0x04], &[0; 32])].concat();
+        let hashes = ber(&[0x30], &ber(&[0x30], &hash));
+        let security_object = [&[0x02, 0x01, 0x00][..], &sha256, &hashes].concat();
+        let sod =
+            crate::dg_parsers::certificates::tests::signed_sod(&ber(&[0x30], &security_object));
+
+        let born = |birth: &str, sod: Option<&Vec<u8>>| {
+            let mrz = format!(
+                "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<\
+                 L898902C36UTO{}2F3401019ZE184226B<<<<<10",
+                birth
+            );
+            let dg1 = ber(&[0x61], &ber(&[0x5F, 0x1F], mrz.as_bytes()));
+            let mut files = vec![("x-EF_DG1.bin".to_string(), dg1)];
+            files.extend(sod.map(|sod| ("x-EF_SOD.bin".to_string(), sod.clone())));
+            let report = super::build(&crate::session::read_from_files(&files), vec![]);
+            let born = report.document.unwrap().date_of_birth.unwrap();
+            // The file's own page says the same.
+            assert!(report
+                .files
+                .iter()
+                .flat_map(|file| &file.details)
+                .any(|detail| detail.label == "Date of birth" && detail.value == born));
+            return born;
+        };
+        assert_eq!(born("240501", Some(&sod)), "1924-05-01");
+        assert_eq!(born("240301", Some(&sod)), "2024-03-01");
+        assert_eq!(born("240501", None), "2024-05-01");
+    }
+
     /// The app shows dates as ISO and formats them itself, so a two-digit year
     /// has to have been resolved by the time it gets there.
     #[test]
@@ -1399,7 +1468,7 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        fill_from_mrz(&mut document, &mrz);
+        fill_from_mrz(&mut document, &mrz, None);
 
         assert_eq!(document.surname, Some("MUSTERMANN".to_string()));
         assert_eq!(document.given_names, Some("ERIKA".to_string()));
@@ -1445,7 +1514,7 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        fill_from_mrz(&mut document, &mrz);
+        fill_from_mrz(&mut document, &mrz, None);
 
         assert_eq!(document.issuing_state, Some("Germany (D)".to_string()));
         assert_eq!(document.nationality, Some("Germany (D)".to_string()));
@@ -1520,7 +1589,7 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        let details = mrz_details(&mrz);
+        let details = mrz_details(&mrz, None);
         let row = |label: &str| {
             details
                 .iter()
@@ -1543,15 +1612,18 @@ mod tests {
         let raw_mrz = format!("{:<<90}", "UBD");
         let mrz = types::MRZ::deserialize(&raw_mrz).unwrap();
         let mut document = DocumentReport::default();
-        fill_from_mrz(&mut document, &mrz);
+        fill_from_mrz(&mut document, &mrz, None);
         assert_eq!(document.mrz_checksums_valid, None);
         assert_eq!(document.document_number, None);
         assert_eq!(document.sex, None);
 
-        let rows = details(&ParsedDataGroup::EFDG1(types::EFDG1 {
-            raw_mrz,
-            mrz: Some(mrz),
-        }));
+        let rows = details(
+            &ParsedDataGroup::EFDG1(types::EFDG1 {
+                raw_mrz,
+                mrz: Some(mrz),
+            }),
+            None,
+        );
         let filler = "<".repeat(30);
         let first = format!("{:<<30}", "UBD");
         let zone = [first.as_str(), filler.as_str(), filler.as_str()].join("\n");
@@ -1572,10 +1644,13 @@ mod tests {
 
     #[test]
     fn a_zone_that_did_not_parse_is_shown_anyway() {
-        let rows = details(&ParsedDataGroup::EFDG1(types::EFDG1 {
-            raw_mrz: "NOT AN MRZ".to_string(),
-            mrz: None,
-        }));
+        let rows = details(
+            &ParsedDataGroup::EFDG1(types::EFDG1 {
+                raw_mrz: "NOT AN MRZ".to_string(),
+                mrz: None,
+            }),
+            None,
+        );
         assert_eq!(rows[0].value, "NOT AN MRZ");
         assert_eq!(rows[1].value, "Could not be parsed");
     }
@@ -1624,7 +1699,7 @@ mod tests {
                 "notCovered"
             };
             assert_eq!(
-                super::file(&file).hash_status,
+                super::file(&file, None).hash_status,
                 expected,
                 "{} reported the wrong hash status",
                 dg_info.name

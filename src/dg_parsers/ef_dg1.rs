@@ -32,13 +32,14 @@ impl types::TD1Mrz {
             &self.date_of_birth,
             dg_helpers::DateKind::Birth {
                 expiry: &self.date_of_expiry,
+                signed: None,
             },
         );
         dg_helpers::print_string_element("Legal Sex Marker", &dg_helpers::parse_mrz_sex(self.sex));
         dg_helpers::print_string_element_as_mrz_date(
             "Date of Expiry",
             &self.date_of_expiry,
-            dg_helpers::DateKind::Expiry,
+            dg_helpers::DateKind::Expiry { signed: None },
         );
         if self.optional_data_elements_line_1.len() != 0 {
             dg_helpers::print_string_element(
@@ -84,13 +85,14 @@ impl types::TD3Mrz {
             &self.date_of_birth,
             dg_helpers::DateKind::Birth {
                 expiry: &self.date_of_expiry,
+                signed: None,
             },
         );
         dg_helpers::print_string_element("Legal Sex Marker", &dg_helpers::parse_mrz_sex(self.sex));
         dg_helpers::print_string_element_as_mrz_date(
             "Date of Expiry",
             &self.date_of_expiry,
-            dg_helpers::DateKind::Expiry,
+            dg_helpers::DateKind::Expiry { signed: None },
         );
         dg_helpers::print_string_element(
             "Optional elements",

@@ -52,6 +52,10 @@ pub struct CertificateSummary {
     /// YYYY-MM-DD.
     pub not_before: Option<String>,
     pub not_after: Option<String>,
+    /// The last day its key may sign on, when the certificate says. ICAO 9303 p12 has it
+    /// say so for a Document Signer: the certificate outlives the key's use by as long as
+    /// the documents it signed are valid.
+    pub signs_until: Option<String>,
     pub public_key: Option<PublicKey>,
     /// The issuer's signature over this certificate.
     pub signature: SignatureSummary,
@@ -186,15 +190,19 @@ fn format_time(tlv: &ber::Tlv) -> Option<String> {
             let year = if year >= 50 { 1900 + year } else { 2000 + year };
             Some(format!("{}-{}-{}", year, digits(2..4)?, digits(4..6)?))
         }
-        // GeneralizedTime, YYYYMMDD...
-        0x18 => Some(format!(
-            "{}-{}-{}",
-            digits(0..4)?,
-            digits(4..6)?,
-            digits(6..8)?
-        )),
+        0x18 => format_generalized_time(text.as_bytes()),
         _ => None,
     };
+}
+
+/// Format what is in a GeneralizedTime, YYYYMMDD and a time, as YYYY-MM-DD.
+fn format_generalized_time(time: &[u8]) -> Option<String> {
+    let date = time.get(..8)?;
+    if !date.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let date = std::str::from_utf8(date).ok()?;
+    return Some(format!("{}-{}-{}", &date[..4], &date[4..6], &date[6..]));
 }
 
 /// Read a Certificate.
@@ -237,6 +245,7 @@ pub fn parse_certificate(certificate: &ber::Tlv) -> Option<CertificateSummary> {
         issuer: format_name(issuer),
         not_before: times.first().and_then(format_time),
         not_after: times.get(1).and_then(format_time),
+        signs_until: private_key_usage_end(&tbs_fields),
         public_key: parse_subject_public_key_info(spki),
         signature: summarize_signature(signature_algorithm, None, &signature),
     });
@@ -246,8 +255,12 @@ pub fn parse_certificate(certificate: &ber::Tlv) -> Option<CertificateSummary> {
 const TAG_CONTEXT_3: u32 = 0xA3;
 /// The tag of a SignerInfo's sid when it is a subjectKeyIdentifier, `[0] IMPLICIT`.
 const TAG_CONTEXT_0_PRIMITIVE: u32 = 0x80;
+/// The tag of a privateKeyUsagePeriod's notAfter, `[1] IMPLICIT`.
+const TAG_CONTEXT_1_PRIMITIVE: u32 = 0x81;
 /// id-ce-subjectKeyIdentifier, `2.5.29.14`.
 const OID_SUBJECT_KEY_IDENTIFIER: [u8; 3] = [0x55, 0x1D, 0x0E];
+/// id-ce-privateKeyUsagePeriod, `2.5.29.16`.
+const OID_PRIVATE_KEY_USAGE_PERIOD: [u8; 3] = [0x55, 0x1D, 0x10];
 
 /// How a SignerInfo names the certificate whose key made its signature.
 ///
@@ -287,42 +300,60 @@ fn parse_signer_identifier(signer_info: &ber::Tlv) -> Option<SignerIdentifier> {
     };
 }
 
-/// A certificate's subjectKeyIdentifier extension, when it has one.
+/// What a certificate's extension holds, when it has that one: the DER of its own type.
 ///
 /// ```text
 /// extensions [3] EXPLICIT SEQUENCE OF Extension
 /// Extension ::= SEQUENCE { extnID OID, critical BOOLEAN DEFAULT FALSE, extnValue OCTET STRING }
 /// ```
-///
-/// extnValue holds the DER of the extension's own type, here another OCTET STRING.
-fn subject_key_identifier(tbs_fields: &[ber::Tlv]) -> Option<Vec<u8>> {
+fn extension(tbs_fields: &[ber::Tlv], oid: &[u8]) -> Option<Vec<u8>> {
     let extensions = tbs_fields
         .iter()
         .find(|field| tag(field) == TAG_CONTEXT_3)
         .map(children)?;
-    let extensions = extensions.first().map(children)?;
-    for extension in extensions.iter() {
-        let fields = children(extension);
-        let is_identifier = fields.first().is_some_and(|oid| {
-            tag(oid) == TAG_OBJECT_IDENTIFIER
-                && primitive_bytes(oid).is_some_and(|oid| *oid == OID_SUBJECT_KEY_IDENTIFIER)
-        });
-        if !is_identifier {
-            continue;
+    let fields = extensions
+        .first()
+        .map(children)?
+        .iter()
+        .map(children)
+        .find(|fields| {
+            fields.first().is_some_and(|own| {
+                tag(own) == TAG_OBJECT_IDENTIFIER
+                    && primitive_bytes(own).is_some_and(|own| own == oid)
+            })
+        })?;
+    return fields
+        .iter()
+        .find(|field| tag(field) == TAG_OCTET_STRING)
+        .and_then(primitive_bytes)
+        .cloned();
+}
+
+/// A certificate's subjectKeyIdentifier, an OCTET STRING, when it has one.
+fn subject_key_identifier(tbs_fields: &[ber::Tlv]) -> Option<Vec<u8>> {
+    // An identifier is a hash or shorter, so its length is always one byte.
+    return match extension(tbs_fields, &OID_SUBJECT_KEY_IDENTIFIER)?.as_slice() {
+        [0x04, length, identifier @ ..] if usize::from(*length) == identifier.len() => {
+            Some(identifier.to_vec())
         }
-        let value = fields
-            .iter()
-            .find(|field| tag(field) == TAG_OCTET_STRING)
-            .and_then(primitive_bytes)?;
-        // An identifier is a hash or shorter, so its length is always one byte.
-        return match value.as_slice() {
-            [0x04, length, identifier @ ..] if usize::from(*length) == identifier.len() => {
-                Some(identifier.to_vec())
-            }
-            _ => None,
-        };
-    }
-    return None;
+        _ => None,
+    };
+}
+
+/// The end of a certificate's privateKeyUsagePeriod as YYYY-MM-DD, when it has one.
+///
+/// ```text
+/// PrivateKeyUsagePeriod ::= SEQUENCE {
+///     notBefore [0] IMPLICIT GeneralizedTime OPTIONAL,
+///     notAfter  [1] IMPLICIT GeneralizedTime OPTIONAL }
+/// ```
+fn private_key_usage_end(tbs_fields: &[ber::Tlv]) -> Option<String> {
+    let value = extension(tbs_fields, &OID_PRIVATE_KEY_USAGE_PERIOD)?;
+    let period = ber::Tlv::parse(&value).0.ok()?;
+    let end = children(&period)
+        .into_iter()
+        .find(|field| tag(field) == TAG_CONTEXT_1_PRIMITIVE)?;
+    return format_generalized_time(primitive_bytes(&end)?);
 }
 
 /// Whether a certificate is the one a SignerInfo's sid names.
@@ -489,6 +520,22 @@ pub(crate) mod tests {
             .concat(),
         );
         let ecdsa_sha384 = hex("300A 0608 2A8648CE3D040303");
+        let extension = |oid: &[u8], value: &[u8]| {
+            let fields = [encode_ber(&[0x06], oid), encode_ber(&[0x04], value)].concat();
+            return encode_ber(&[0x30], &fields);
+        };
+        let usage = [
+            encode_ber(&[0x80], b"20240101000000Z"),
+            encode_ber(&[0x81], b"20240401000000Z"),
+        ]
+        .concat();
+        let mut extensions = extension(&OID_PRIVATE_KEY_USAGE_PERIOD, &encode_ber(&[0x30], &usage));
+        if let Some(identifier) = key_identifier {
+            extensions.extend(extension(
+                &OID_SUBJECT_KEY_IDENTIFIER,
+                &encode_ber(&[0x04], identifier),
+            ));
+        }
         let tbs = encode_ber(
             &[0x30],
             &vec![
@@ -506,23 +553,7 @@ pub(crate) mod tests {
                 ),
                 name("UT", subject),
                 spki,
-                match key_identifier {
-                    Some(identifier) => encode_ber(
-                        &[0xA3],
-                        &encode_ber(
-                            &[0x30],
-                            &encode_ber(
-                                &[0x30],
-                                &vec![
-                                    encode_ber(&[0x06], &OID_SUBJECT_KEY_IDENTIFIER),
-                                    encode_ber(&[0x04], &encode_ber(&[0x04], identifier)),
-                                ]
-                                .concat(),
-                            ),
-                        ),
-                    ),
-                    None => vec![],
-                },
+                encode_ber(&[0xA3], &encode_ber(&[0x30], &extensions)),
             ]
             .concat(),
         );
@@ -609,6 +640,7 @@ pub(crate) mod tests {
         assert_eq!(certificate.issuer, "C=UT, CN=CSCA Utopia");
         assert_eq!(certificate.not_before.as_deref(), Some("2024-01-01"));
         assert_eq!(certificate.not_after.as_deref(), Some("2034-12-31"));
+        assert_eq!(certificate.signs_until.as_deref(), Some("2024-04-01"));
         assert_eq!(
             crate::dg_parsers::public_keys::describe_public_key(
                 certificate.public_key.as_ref().unwrap()

@@ -164,10 +164,31 @@ pub enum DateKind<'a> {
     /// that does not put it in the future.
     Past,
     /// A date of birth, which is in the past as well, and not after the date of expiry
-    /// (YYMMDD) in the same document: 20 on one that expired in 2010 is 1920.
-    Birth { expiry: &'a str },
-    /// A date of expiry, from [`FIRST_EXPIRY_YEAR`] on.
-    Expiry,
+    /// (YYMMDD) in the same document: 20 on one that expired in 2010 is 1920. Not after
+    /// the document was signed either, when that is known.
+    Birth {
+        expiry: &'a str,
+        signed: Option<SigningPeriod>,
+    },
+    /// A date of expiry, from [`FIRST_EXPIRY_YEAR`] on, and from when the document can
+    /// have been signed.
+    Expiry { signed: Option<SigningPeriod> },
+}
+
+/// Year, month and day, in the order that compares.
+pub type YearMonthDay = (u16, u8, u8);
+
+/// When a document can have been signed, by the certificate of the key that signed it.
+///
+/// Nothing has verified that certificate. That is enough for choosing between two
+/// centuries, and for nothing else.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SigningPeriod {
+    /// The certificate's first day.
+    pub from: YearMonthDay,
+    /// The last day its key may sign on. ICAO 9303 p12 has every Document Signer
+    /// certificate say so, and recommends three months at the most.
+    pub until: Option<YearMonthDay>,
 }
 
 /// The first year a document with a chip can have expired in.
@@ -222,24 +243,42 @@ pub(crate) fn parse_mrz_date_in(
         return None;
     }
     let date_numbers = text_to_numeric(text)?;
-    let year_last_two_digits = ((date_numbers[0] * 10) + date_numbers[1]) as u16;
-    let latest = match kind {
-        DateKind::Past | DateKind::Birth { .. } => this_year,
-        DateKind::Expiry => FIRST_EXPIRY_YEAR + 99,
-    };
-    // The latest year ending in these two digits that is not after `latest`.
-    let mut year = latest - latest % 100 + year_last_two_digits;
-    if year > latest {
-        year -= 100;
-    }
+    let short_year = ((date_numbers[0] * 10) + date_numbers[1]) as u16;
     let month = date_numbers[2] * 10 + date_numbers[3];
     let day = date_numbers[4] * 10 + date_numbers[5];
-    if let DateKind::Birth { expiry } = kind {
-        let expiry = parse_mrz_date_in(&expiry.to_string(), DateKind::Expiry, this_year);
-        if expiry.is_some_and(|(d, m, y)| (year, month, day) > (y, m, d)) {
-            year -= 100;
+    // The year ending in these two digits in the same century as `year`.
+    let near = |year: u16| year - year % 100 + short_year;
+
+    let year = if let DateKind::Expiry { signed } = kind {
+        let mut earliest = (FIRST_EXPIRY_YEAR, 1, 1);
+        if let Some(signed) = signed {
+            earliest = earliest.max(signed.from);
         }
-    }
+        let year = near(earliest.0);
+        if (year, month, day) < earliest {
+            year + 100
+        } else {
+            year
+        }
+    } else {
+        let mut latest = (this_year, 12, 31);
+        if let DateKind::Birth { expiry, signed } = kind {
+            let expiry = expiry.to_string();
+            let expiry = parse_mrz_date_in(&expiry, DateKind::Expiry { signed }, this_year);
+            if let Some((day, month, year)) = expiry {
+                latest = latest.min((year, month, day));
+            }
+            if let Some(until) = signed.and_then(|signed| signed.until) {
+                latest = latest.min(until);
+            }
+        }
+        let year = near(latest.0);
+        if (year, month, day) > latest {
+            year - 100
+        } else {
+            year
+        }
+    };
     return checked_date(day, month, year);
 }
 
@@ -729,7 +768,9 @@ mod tests {
 
     #[test]
     fn an_expiry_date_can_lie_ahead() {
-        let date = |text: &str| parse_mrz_date_in(&text.to_string(), DateKind::Expiry, 2026);
+        let date = |text: &str| {
+            parse_mrz_date_in(&text.to_string(), DateKind::Expiry { signed: None }, 2026)
+        };
         assert_eq!(date("360101"), Some((1, 1, 2036)));
         assert_eq!(date("470101"), Some((1, 1, 2047)));
     }
@@ -738,8 +779,13 @@ mod tests {
     #[test]
     fn an_expiry_date_is_not_before_the_first_chips() {
         for this_year in [2026, 2060] {
-            let date =
-                |text: &str| parse_mrz_date_in(&text.to_string(), DateKind::Expiry, this_year);
+            let date = |text: &str| {
+                parse_mrz_date_in(
+                    &text.to_string(),
+                    DateKind::Expiry { signed: None },
+                    this_year,
+                )
+            };
             assert_eq!(date("990909"), Some((9, 9, 2099)));
             assert_eq!(date("040101"), Some((1, 1, 2004)));
             assert_eq!(date("031231"), Some((31, 12, 2103)));
@@ -749,7 +795,14 @@ mod tests {
     #[test]
     fn nobody_is_born_after_their_document_expires() {
         let date = |text: &str, expiry: &str| {
-            parse_mrz_date_in(&text.to_string(), DateKind::Birth { expiry }, 2026)
+            parse_mrz_date_in(
+                &text.to_string(),
+                DateKind::Birth {
+                    expiry,
+                    signed: None,
+                },
+                2026,
+            )
         };
         assert_eq!(date("200301", "100301"), Some((1, 3, 1920)));
         assert_eq!(date("200301", "200228"), Some((1, 3, 1920)));
@@ -757,6 +810,33 @@ mod tests {
         assert_eq!(date("260301", "990909"), Some((1, 3, 2026)));
         // An expiry that is not a date says nothing about the birth.
         assert_eq!(date("200301", "<<<<<<"), Some((1, 3, 2020)));
+    }
+
+    /// Somebody of 95 whose document runs to 2025 was not born in 2020, which only when it
+    /// was signed can tell.
+    #[test]
+    fn the_signer_says_when_a_document_can_have_been_issued() {
+        let signed = Some(SigningPeriod {
+            from: (2015, 6, 1),
+            until: Some((2015, 9, 1)),
+        });
+        let birth = |text: &str| {
+            let kind = DateKind::Birth {
+                expiry: "250701",
+                signed,
+            };
+            return parse_mrz_date_in(&text.to_string(), kind, 2026);
+        };
+        assert_eq!(birth("200301"), Some((1, 3, 1920)));
+        assert_eq!(birth("150902"), Some((2, 9, 1915)));
+        // A child a few weeks old.
+        assert_eq!(birth("150801"), Some((1, 8, 2015)));
+
+        let expiry =
+            |text: &str| parse_mrz_date_in(&text.to_string(), DateKind::Expiry { signed }, 2026);
+        assert_eq!(expiry("250701"), Some((1, 7, 2025)));
+        assert_eq!(expiry("150601"), Some((1, 6, 2015)));
+        assert_eq!(expiry("150531"), Some((31, 5, 2115)));
     }
 
     #[test]
