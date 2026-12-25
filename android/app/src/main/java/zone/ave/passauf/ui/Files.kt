@@ -1,7 +1,6 @@
 package zone.ave.passauf.ui
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -357,28 +356,13 @@ internal fun decodedImages(files: List<File>): List<DecodedImage>? {
         if (decoded == null) {
             for (file in files.filterNot(known::containsKey)) {
                 known[file] = withContext(Dispatchers.IO) {
-                    runCatching { decodeImage(file) }.getOrNull()
+                    runCatching { PassaufNative.decodePicture(file) }.getOrNull()
                 }
             }
             decoded = ready()
         }
     }
     return decoded
-}
-
-/**
- * Decode an image a document carried, whatever it was encoded as.
- *
- * BitmapFactory first, since it handles JPEG and is hardware-accelerated;
- * passauf's decoders second, for what Android has no support for: the JPEG 2000 that a
- * great many issuers use for DG2, and the WSQ that fingerprints usually are.
- */
-private fun decodeImage(file: File): Bitmap? {
-    if (!file.exists()) {
-        return null
-    }
-    BitmapFactory.decodeFile(file.absolutePath)?.let { return it }
-    return PassaufNative.decodeImage(file.readBytes())
 }
 
 /**

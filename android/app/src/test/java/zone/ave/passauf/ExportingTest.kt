@@ -154,14 +154,34 @@ class ExportingTest {
 
     /** Nothing but the extension tells the two apart, and the number stays out of both. */
     @Test
-    fun a_fingerprint_is_also_offered_as_a_png() {
+    fun a_picture_few_apps_open_is_also_offered_as_a_png() {
         val print = java.io.File("/x/L898902C-EF_DG3-pic1.wsq")
         assertEquals(
             "passauf-L898-2026-08-05-EF_DG3-pic1-NEVER-SHARE.png",
             Exporting.pngName(print, "L898902C", day),
         )
         assertEquals(true, Exporting.offersPng(print))
-        assertFalse(Exporting.offersPng(java.io.File("/x/L898902C-EF_DG3.bin")))
-        assertFalse(Exporting.offersPng(java.io.File("/x/L898902C-EF_DG2-pic1.jp2")))
+        assertEquals(true, Exporting.offersPng(java.io.File("/x/L898902C-EF_DG2-pic1.jp2")))
+        assertFalse(Exporting.offersPng(java.io.File("/x/L898902C-EF_DG2-pic1.jpeg")))
+        assertFalse(Exporting.offersPng(java.io.File("/x/L898902C-EF_DG2-pic1.png")))
+    }
+
+    /** Every picture but one that is a PNG already, which would be in there twice. */
+    @Test
+    fun a_zip_has_every_picture_as_a_png() {
+        val names = listOf(
+            "A-EF_DG2.bin", "A-EF_DG2-pic1.jp2", "A-EF_DG3-pic1.wsq", "A-EF_DG3-pic2.wsq",
+            "A-EF_DG4-pic1.png", "A-EF_DG7-pic1.jpeg",
+        )
+        val files = names.map { java.io.File("/x/$it") }
+        val pngs = Exporting.pngsFor(files, files.drop(1))
+        assertEquals(
+            listOf(
+                "A-EF_DG2-pic1.png", "A-EF_DG3-pic1.png", "A-EF_DG3-pic2.png",
+                "A-EF_DG7-pic1.png",
+            ),
+            pngs.keys.toList(),
+        )
+        assertEquals("A-EF_DG3-pic2.wsq", pngs["A-EF_DG3-pic2.png"]?.name)
     }
 }

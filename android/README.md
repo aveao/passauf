@@ -25,9 +25,10 @@ the NFC connection, the camera and the screens.
   with images are large and slow to read, so there is a switch to leave them out.
 - **Check.** See [what is and is not checked](#what-is-and-is-not-checked) below.
 - **Save.** The result screen saves all the files as one zip, or a single file,
-  or the log, to wherever you pick in the system's file picker. Fingerprints in WSQ
-  can also be saved as PNG, one at a time. The first save shows a warning about what
-  the files contain.
+  or the log, to wherever you pick in the system's file picker. Images are
+  saved as they are on the chip, and the zip also has a PNG of each. JPEG 2000 and WSQ
+  images can be saved as PNG by themselves too. The first save shows a warning about
+  what the files contain.
 - **Open a saved read.** You can open a saved zip from the app's first screen. The files are parsed
   and checked again, but the zip has no record of the original session, so it cannot
   show how the app authenticated or whether Chip Authentication passed.

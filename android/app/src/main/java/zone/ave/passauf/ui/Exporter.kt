@@ -28,6 +28,7 @@ fun everythingIn(report: DocumentReport, files: List<File>): PendingExport =
     PendingExport.Everything(
         Exporting.exportName(report.document?.documentNumber, LocalDate.now()),
         files,
+        report.files.flatMap { it.images }.map(::File).filter { it in files },
     )
 
 /**

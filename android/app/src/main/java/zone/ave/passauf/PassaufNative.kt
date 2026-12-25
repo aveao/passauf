@@ -1,10 +1,12 @@
 package zone.ave.passauf
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Log
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.File
 
 /**
  * How both sides of the JNI boundary agree to spell things.
@@ -182,6 +184,20 @@ object PassaufNative {
             Log.e(TAG, "Could not read the parsed MRZ: ${withoutInput(error)}")
             MrzScanResult(problem = "Could not read what passauf returned.")
         }
+    }
+
+    /**
+     * Decode an image a document carried, whatever it was encoded as.
+     *
+     * BitmapFactory first, since it handles JPEG and is hardware-accelerated;
+     * passauf's decoders second, for what Android has no support for: the JPEG 2000 that a
+     * great many issuers use for DG2, and the WSQ that fingerprints usually are.
+     */
+    fun decodePicture(file: File): Bitmap? {
+        if (!file.exists()) {
+            return null
+        }
+        return BitmapFactory.decodeFile(file.absolutePath) ?: decodeImage(file.readBytes())
     }
 
     /**

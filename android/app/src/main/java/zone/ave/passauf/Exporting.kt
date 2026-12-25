@@ -26,7 +26,12 @@ import java.util.zip.ZipOutputStream
  */
 /** Something the user has asked to save, waiting for them to name the file. */
 sealed interface PendingExport {
-    data class Everything(val name: String, val files: List<File>) : PendingExport
+    /** Some of [files] are [pictures], which are saved as PNG too. */
+    data class Everything(
+        val name: String,
+        val files: List<File>,
+        val pictures: List<File>,
+    ) : PendingExport
     data class Log(val name: String, val text: String) : PendingExport
     /** Named when it is saved; see [Exporting.singleFileName]. */
     data class One(val file: File) : PendingExport
@@ -39,7 +44,7 @@ object Exporting {
     /** Write a pending export into the file the user named. Throws if it could not. */
     fun write(context: Context, target: Uri, export: PendingExport) {
         when (export) {
-            is PendingExport.Everything -> zipInto(context, target, export.files)
+            is PendingExport.Everything -> zipInto(context, target, export.files, export.pictures)
             is PendingExport.Log -> textInto(context, target, export.text)
             is PendingExport.One -> fileInto(context, target, export.file)
             is PendingExport.AsPng -> pngInto(context, target, export.picture)
@@ -51,15 +56,25 @@ object Exporting {
             ?: throw IOException("That file could not be opened for writing.")
 
     /**
-     * Whether a picture is also offered as a PNG: fingerprints compressed with WSQ, which
-     * only special software opens.
+     * Whether a picture is also offered as a PNG by itself: anything but the two formats
+     * that everything opens. Mostly JPEG 2000, and WSQ for fingerprints.
      */
-    fun offersPng(picture: File): Boolean = picture.extension.lowercase() == "wsq"
+    fun offersPng(picture: File): Boolean =
+        picture.extension.lowercase() !in setOf("jpeg", "jpg", "png")
 
-    /** Converted only now, so that no second copy of a fingerprint waits in the cache. */
+    /**
+     * The pictures to add to a zip as PNG, by the name each gets there. All of them, also
+     * those that would open as they are, so that a folder of them is all of one kind.
+     */
+    internal fun pngsFor(files: List<File>, pictures: List<File>): Map<String, File> {
+        val taken = files.map { it.name }.toSet()
+        return pictures.associateBy { "${it.nameWithoutExtension}.png" } - taken
+    }
+
+    /** Converted only now, so that no second copy of a picture waits in the cache. */
     private fun pngInto(context: Context, target: Uri, picture: File) {
         requireAllPresent(listOf(picture))
-        val bitmap = PassaufNative.decodeImage(picture.readBytes())
+        val bitmap = PassaufNative.decodePicture(picture)
             ?: throw IOException("The picture could not be converted.")
         open(context, target).use { sink ->
             if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, sink)) {
@@ -130,14 +145,30 @@ object Exporting {
      * All of the files or none of them: the system may clear the cache under storage
      * pressure, and an archive that came up short without a word would be found out
      * when it is too late to save it again.
+     *
+     * A picture that cannot be decoded only goes in as it is. The app says so where it
+     * would have shown it.
      */
-    fun zipInto(context: Context, target: Uri, files: List<File>) {
+    private fun zipInto(
+        context: Context,
+        target: Uri,
+        files: List<File>,
+        pictures: List<File>,
+    ) {
         requireAllPresent(files)
         open(context, target).use { sink ->
             ZipOutputStream(sink.buffered()).use { zip ->
                 for (file in files) {
                     zip.putNextEntry(ZipEntry(file.name))
                     file.inputStream().use { source -> source.copyTo(zip) }
+                    zip.closeEntry()
+                }
+                for ((name, picture) in pngsFor(files, pictures)) {
+                    val bitmap = PassaufNative.decodePicture(picture) ?: continue
+                    zip.putNextEntry(ZipEntry(name))
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, zip)) {
+                        throw IOException("A picture could not be converted.")
+                    }
                     zip.closeEntry()
                 }
             }
