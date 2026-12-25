@@ -403,6 +403,45 @@ fn pss_encode(
     return Some([block, digest, vec![0xBC]].concat());
 }
 
+/// What a file is to Terminal Authentication, going by its contents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// One or more card verifiable certificates, and nothing else.
+    Certificates,
+    /// A private key that can be used as it is.
+    PrivateKey,
+    Other,
+}
+
+impl FileKind {
+    /// For picking the useful files out of a pile of them.
+    pub fn of(contents: &[u8]) -> FileKind {
+        if certificates_in(contents).is_some() {
+            return FileKind::Certificates;
+        }
+        return match PrivateKey::parse(contents) {
+            Ok(_) => FileKind::PrivateKey,
+            Err(_) => FileKind::Other,
+        };
+    }
+}
+
+/// The certificates in a file, or None if there is anything else in it.
+fn certificates_in(contents: &[u8]) -> Option<Vec<Certificate>> {
+    let found = helpers::parse_tlvs(contents);
+    if found.is_empty() {
+        return None;
+    }
+    return found
+        .iter()
+        .map(|tlv| {
+            Some(tlv)
+                .filter(|tlv| helpers::get_tlv_tag(tlv) == TAG_CERTIFICATE)
+                .and_then(Certificate::parse)
+        })
+        .collect();
+}
+
 /// The certificates and the key a reader shows to a chip.
 #[derive(Clone)]
 pub struct TerminalCredentials {
@@ -428,15 +467,9 @@ impl TerminalCredentials {
     pub fn new(certificate_files: &[Vec<u8>], key: &[u8]) -> Result<TerminalCredentials, String> {
         let mut certificates: Vec<Certificate> = vec![];
         for contents in certificate_files {
-            let found = helpers::parse_tlvs(contents);
-            if found.is_empty() {
-                return Err("one of the files is not a card verifiable certificate".to_string());
-            }
-            for tlv in found.iter() {
-                let certificate = Some(tlv)
-                    .filter(|tlv| helpers::get_tlv_tag(tlv) == TAG_CERTIFICATE)
-                    .and_then(Certificate::parse)
-                    .ok_or("one of the files is not a card verifiable certificate")?;
+            let found = certificates_in(contents)
+                .ok_or("one of the files is not a card verifiable certificate")?;
+            for certificate in found {
                 if !certificates.contains(&certificate) {
                     certificates.push(certificate);
                 }
@@ -786,6 +819,30 @@ zT3SznGxe/GNCNxUWefV0BRa9+uLoN1rKsDTmIlmYuQSy6PjUkgOWJU=
             refusal(&[own], b"nonsense"),
             "the key does not work: it is not a private key passauf can read"
         );
+    }
+
+    #[test]
+    fn tells_what_a_file_is() {
+        let Chain {
+            root,
+            verifier,
+            terminal,
+        } = chain();
+        let own = verifier.certify(&terminal, 0x03);
+        let two = [own.clone(), root.certify(&verifier, 0x83)].concat();
+        for (contents, kind) in [
+            (&own[..], FileKind::Certificates),
+            (&two, FileKind::Certificates),
+            (&terminal.key_file(), FileKind::PrivateKey),
+            (RSA_KEY.as_bytes(), FileKind::PrivateKey),
+            (ENCRYPTED_KEY.as_bytes(), FileKind::Other),
+            (&own[..own.len() - 1], FileKind::Other),
+            (&[0; 138], FileKind::Other),
+            (b"Read me first", FileKind::Other),
+            (b"", FileKind::Other),
+        ] {
+            assert_eq!(FileKind::of(contents), kind);
+        }
     }
 
     #[test]

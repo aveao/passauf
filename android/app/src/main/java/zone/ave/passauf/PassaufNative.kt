@@ -111,6 +111,21 @@ object PassaufNative {
         }
     }
 
+    private external fun nativeTerminalFileKinds(filesJson: String): String?
+
+    /** What each of these files is to Terminal Authentication, in the same order. */
+    fun terminalFileKinds(files: List<ByteArray>): List<TerminalFileKind> {
+        val json = nativeTerminalFileKinds(
+            passaufJson.encodeToString(files.map { it.toHexString() }),
+        )
+        return try {
+            passaufJson.decodeFromString<List<TerminalFileKind>>(json.orEmpty())
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not read what the files are: ${withoutInput(error)}")
+            emptyList()
+        }
+    }
+
     private external fun nativeReadFiles(pathsJson: String): String?
 
     /**
@@ -288,6 +303,13 @@ data class ReadOptions(
  */
 @Serializable
 class TerminalOptions(val certificates: List<String>, val key: String)
+
+@Serializable
+enum class TerminalFileKind {
+    @SerialName("certificates") Certificates,
+    @SerialName("privateKey") PrivateKey,
+    @SerialName("other") Other,
+}
 
 @Serializable
 data class TerminalCheck(

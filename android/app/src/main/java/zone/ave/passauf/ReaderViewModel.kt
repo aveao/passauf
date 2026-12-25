@@ -210,6 +210,16 @@ sealed interface ReadState {
     ) : ReadState
 }
 
+/** What came out of a zip of certificates and keys. */
+internal fun foundInZip(kinds: List<TerminalFileKind>): String {
+    fun counted(kind: TerminalFileKind, one: String): String {
+        val count = kinds.count { it == kind }
+        return if (count == 1) "1 $one" else "${if (count == 0) "no" else count} ${one}s"
+    }
+    return "Found ${counted(TerminalFileKind.Certificates, "certificate file")} and " +
+        "${counted(TerminalFileKind.PrivateKey, "private key")}."
+}
+
 /** Just the scheme from "Authenticated with PACE (ECDH …)", which is too long for a row. */
 internal fun authenticationMethod(message: String): String =
     message.removePrefix("Authenticated with ").substringBefore(' ')
@@ -246,6 +256,22 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setTerminalKey(source: Uri) = pickForTerminal(listOf(source)) { files, picked ->
         TerminalFiles(files.certificates, picked.single())
+    }
+
+    /** Take every certificate and the key out of a zip, whatever else is in it. */
+    fun addTerminalZip(source: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val message = try {
+                val found = TerminalFiles.openZip(getApplication(), source)
+                val kinds = PassaufNative.terminalFileKinds(found.map { it.bytes })
+                _terminal.update { it.withAll(found, kinds, PassaufNative::checkTerminal) }
+                foundInZip(kinds)
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not open a zip for the terminal.", error)
+                "Could not open that file: ${error.message ?: "it could not be read"}"
+            }
+            withContext(Dispatchers.Main) { toast(message) }
+        }
     }
 
     fun forgetTerminal() {

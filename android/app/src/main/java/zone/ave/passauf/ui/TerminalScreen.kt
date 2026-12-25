@@ -18,11 +18,15 @@ import zone.ave.passauf.TerminalFiles
 @Composable
 fun TerminalScreen(
     files: TerminalFiles,
+    onAddZip: (Uri) -> Unit,
     onAddCertificates: (List<Uri>) -> Unit,
     onKey: (Uri) -> Unit,
     onForget: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val pickZip = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { source -> source?.let(onAddZip) }
     val pickCertificates = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { onAddCertificates(it) }
@@ -38,6 +42,10 @@ fun TerminalScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Note(
+            "This is only here as a test. It works, but do not rely on it. That is also why " +
+                "certificates and keys are not kept: they are gone once the app closes.",
+        )
+        Note(
             "Some files, such as fingerprints, are only for readers with a certificate from " +
                 "the document's issuer. If you have the certificates and the private key, " +
                 "reads can use them.",
@@ -49,9 +57,18 @@ fun TerminalScreen(
 
         Group {
             GroupRow(
+                "Add everything from a zip",
+                note = "Picks out the certificates and the key, whatever else is in it",
+                onClick = { pickZip.launch(arrayOf("application/zip", "*/*")) },
+            )
+            GroupDivider()
+            GroupRow(
                 "Add certificates",
-                note = files.certificates.joinToString(", ") { it.name }
-                    .ifEmpty { "Card verifiable certificates, in any order" },
+                note = when (files.certificates.size) {
+                    0 -> "Card verifiable certificates, in any order"
+                    in 1..3 -> files.certificates.joinToString("\n") { it.name }
+                    else -> "${files.certificates.size} files"
+                },
                 onClick = { pickCertificates.launch(anything) },
             )
             GroupDivider()
@@ -88,7 +105,6 @@ fun TerminalScreen(
         if (!files.isEmpty) {
             QuietButton("Remove all", onForget)
         }
-        Note("They are only kept in memory.")
     }
 }
 

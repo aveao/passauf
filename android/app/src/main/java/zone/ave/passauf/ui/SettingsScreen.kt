@@ -52,6 +52,9 @@ fun SettingsScreen(
     onAllowSavingChange: (Boolean) -> Unit,
     detailedLog: Boolean,
     onDetailedLogChange: (Boolean) -> Unit,
+    /** Who Terminal Authentication will be run as, if it will be. */
+    terminal: String?,
+    onShowTerminal: () -> Unit,
     onShowDevMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -95,6 +98,18 @@ fun SettingsScreen(
                     "turns itself off the next time the app starts.",
                 checked = detailedLog,
                 onChange = onDetailedLogChange,
+            )
+        }
+
+        Group {
+            GroupRow(
+                "Terminal Authentication",
+                note = if (terminal == null) {
+                    "Read restricted files, such as fingerprints, with certificates from the issuer"
+                } else {
+                    "On, as $terminal"
+                },
+                onClick = onShowTerminal,
             )
         }
 

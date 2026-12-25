@@ -251,7 +251,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     var licences by rememberSaveable { mutableStateOf(false) }
     // Likewise, by tapping the version five times.
     var devMenu by rememberSaveable { mutableStateOf(false) }
-    // And reached only from there.
+    // And one more, with a row of its own.
     var terminal by rememberSaveable { mutableStateOf(false) }
     // The camera is a way of filling the form in, not a step of reading a document, so
     // it is not a ReadState either. Saved, because turning the phone to fit a document
@@ -429,6 +429,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
         if (terminal) {
             TerminalScreen(
                 files = terminalFiles,
+                onAddZip = viewModel::addTerminalZip,
                 onAddCertificates = viewModel::addTerminalCertificates,
                 onKey = viewModel::setTerminalKey,
                 onForget = viewModel::forgetTerminal,
@@ -438,11 +439,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
         }
 
         if (devMenu) {
-            DevMenuScreen(
-                terminal = terminalFiles.holder,
-                onShowTerminal = { terminal = true },
-                modifier = modifier,
-            )
+            DevMenuScreen(modifier)
             return@Scaffold
         }
 
@@ -455,6 +452,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 onBlockScreenshotsChange = viewModel::setBlockScreenshots,
                 detailedLog = form.detailedLog,
                 onDetailedLogChange = { on -> viewModel.updateForm { it.copy(detailedLog = on) } },
+                terminal = terminalFiles.holder,
+                onShowTerminal = { terminal = true },
                 onShowDevMenu = { devMenu = true },
                 modifier = modifier,
             )

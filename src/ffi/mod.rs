@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::session::{self, AccessKey, ReadOptions};
 use crate::smartcard_abstractions::CallbackSmartcard;
-use crate::terminal_authentication::TerminalCredentials;
+use crate::terminal_authentication::{FileKind, TerminalCredentials};
 use crate::types::MRZ;
 
 mod logger;
@@ -577,6 +577,44 @@ pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeCheckTerminal<'
     });
 }
 
+/// Tell which files are certificates or a key for Terminal Authentication.
+///
+/// Takes a JSON array of their contents in hex, and returns one of "certificates",
+/// "privateKey" and "other" for each, as a JSON array in the same order.
+#[no_mangle]
+pub extern "system" fn Java_zone_ave_passauf_PassaufNative_nativeTerminalFileKinds<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    files_json: JString<'local>,
+) -> jstring {
+    return entry_point(&mut unowned_env, |env| {
+        let Ok(json) = files_json.try_to_string(env) else {
+            return JObject::null().into_raw();
+        };
+        return match env.new_string(terminal_file_kinds(&json)) {
+            Ok(text) => text.into_raw(),
+            Err(_) => JObject::null().into_raw(),
+        };
+    });
+}
+
+fn terminal_file_kinds(json: &str) -> String {
+    let files: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+    let kinds: Vec<&str> = files
+        .iter()
+        .map(|file| {
+            // One file that trips the parser up says nothing about the others.
+            let kind = catch_unwind(|| from_hex(file).map(|contents| FileKind::of(&contents)));
+            return match kind {
+                Ok(Some(FileKind::Certificates)) => "certificates",
+                Ok(Some(FileKind::PrivateKey)) => "privateKey",
+                _ => "other",
+            };
+        })
+        .collect();
+    return serde_json::to_string(&kinds).unwrap_or_default();
+}
+
 /// Everything that happens between the two JNI conversions.
 fn read<'local>(
     env_cell: &RefCell<&mut Env<'local>>,
@@ -907,6 +945,18 @@ mod tests {
         // The input is not repeated, since a private key can be in it.
         let check = check_terminal(r#"{"certificates":"5EC2E7"}"#);
         assert!(!check.problem.unwrap().contains("5EC2E7"));
+    }
+
+    #[test]
+    fn sorts_the_files_for_a_terminal() {
+        let root = Issuer::new("UTCVCA00001");
+        let files = [root.certify(&root, 0xC3), root.key_file(), b"junk".to_vec()];
+        let files: Vec<String> = files.iter().map(|file| session::hex(file)).collect();
+        assert_eq!(
+            terminal_file_kinds(&serde_json::to_string(&files).unwrap()),
+            r#"["certificates","privateKey","other"]"#
+        );
+        assert_eq!(terminal_file_kinds("not JSON"), "[]");
     }
 
     #[test]

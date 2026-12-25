@@ -24,11 +24,11 @@ the NFC connection, the camera and the screens.
   that EF.COM lists. If EF.COM cannot be read, the list in EF.SOD is used. The files
   with images are large and slow to read, so there is a switch to leave them out.
 - **Check.** See [what is and is not checked](#what-is-and-is-not-checked) below.
-- **Save.** Off until you turn on "Allow saving" in Settings. The result screen then saves all the files as one zip, or a single file,
-  or the log, to wherever you pick in the system's file picker. Images are
-  saved as they are on the chip, and the zip also has a PNG of each. JPEG 2000 and WSQ
-  images can be saved as PNG by themselves too. The first save shows a warning about
-  what the files contain.
+- **Save.** Off until you turn on "Allow saving" in Settings. The result screen then
+  saves all the files as one zip, or a single file, or the log, to wherever you pick in
+  the system's file picker. Images are saved as they are on the chip, and the zip also
+  has a PNG of each. JPEG 2000 and WSQ images can be saved as PNG by themselves too. The
+  first save shows a warning about what the files contain.
 - **Open a saved read.** You can open a saved zip from the app's first screen. The files are parsed
   and checked again, but the zip has no record of the original session, so it cannot
   show how the app authenticated or whether Chip Authentication passed.
@@ -135,7 +135,7 @@ published package, so copies are kept in `licenses/`.
 ## The JNI boundary
 
 The Rust side builds with `--no-default-features --features android`: no PC/SC,
-no Proxmark, no CLI, and JNI entry points instead. There are four, all in
+no Proxmark, no CLI, and JNI entry points instead. There are six, all in
 `src/ffi/mod.rs` at the repository root, with their Kotlin side in
 `PassaufNative.kt`:
 
@@ -145,6 +145,8 @@ no Proxmark, no CLI, and JNI entry points instead. There are four, all in
 | `nativeReadFiles` | Builds the same report from files unpacked out of a saved zip. Touches no card. |
 | `nativeParseMrz` | Finds an MRZ in the lines the camera's recogniser produced. Called for every frame. |
 | `nativeDecodeImage` | Decodes a JPEG 2000 or WSQ image to ARGB pixels. |
+| `nativeCheckTerminal` | Says whether certificates and a key can be used for Terminal Authentication. Touches no card. |
+| `nativeTerminalFileKinds` | Picks out which files are certificates or a key, for opening a zip of them. |
 
 `Transceiver.transceive(ByteArray): ByteArray?` is called for every APDU, and the app
 implements it with `IsoDep.transceive`. It returns `null` if the document left the
@@ -190,9 +192,10 @@ What is **not** checked:
   a Chip Authentication pass in this app does not show that the chip is genuine.
 - **Files that need Terminal Authentication.** Documents that restrict fingerprints (DG3)
   and irises (DG4) will not hand them over without it, and it takes certificates from the
-  issuer. The command-line tool can run it for those who have some. The app reads these
-  files if the document allows it.
-  LDS2 travel records, visas and more biometrics always need it. The app can show them
+  issuer. passauf comes with none. Those who have some can load them under "Terminal
+  Authentication" in Settings. That is only there as a test and must not be relied on, so
+  the app forgets them when it closes.
+  LDS2 travel records, visas and more biometrics always need it. The app can also show them
   from a zip of the files the command-line tool saved.
 
 ## Privacy
@@ -258,6 +261,7 @@ android/
 │       ├── MainActivity.kt        NFC reader mode, NFC on/off, which screen to show
 │       ├── CheckDigit.kt          the check digits shown beside typed details
 │       ├── MrzDate.kt             what a typed YYMMDD date means
+│       ├── Terminal.kt            certificates and key for Terminal Authentication
 │       ├── TagLink.kt             commands to the document, and why they stopped working
 │       ├── ReaderViewModel.kt     form state, the read, opening and saving reads
 │       ├── PassaufNative.kt       the JNI binding and the report's shape
@@ -281,6 +285,8 @@ android/
 │           ├── Haptics.kt         vibration for a chip found, read or lost
 │           ├── ImageViewer.kt     one picture, full screen
 │           ├── SettingsScreen.kt
+│           ├── TerminalScreen.kt  picking those certificates and the key
+│           ├── DevMenuScreen.kt
 │           ├── LicencesScreen.kt
 │           ├── Parts.kt           the rows, groups and buttons they all use
 │           └── Theme.kt           colours and fonts
