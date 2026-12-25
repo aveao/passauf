@@ -51,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import zone.ave.passauf.ui.BarTitle
 import zone.ave.passauf.ui.DecodedPictures
 import zone.ave.passauf.ui.DevMenuScreen
 import zone.ave.passauf.ui.FailureScreen
@@ -286,7 +287,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
+                    BarTitle(
                         when {
                             licences -> "Open-source licences"
                             terminal -> "Terminal Authentication"
@@ -294,7 +295,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                             settings -> "Settings"
                             scanning -> "Scan with camera"
                             showingLog -> "Log"
-                            file != null -> file.name
+                            file != null -> "${file.name} (${file.description})"
                             else -> title(state)
                         },
                     )

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -31,20 +32,27 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 
 /** How far every screen keeps its contents from the edges. */
 val PAGE = 20.dp
@@ -152,6 +160,32 @@ fun ToggleRow(
 
 @Composable
 fun GroupDivider() = HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+/**
+ * The title in the bar, smaller if that keeps it on one line and on two if nothing does.
+ * What is in a file can take more room than the name of a screen.
+ */
+@Composable
+fun BarTitle(text: String) {
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.copy(lineHeight = 1.25.em)
+    BoxWithConstraints {
+        val width = constraints.maxWidth
+        val size = remember(text, style, width, LocalDensity.current) {
+            (style.fontSize.value.toInt() downTo 14).map { it.sp }.firstOrNull {
+                measurer.measure(text, style.copy(fontSize = it), softWrap = false)
+                    .size.width <= width
+            }
+        }
+        Text(
+            text,
+            style = style,
+            fontSize = size ?: 14.sp,
+            maxLines = if (size == null) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
 
 /** The button for what a screen is there to do. */
 @Composable

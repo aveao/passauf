@@ -120,8 +120,14 @@ fun FileScreen(
         val (zones, details) = remember(file) { file.details.partition { ZONE.matches(it.value) } }
         zones.forEach { MachineReadableZone(it.label, it.value) }
 
+        if (details.isNotEmpty()) {
+            Column { details.forEach { DetailRow(it.label, detailText(it.value)) } }
+            GroupDivider()
+        }
+
+        // About the file rather than out of it, so below what it is opened for. What it
+        // holds is in the title.
         Column {
-            DetailRow("Contents", file.description)
             DetailRow("Size", sizeInWords(file.size))
             DetailRow("File ID", file.fileId)
             DetailRow("Hash", hashStatusText(file))
@@ -129,7 +135,6 @@ fun FileScreen(
                 Hash("In EF.SOD", file.expectedHash)
                 Hash("Of this file", file.actualHash)
             }
-            details.forEach { DetailRow(it.label, detailText(it.value)) }
         }
 
         if (saved.isNotEmpty() && onExport != null) {
