@@ -64,6 +64,8 @@ fun rememberExporter(
                 is PendingExport.Log -> job.name
                 is PendingExport.One ->
                     Exporting.singleFileName(job.file, documentNumber, LocalDate.now())
+                is PendingExport.AsPng ->
+                    Exporting.pngName(job.picture, documentNumber, LocalDate.now())
             }
         )
     }

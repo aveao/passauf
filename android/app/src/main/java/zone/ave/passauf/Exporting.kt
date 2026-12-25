@@ -1,6 +1,7 @@
 package zone.ave.passauf
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import java.io.File
 import java.io.IOException
@@ -29,6 +30,8 @@ sealed interface PendingExport {
     data class Log(val name: String, val text: String) : PendingExport
     /** Named when it is saved; see [Exporting.singleFileName]. */
     data class One(val file: File) : PendingExport
+    /** A picture as a PNG, for one in a format that hardly anything opens. */
+    data class AsPng(val picture: File) : PendingExport
 }
 
 object Exporting {
@@ -39,12 +42,31 @@ object Exporting {
             is PendingExport.Everything -> zipInto(context, target, export.files)
             is PendingExport.Log -> textInto(context, target, export.text)
             is PendingExport.One -> fileInto(context, target, export.file)
+            is PendingExport.AsPng -> pngInto(context, target, export.picture)
         }
     }
 
     private fun open(context: Context, target: Uri): OutputStream =
         context.contentResolver.openOutputStream(target)
             ?: throw IOException("That file could not be opened for writing.")
+
+    /**
+     * Whether a picture is also offered as a PNG: fingerprints compressed with WSQ, which
+     * only special software opens.
+     */
+    fun offersPng(picture: File): Boolean = picture.extension.lowercase() == "wsq"
+
+    /** Converted only now, so that no second copy of a fingerprint waits in the cache. */
+    private fun pngInto(context: Context, target: Uri, picture: File) {
+        requireAllPresent(listOf(picture))
+        val bitmap = PassaufNative.decodeImage(picture.readBytes())
+            ?: throw IOException("The picture could not be converted.")
+        open(context, target).use { sink ->
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, sink)) {
+                throw IOException("The picture could not be converted.")
+            }
+        }
+    }
 
     /**
      * What a read is saved as.
@@ -80,6 +102,10 @@ object Exporting {
         val suffix = if (extension.isEmpty()) "" else ".$extension"
         return "passauf-${numberPrefix(documentNumber)}$today-$stem-NEVER-SHARE$suffix"
     }
+
+    /** What [picture] is saved as once it is a PNG. */
+    fun pngName(picture: File, documentNumber: String?, today: LocalDate): String =
+        singleFileName(File("${picture.nameWithoutExtension}.png"), documentNumber, today)
 
     /** The first four characters of the number and a dash, or nothing. */
     private fun numberPrefix(documentNumber: String?): String {

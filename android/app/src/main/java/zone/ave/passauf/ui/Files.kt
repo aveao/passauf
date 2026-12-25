@@ -55,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import zone.ave.passauf.FileReport
 import zone.ave.passauf.PassaufNative
+import zone.ave.passauf.Exporting
 import zone.ave.passauf.PendingExport
 
 /** Every file that was read, each opening a page of its own. */
@@ -142,24 +143,39 @@ fun FileScreen(
                         if (index > 0) {
                             GroupDivider()
                         }
-                        GroupRow(
-                            one.name,
-                            note = if (one in images) "A picture" else null,
-                            onClick = { onExport(PendingExport.One(one)) },
-                            trailing = {
-                                Icon(
-                                    Icons.Outlined.FileDownload,
-                                    contentDescription = "Save",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            },
-                        )
+                        SaveRow(one.name, if (one in images) "A picture" else null) {
+                            onExport(PendingExport.One(one))
+                        }
+                        // Only for one that decoded, or there is nothing to convert.
+                        if (Exporting.offersPng(one) && pictures.any { it.file == one }) {
+                            GroupDivider()
+                            SaveRow("${one.nameWithoutExtension}.png", "The same picture, as a PNG") {
+                                onExport(PendingExport.AsPng(one))
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/** Something to save, by name. */
+@Composable
+private fun SaveRow(name: String, note: String?, onSave: () -> Unit) {
+    GroupRow(
+        name,
+        note = note,
+        onClick = onSave,
+        trailing = {
+            Icon(
+                Icons.Outlined.FileDownload,
+                contentDescription = "Save",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+    )
 }
 
 /** Nothing at first, as most pictures are ready before a spinner could be made out. */

@@ -151,4 +151,17 @@ class ExportingTest {
             Exporting.singleFileName(file, "L898902C3", day),
         )
     }
+
+    /** Nothing but the extension tells the two apart, and the number stays out of both. */
+    @Test
+    fun a_fingerprint_is_also_offered_as_a_png() {
+        val print = java.io.File("/x/L898902C-EF_DG3-pic1.wsq")
+        assertEquals(
+            "passauf-L898-2026-08-05-EF_DG3-pic1-NEVER-SHARE.png",
+            Exporting.pngName(print, "L898902C", day),
+        )
+        assertEquals(true, Exporting.offersPng(print))
+        assertFalse(Exporting.offersPng(java.io.File("/x/L898902C-EF_DG3.bin")))
+        assertFalse(Exporting.offersPng(java.io.File("/x/L898902C-EF_DG2-pic1.jp2")))
+    }
 }
