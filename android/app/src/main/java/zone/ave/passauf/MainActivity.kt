@@ -60,6 +60,7 @@ import zone.ave.passauf.ui.InputScreen
 import zone.ave.passauf.ui.LicencesScreen
 import zone.ave.passauf.ui.LocalDecodedPictures
 import zone.ave.passauf.ui.LogScreen
+import zone.ave.passauf.ui.LocalTextSelectable
 import zone.ave.passauf.ui.MainButton
 import zone.ave.passauf.ui.MessagePage
 import zone.ave.passauf.ui.Note
@@ -124,7 +125,7 @@ class MainActivity : ComponentActivity() {
         // The app switcher takes a picture of whatever was last on screen, which for
         // this app is a passport, and keeps it until the task is dismissed. Nobody asked
         // for that one, so it goes where it can, regardless of the setting. Deliberate
-        // screenshots are a separate question and stay the user's to answer.
+        // screenshots are a separate question, which Settings answers.
         //
         // Only from Android 13. Before that the single thumbnail cannot be suppressed on
         // its own: FLAG_SECURE takes it away along with every screenshot, which is the
@@ -135,7 +136,7 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.blockScreenshots.collect { block ->
+                viewModel.screenshotsBlocked.collect { block ->
                     if (block) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     } else {
@@ -475,7 +476,10 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
         }
 
         if (file != null) {
-            CompositionLocalProvider(LocalDecodedPictures provides pictures) {
+            CompositionLocalProvider(
+                LocalDecodedPictures provides pictures,
+                LocalTextSelectable provides allowSaving,
+            ) {
                 FileScreen(file, finished.files, onExport = export, modifier = modifier)
             }
             return@Scaffold
@@ -526,7 +530,10 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                 modifier = modifier,
             )
             is ReadState.Finished -> results.SaveableStateProvider("result") {
-                CompositionLocalProvider(LocalDecodedPictures provides pictures) {
+                CompositionLocalProvider(
+                    LocalDecodedPictures provides pictures,
+                    LocalTextSelectable provides allowSaving,
+                ) {
                     ResultScreen(
                         report = current.report,
                         held = current.files,

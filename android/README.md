@@ -232,10 +232,11 @@ the date, and only the first four characters of the document number.
 
 Settings has three switches that affect privacy, all explained on screen:
 
-- **Block screenshots.** Sets `FLAG_SECURE`. Off by default, and kept once set.
+- **Block screenshots.** Sets `FLAG_SECURE`. Always on while saving is not allowed;
+  with saving allowed it is off by default, and kept once set.
   The app switcher's preview is hidden either way on Android 13 and later.
-- **Allow saving.** Shows the buttons that save files, images and the log. Off by
-  default, and kept once set.
+- **Allow saving.** Shows the buttons that save files, images and the log, and lets
+  you take screenshots and select text. Off by default, and kept once set.
 - **Detailed log.** Records the messages exchanged with the document, for working
   out why a read went wrong. The files' contents are left out, but the log can
   still identify the document, so do not send it to anyone. It turns itself off

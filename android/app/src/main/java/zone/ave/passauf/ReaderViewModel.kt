@@ -13,9 +13,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -240,6 +242,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _allowSaving = MutableStateFlow(preferences.allowSaving)
     val allowSaving: StateFlow<Boolean> = _allowSaving.asStateFlow()
+
+    /** Whether the screen can be captured, which is a way of saving what is on it. */
+    val screenshotsBlocked: Flow<Boolean> =
+        combine(_blockScreenshots, _allowSaving) { block, allow -> block || !allow }
 
     fun setAllowSaving(allow: Boolean) {
         preferences.allowSaving = allow

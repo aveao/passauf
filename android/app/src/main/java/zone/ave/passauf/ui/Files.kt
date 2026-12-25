@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
@@ -212,7 +211,7 @@ private fun MachineReadableZone(label: String, rows: String) {
             modifier = Modifier.semantics { heading() },
         )
         Group {
-            SelectionContainer(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Selectable(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val style = MaterialTheme.typography.bodyLarge.copy(
                         fontFamily = OcrB,
@@ -272,7 +271,7 @@ private fun Hash(label: String, hash: String?) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        SelectionContainer {
+        Selectable {
             Text(
                 hash,
                 style = MaterialTheme.typography.bodySmall,

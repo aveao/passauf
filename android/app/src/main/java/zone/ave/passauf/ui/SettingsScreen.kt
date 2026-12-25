@@ -73,15 +73,18 @@ fun SettingsScreen(
                     "Off by default, since the printed page can be photographed anyway. Turn it " +
                     "on if you are sharing your screen, if your phone uploads screenshots " +
                     "somewhere, or if the document is not yours.\n\n" +
-                    recentsNote(),
-                checked = blockScreenshots,
+                    recentsNote() + "\n\n" +
+                    "Always on while saving is not allowed.",
+                checked = blockScreenshots || !allowSaving,
+                enabled = allowSaving,
                 onChange = onBlockScreenshotsChange,
             )
             GroupDivider()
             Setting(
                 title = "Allow saving",
                 explanation = "Shows buttons to save a document's files and pictures, and the " +
-                    "log, to this phone.\n\n" +
+                    "log, to this phone. It also lets you take screenshots, and select text " +
+                    "to copy it.\n\n" +
                     "Off by default, since a saved copy stays until you delete it, and other " +
                     "apps may be able to open it. Otherwise the app only keeps a " +
                     "document in memory, until you leave it.",
@@ -195,10 +198,11 @@ private fun Setting(
     explanation: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     Column(
         Modifier
-            .toggleable(checked, role = Role.Checkbox, onValueChange = onChange)
+            .toggleable(checked, enabled, role = Role.Checkbox, onValueChange = onChange)
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -208,7 +212,7 @@ private fun Setting(
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
-            Checkbox(checked = checked, onCheckedChange = null)
+            Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
         }
         Text(
             explanation,

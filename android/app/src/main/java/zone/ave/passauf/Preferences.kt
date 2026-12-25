@@ -26,6 +26,9 @@ class Preferences(context: Context) {
      * It is offered because the reasons to want it are real — a shared screen, a phone
      * that syncs its screenshots somewhere, someone else's document — and none of them
      * are ours to weigh.
+     *
+     * Only asked while [allowSaving] is on. Without it the screen cannot be captured
+     * whatever this says, since that is a way of saving too.
      */
     var blockScreenshots: Boolean
         get() = store.getBoolean(BLOCK_SCREENSHOTS, false)
@@ -36,7 +39,7 @@ class Preferences(context: Context) {
      *
      * Off by default: most people only want to look, and a saved copy of a passport is
      * the one thing here that outlasts the read. While it is off, nothing on screen
-     * offers it.
+     * offers it, and screenshots and selecting text are off as well.
      */
     var allowSaving: Boolean
         get() = store.getBoolean(ALLOW_SAVING, false)

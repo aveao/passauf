@@ -26,7 +26,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -202,11 +201,11 @@ private fun Holder(
     ) {
         Portrait(remember(report, held) { held.named(report.portraits) }, onExport)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            SelectionContainer {
+            Selectable {
                 Text(document.heading, style = MaterialTheme.typography.titleLarge)
             }
             document.documentNumber?.let {
-                SelectionContainer {
+                Selectable {
                     Text(it, style = MaterialTheme.typography.bodyLarge, fontFamily = OcrB)
                 }
             }
@@ -378,7 +377,7 @@ private fun LazyListScope.checks(report: DocumentReport, checks: List<Check>) {
                         if (index > 0) {
                             GroupDivider()
                         }
-                        SelectionContainer(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Selectable(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                             Text(warning, style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -479,7 +478,7 @@ private fun OpeningRow(
 @Composable
 private fun CheckRow(check: Check, startsOpen: Boolean) {
     OpeningRow(startsOpen, header = { CheckLine(check) }) {
-        SelectionContainer(Modifier.padding(start = 48.dp, end = 16.dp, bottom = 14.dp)) {
+        Selectable(Modifier.padding(start = 48.dp, end = 16.dp, bottom = 14.dp)) {
             Text(
                 check.detail,
                 style = MaterialTheme.typography.bodySmall,
@@ -522,7 +521,7 @@ private fun Cryptography(entries: List<CryptographyEntry>) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        SelectionContainer {
+                        Selectable {
                             Text(entry.description, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -598,7 +597,7 @@ internal fun DetailRow(label: String, value: String?) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SelectionContainer {
+            Selectable {
                 Text(
                     value,
                     style = MaterialTheme.typography.bodySmall,
@@ -628,7 +627,7 @@ internal fun DetailRow(label: String, value: String?) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SelectionContainer {
+            Selectable {
                 DetailValue(value)
             }
         }
@@ -650,7 +649,7 @@ internal fun DetailRow(label: String, value: String?) {
                 .alignByBaseline(),
         )
         // The values one at a time, so that copying one does not take its label along.
-        SelectionContainer(
+        Selectable(
             Modifier
                 .weight(0.64f)
                 .alignByBaseline()

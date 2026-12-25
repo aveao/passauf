@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -37,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -184,6 +187,18 @@ fun BarTitle(text: String) {
             maxLines = if (size == null) 2 else 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** Whether text can be selected, and so copied out of the app. Follows "Allow saving". */
+val LocalTextSelectable = compositionLocalOf { false }
+
+/** Text out of a document, which can be selected while the settings allow it. */
+@Composable
+fun Selectable(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val allowed = LocalTextSelectable.current
+    SelectionContainer(modifier) {
+        if (allowed) content() else DisableSelection(content)
     }
 }
 
