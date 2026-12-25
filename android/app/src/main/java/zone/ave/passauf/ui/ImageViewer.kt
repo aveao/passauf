@@ -50,7 +50,7 @@ private val BACKDROP = Color(0xFF0E1011)
 @Composable
 fun ImageViewer(
     image: Bitmap,
-    /** Null when there is no file left to save. */
+    /** Null when there is no file left to save, or saving is turned off. */
     onSave: (() -> Unit)?,
     onClose: () -> Unit,
 ) {

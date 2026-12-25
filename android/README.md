@@ -24,7 +24,7 @@ the NFC connection, the camera and the screens.
   that EF.COM lists. If EF.COM cannot be read, the list in EF.SOD is used. The files
   with images are large and slow to read, so there is a switch to leave them out.
 - **Check.** See [what is and is not checked](#what-is-and-is-not-checked) below.
-- **Save.** The result screen saves all the files as one zip, or a single file,
+- **Save.** Off until you turn on "Allow saving" in Settings. The result screen then saves all the files as one zip, or a single file,
   or the log, to wherever you pick in the system's file picker. Images are
   saved as they are on the chip, and the zip also has a PNG of each. JPEG 2000 and WSQ
   images can be saved as PNG by themselves too. The first save shows a warning about
@@ -231,10 +231,12 @@ under the cache rather than the app's data directory. That means:
 Saved files are named like `passauf-export-L898-2026-08-05-NEVER-SHARE.zip`:
 the date, and only the first four characters of the document number.
 
-Settings has two switches that affect privacy, both explained on screen:
+Settings has three switches that affect privacy, all explained on screen:
 
 - **Block screenshots.** Sets `FLAG_SECURE`. Off by default, and kept once set.
   The app switcher's preview is hidden either way on Android 13 and later.
+- **Allow saving.** Shows the buttons that save files, images and the log. Off by
+  default, and kept once set.
 - **Detailed log.** Records the messages exchanged with the document, for working
   out why a read went wrong. The files' contents are left out, but the log can
   still identify the document, so do not send it to anyone. It turns itself off
@@ -261,7 +263,7 @@ android/
 │       ├── PassaufNative.kt       the JNI binding and the report's shape
 │       ├── Exporting.kt           saving to and opening from a zip
 │       ├── MrzRecognizer.kt       Tesseract with the OCR-B model
-│       ├── Preferences.kt         keeps the Block screenshots setting
+│       ├── Preferences.kt         keeps the Block screenshots and Allow saving settings
 │       └── ui/
 │           ├── InputScreen.kt     the form
 │           ├── ScanMrzScreen.kt   the camera

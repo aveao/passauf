@@ -89,7 +89,8 @@ fun ResultScreen(
     report: DocumentReport,
     filesOnDisk: Boolean,
     onDiscardFiles: () -> Unit,
-    onExport: (PendingExport) -> Unit,
+    /** Null while saving is turned off. */
+    onExport: ((PendingExport) -> Unit)?,
     onOpenFile: (FileReport) -> Unit,
     onShowLog: () -> Unit,
     modifier: Modifier = Modifier,
@@ -132,7 +133,10 @@ fun ResultScreen(
                     }
                 }
                 if (tab == Tab.Files && saved.isNotEmpty()) {
-                    FileActions(onDiscardFiles, onSaveAll = { onExport(everythingIn(report, saved)) })
+                    FileActions(
+                        onDiscardFiles,
+                        onSaveAll = onExport?.let { { it(everythingIn(report, saved)) } },
+                    )
                 }
             }
         }
@@ -190,7 +194,7 @@ private fun Tabs(selected: Tab, failures: Int, onSelect: (Tab) -> Unit) {
 private fun Holder(
     report: DocumentReport,
     filesOnDisk: Boolean,
-    onExport: (PendingExport) -> Unit,
+    onExport: ((PendingExport) -> Unit)?,
 ) {
     val document = report.document ?: return
     Row(
@@ -231,7 +235,7 @@ private fun Holder(
 private fun Portrait(
     paths: List<String>,
     filesOnDisk: Boolean,
-    onExport: (PendingExport) -> Unit,
+    onExport: ((PendingExport) -> Unit)?,
 ) {
     val images = decodedImages(remember(paths) { paths.map(::File) })
     val image = images?.firstOrNull()
@@ -241,7 +245,7 @@ private fun Portrait(
         ImageViewer(
             image = image.bitmap,
             // The picture outlives its file, which can be deleted while it is on screen.
-            onSave = if (filesOnDisk) {
+            onSave = if (filesOnDisk && onExport != null) {
                 {
                     viewing = false
                     onExport(PendingExport.One(image.file))
@@ -276,10 +280,10 @@ private fun Portrait(
             )
             // Still being decoded, which is no reason to say that it cannot be.
             images == null -> Unit
-            // Neither decoder could make sense of any of them. They are all
-            // still saved, so the file can be opened elsewhere, unless they were deleted.
+            // Neither decoder could make sense of any of them. The file can still be saved
+            // and opened elsewhere, unless it was deleted.
             paths.isNotEmpty() -> Text(
-                if (filesOnDisk) "Saved,\nbut not\ndisplayable" else "Deleted",
+                if (filesOnDisk) "Portrait\ncannot be\nshown" else "Deleted",
                 style = MaterialTheme.typography.labelSmall,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -575,7 +579,7 @@ private fun LazyListScope.files(
  * and moved on should not have to guess whether a copy is still sitting on the phone.
  */
 @Composable
-private fun FileActions(onDiscard: () -> Unit, onSaveAll: () -> Unit) {
+private fun FileActions(onDiscard: () -> Unit, onSaveAll: (() -> Unit)?) {
     Column {
         GroupDivider()
         Row(
@@ -583,7 +587,9 @@ private fun FileActions(onDiscard: () -> Unit, onSaveAll: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             QuietButton("Delete now", onDiscard, Modifier.weight(1f))
-            MainButton("Save all", onSaveAll, Modifier.weight(1f))
+            if (onSaveAll != null) {
+                MainButton("Save all", onSaveAll, Modifier.weight(1f))
+            }
         }
     }
 }

@@ -229,6 +229,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _blockScreenshots.value = block
     }
 
+    private val _allowSaving = MutableStateFlow(preferences.allowSaving)
+    val allowSaving: StateFlow<Boolean> = _allowSaving.asStateFlow()
+
+    fun setAllowSaving(allow: Boolean) {
+        preferences.allowSaving = allow
+        _allowSaving.value = allow
+    }
+
     private val _terminal = MutableStateFlow(TerminalFiles())
     val terminal: StateFlow<TerminalFiles> = _terminal.asStateFlow()
 

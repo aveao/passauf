@@ -85,7 +85,8 @@ fun FileList(files: List<FileReport>, onOpen: (FileReport) -> Unit) {
 fun FileScreen(
     file: FileReport,
     filesOnDisk: Boolean,
-    onExport: (PendingExport) -> Unit,
+    /** Null while saving is turned off. */
+    onExport: ((PendingExport) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val saved = remember(file, filesOnDisk) { onDisk(file.dumped, filesOnDisk) }
@@ -129,10 +130,10 @@ fun FileScreen(
             details.forEach { DetailRow(it.label, detailText(it.value)) }
         }
 
-        if (saved.isNotEmpty()) {
+        if (saved.isNotEmpty() && onExport != null) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Saved from this file",
+                    "Save from this file",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.semantics { heading() },
@@ -273,15 +274,17 @@ internal fun sizeInWords(bytes: Int, locale: Locale = Locale.getDefault()): Stri
  * Tapping one opens it over the whole screen, where it can be saved.
  */
 @Composable
-private fun ImageStrip(decoded: List<DecodedImage>, onExport: (PendingExport) -> Unit) {
+private fun ImageStrip(decoded: List<DecodedImage>, onExport: ((PendingExport) -> Unit)?) {
     var viewing by remember(decoded) { mutableStateOf<DecodedImage?>(null) }
 
     viewing?.let { image ->
         ImageViewer(
             image = image.bitmap,
-            onSave = {
-                viewing = null
-                onExport(PendingExport.One(image.file))
+            onSave = onExport?.let { export ->
+                {
+                    viewing = null
+                    export(PendingExport.One(image.file))
+                }
             },
             onClose = { viewing = null },
         )
@@ -290,7 +293,13 @@ private fun ImageStrip(decoded: List<DecodedImage>, onExport: (PendingExport) ->
     if (decoded.isEmpty()) {
         // Which is what a JPEG 2000 that even our own decoder choked on looks like. The
         // file is still there to be exported.
-        Note("The image could not be decoded, but it was saved.")
+        Note(
+            if (onExport == null) {
+                "The image could not be decoded."
+            } else {
+                "The image could not be decoded. You can still save the file."
+            },
+        )
         return
     }
 

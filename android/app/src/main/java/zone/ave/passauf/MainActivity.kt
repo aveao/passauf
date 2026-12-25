@@ -238,6 +238,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     val state by viewModel.state.collectAsState()
     val form by viewModel.form.collectAsState()
     val blockScreenshots by viewModel.blockScreenshots.collectAsState()
+    val allowSaving by viewModel.allowSaving.collectAsState()
     val terminalFiles by viewModel.terminal.collectAsState()
 
     ReadHaptics(state)
@@ -275,11 +276,13 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
     val file = finished?.report?.files?.find { it.name == page }
     // Always here, rather than only with a result on screen, so that the picker's answer
     // has somewhere to land when the activity was recreated behind it.
-    val export = rememberExporter(
+    val exporter = rememberExporter(
         documentNumber = finished?.report?.document?.documentNumber,
         onBegin = viewModel::beginExport,
         onFinish = viewModel::finishExport,
     )
+    // Null while saving is turned off, and then nothing offers it.
+    val export = exporter.takeIf { allowSaving }
 
     Scaffold(
         topBar = {
@@ -366,7 +369,7 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                             Icon(Icons.Outlined.Tune, contentDescription = "Settings")
                         }
                     }
-                    if (showingLog) {
+                    if (showingLog && export != null) {
                         IconButton(
                             onClick = {
                                 export(
@@ -379,20 +382,20 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
                         ) { Icon(Icons.Outlined.FileDownload, contentDescription = "Save the log") }
                     }
                     // The file itself. What was taken out of it can be saved from its page.
-                    file?.takeIf { finished.filesOnDisk }
+                    file?.takeIf { finished.filesOnDisk && export != null }
                         ?.let { it.dumped - it.images.toSet() }
                         ?.map(::File)?.firstOrNull { it.exists() }
                         ?.let { whole ->
-                            IconButton(onClick = { export(PendingExport.One(whole)) }) {
+                            IconButton(onClick = { exporter(PendingExport.One(whole)) }) {
                                 Icon(Icons.Outlined.FileDownload, contentDescription = "Save this file")
                             }
                         }
-                    finished?.takeIf { page == null }?.let { result ->
+                    finished?.takeIf { page == null && export != null }?.let { result ->
                         val files = remember(result) {
                             savedFiles(result.report, result.filesOnDisk)
                         }
                         if (files.isNotEmpty()) {
-                            IconButton(onClick = { export(everythingIn(result.report, files)) }) {
+                            IconButton(onClick = { exporter(everythingIn(result.report, files)) }) {
                                 Icon(Icons.Outlined.FileDownload, contentDescription = "Save all files")
                             }
                         }
@@ -447,6 +450,8 @@ private fun PassaufApp(viewModel: ReaderViewModel, hasNfc: Boolean, nfcEnabled: 
             SettingsScreen(
                 onShowLicences = { licences = true },
                 blockScreenshots = blockScreenshots,
+                allowSaving = allowSaving,
+                onAllowSavingChange = viewModel::setAllowSaving,
                 onBlockScreenshotsChange = viewModel::setBlockScreenshots,
                 detailedLog = form.detailedLog,
                 onDetailedLogChange = { on -> viewModel.updateForm { it.copy(detailedLog = on) } },

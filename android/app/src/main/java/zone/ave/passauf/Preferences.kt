@@ -8,7 +8,7 @@ import android.content.Context
  * Not everything adjustable belongs here. Whether to read the images is a decision about
  * one document and lives on the form; whether the log records what was on the document
  * is deliberately forgotten when the app closes, so it lives on the form too. What is
- * left is one setting that is a genuine preference, and it is kept where preferences go.
+ * left are the genuine preferences, and they are kept where preferences go.
  */
 class Preferences(context: Context) {
 
@@ -31,8 +31,20 @@ class Preferences(context: Context) {
         get() = store.getBoolean(BLOCK_SCREENSHOTS, false)
         set(value) = store.edit().putBoolean(BLOCK_SCREENSHOTS, value).apply()
 
+    /**
+     * Whether anything can be saved out of the app.
+     *
+     * Off by default: most people only want to look, and a saved copy of a passport is
+     * the one thing here that outlasts the read. While it is off, nothing on screen
+     * offers it.
+     */
+    var allowSaving: Boolean
+        get() = store.getBoolean(ALLOW_SAVING, false)
+        set(value) = store.edit().putBoolean(ALLOW_SAVING, value).apply()
+
     private companion object {
         const val NAME = "passauf"
         const val BLOCK_SCREENSHOTS = "blockScreenshots"
+        const val ALLOW_SAVING = "allowSaving"
     }
 }

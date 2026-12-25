@@ -40,7 +40,7 @@ private const val SOURCE = "https://github.com/aveao/passauf"
  * decided here.
  *
  * The explanations are longer than a settings screen usually carries. That is on
- * purpose: both of these trade one real thing against another, and a switch with a
+ * purpose: all of these trade one real thing against another, and a switch with a
  * three-word label would be asking people to guess which.
  */
 @Composable
@@ -48,6 +48,8 @@ fun SettingsScreen(
     onShowLicences: () -> Unit,
     blockScreenshots: Boolean,
     onBlockScreenshotsChange: (Boolean) -> Unit,
+    allowSaving: Boolean,
+    onAllowSavingChange: (Boolean) -> Unit,
     detailedLog: Boolean,
     onDetailedLogChange: (Boolean) -> Unit,
     onShowDevMenu: () -> Unit,
@@ -71,6 +73,17 @@ fun SettingsScreen(
                     recentsNote(),
                 checked = blockScreenshots,
                 onChange = onBlockScreenshotsChange,
+            )
+            GroupDivider()
+            Setting(
+                title = "Allow saving",
+                explanation = "Shows buttons to save a document's files and pictures, and the " +
+                    "log, to this phone.\n\n" +
+                    "Off by default, since a saved copy stays until you delete it, and other " +
+                    "apps may be able to open it. What a read leaves in this app is deleted " +
+                    "when you read another document or reopen the app.",
+                checked = allowSaving,
+                onChange = onAllowSavingChange,
             )
             GroupDivider()
             Setting(
