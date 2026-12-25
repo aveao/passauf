@@ -42,16 +42,45 @@ data class MrzDate(val year: Int?, val month: Int?, val day: Int?) {
     }
 
     companion object {
-        /** The same as the library's, so the form and the result name the same year. */
-        const val EXPIRY_HORIZON_YEARS = 20
+        /**
+         * The years an expiry can be in. The same as the library's, so the form and the
+         * result name the same one: the first documents with a chip are from 2004, and a
+         * hundred years from there leave one for every two digits.
+         */
+        val EXPIRY_YEARS = 2004..2103
 
         /** Null for anything that is not a date, including one that is only half typed. */
-        fun parse(value: String, isBirth: Boolean, today: LocalDate = LocalDate.now()): MrzDate? {
+        fun parseExpiry(value: String): MrzDate? {
+            val (shortYear, month, day) = numbers(value) ?: return null
+            val year = 2000 + shortYear
+            return dateIn(if (year in EXPIRY_YEARS) year else year + 100, month, day)
+        }
+
+        /**
+         * Likewise. The latest year that puts it in the past, and not after [expiry], which
+         * is as printed too: somebody born in 20 whose document expired in 2010 was born in
+         * 1920. An expiry that is not a date yet is ignored.
+         */
+        fun parseBirth(
+            value: String,
+            expiry: String = "",
+            today: LocalDate = LocalDate.now(),
+        ): MrzDate? {
+            if (value.length == 6 && '<' in value) {
+                return withFillers(value, expiry, today)
+            }
+            val (shortYear, month, day) = numbers(value) ?: return null
+            val latest = listOfNotNull(today, parseExpiry(expiry)?.toLocalDate()).min()
+            val recent = dateIn(2000 + shortYear, month, day)
+            val tooLate = 2000 + shortYear > latest.year ||
+                recent?.toLocalDate()?.isAfter(latest) == true
+            return if (tooLate) dateIn(1900 + shortYear, month, day) else recent
+        }
+
+        /** Year, month and day as two digits each. */
+        private fun numbers(value: String): Triple<Int, Int, Int>? {
             if (value.length != 6) {
                 return null
-            }
-            if (isBirth && '<' in value) {
-                return withFillers(value, today)
             }
             val shortYear = value.substring(0, 2).toIntOrNull() ?: return null
             val month = value.substring(2, 4).toIntOrNull() ?: return null
@@ -61,13 +90,7 @@ data class MrzDate(val year: Int?, val month: Int?, val day: Int?) {
                 return null
             }
 
-            // Two digits do not say which century, so this is the library's guess: the
-            // latest that puts a birth in the past, and an expiry not too far ahead.
-            val latest = if (isBirth) today.year else today.year + EXPIRY_HORIZON_YEARS
-            val recent = dateIn(2000 + shortYear, month, day)
-            val tooLate = 2000 + shortYear > latest ||
-                (isBirth && recent?.toLocalDate()?.isAfter(today) == true)
-            return if (tooLate) dateIn(1900 + shortYear, month, day) else recent
+            return Triple(shortYear, month, day)
         }
 
         /**
@@ -77,7 +100,7 @@ data class MrzDate(val year: Int?, val month: Int?, val day: Int?) {
          * The scanner takes any mix of digits and fillers from the document, so nothing
          * of the kind can be refused here, or it could not be read at all.
          */
-        private fun withFillers(value: String, today: LocalDate): MrzDate? {
+        private fun withFillers(value: String, expiry: String, today: LocalDate): MrzDate? {
             if (value.any { it != '<' && it !in '0'..'9' }) {
                 return null
             }
@@ -85,7 +108,7 @@ data class MrzDate(val year: Int?, val month: Int?, val day: Int?) {
             if (known.isEmpty()) {
                 return MrzDate(null, null, null)
             }
-            return parse(known.padEnd(6, '0'), isBirth = true, today)
+            return parseBirth(known.padEnd(6, '0'), expiry, today)
         }
 
         private fun dateIn(year: Int, month: Int, day: Int): MrzDate? {

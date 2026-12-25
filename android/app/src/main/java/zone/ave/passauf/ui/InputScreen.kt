@@ -185,14 +185,23 @@ private fun MrzFields(form: AccessForm, onChange: ((AccessForm) -> AccessForm) -
         MrzDateField(
             label = "Date of birth",
             value = form.dateOfBirth,
+            date = MrzDate.parseBirth(form.dateOfBirth, form.dateOfExpiry),
             isBirth = true,
+            // Down to the earliest that a birth is taken for, which with an expiry in the
+            // past is a hundred years before that. The picker refuses a date outside these.
+            years = LocalDate.now().year.let { thisYear ->
+                val expiry = MrzDate.parseExpiry(form.dateOfExpiry)?.year ?: thisYear
+                minOf(thisYear, expiry) - 100..thisYear
+            },
             onValueChange = { value -> onChange { it.copy(dateOfBirth = value) } },
         )
 
         MrzDateField(
             label = "Date of expiry",
             value = form.dateOfExpiry,
+            date = MrzDate.parseExpiry(form.dateOfExpiry),
             isBirth = false,
+            years = MrzDate.EXPIRY_YEARS,
             onValueChange = { value -> onChange { it.copy(dateOfExpiry = value) } },
         )
     }
@@ -319,12 +328,15 @@ private fun CodeField(
 private fun MrzDateField(
     label: String,
     value: String,
+    /** What [value] says, or null while it is not a date. */
+    date: MrzDate?,
     isBirth: Boolean,
+    /** The years to pick from. */
+    years: IntRange,
     onValueChange: (String) -> Unit,
 ) {
     var pickerOpen by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    val date = remember(value, isBirth) { MrzDate.parse(value, isBirth) }
     // Half a date is not wrong while it is still being typed.
     val wrong = date == null && (value.length == 6 || (value.isNotEmpty() && !focused))
 
@@ -386,11 +398,7 @@ private fun MrzDateField(
         // Opens on what is already in the field, if that is a whole date.
         initialSelectedDateMillis = date?.toLocalDate()
             ?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
-        // The years two digits can stand for, which is what will be made of the choice.
-        yearRange = LocalDate.now().year.let { thisYear ->
-            val latest = if (isBirth) thisYear else thisYear + MrzDate.EXPIRY_HORIZON_YEARS
-            latest - 99..latest
-        },
+        yearRange = years,
     )
     DatePickerDialog(
         onDismissRequest = { pickerOpen = false },

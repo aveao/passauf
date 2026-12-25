@@ -30,7 +30,9 @@ impl types::TD1Mrz {
         dg_helpers::print_string_element_as_mrz_date(
             "Date of Birth",
             &self.date_of_birth,
-            dg_helpers::DateKind::Past,
+            dg_helpers::DateKind::Birth {
+                expiry: &self.date_of_expiry,
+            },
         );
         dg_helpers::print_string_element("Legal Sex Marker", &dg_helpers::parse_mrz_sex(self.sex));
         dg_helpers::print_string_element_as_mrz_date(
@@ -80,7 +82,9 @@ impl types::TD3Mrz {
         dg_helpers::print_string_element_as_mrz_date(
             "Date of Birth",
             &self.date_of_birth,
-            dg_helpers::DateKind::Past,
+            dg_helpers::DateKind::Birth {
+                expiry: &self.date_of_expiry,
+            },
         );
         dg_helpers::print_string_element("Legal Sex Marker", &dg_helpers::parse_mrz_sex(self.sex));
         dg_helpers::print_string_element_as_mrz_date(

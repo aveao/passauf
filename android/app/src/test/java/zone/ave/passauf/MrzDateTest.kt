@@ -12,8 +12,8 @@ class MrzDateTest {
 
     private val today = LocalDate.of(2026, 8, 5)
 
-    private fun birth(value: String) = MrzDate.parse(value, isBirth = true, today)
-    private fun expiry(value: String) = MrzDate.parse(value, isBirth = false, today)
+    private fun birth(value: String) = MrzDate.parseBirth(value, today = today)
+    private fun expiry(value: String) = MrzDate.parseExpiry(value)
 
     @Test
     fun nobody_was_born_after_today() {
@@ -22,11 +22,25 @@ class MrzDateTest {
         assertEquals(LocalDate.of(1974, 8, 12), birth("740812")?.toLocalDate())
     }
 
+    /** Nothing with a chip expired before there were documents with one. */
     @Test
-    fun an_expiry_is_at_most_twenty_years_ahead() {
+    fun an_expiry_is_not_before_the_first_chips() {
         assertEquals(LocalDate.of(2031, 4, 15), expiry("310415")?.toLocalDate())
-        assertEquals(2046, expiry("461231")?.year)
-        assertEquals(1999, expiry("990101")?.year)
+        assertEquals(LocalDate.of(2099, 9, 9), expiry("990909")?.toLocalDate())
+        assertEquals(2004, expiry("040101")?.year)
+        assertEquals(2103, expiry("031231")?.year)
+    }
+
+    @Test
+    fun nobody_is_born_after_their_document_expires() {
+        fun birth(value: String, expiry: String) = MrzDate.parseBirth(value, expiry, today)?.year
+        assertEquals(1920, birth("200301", "100301"))
+        assertEquals(1920, birth("200301", "200228"))
+        assertEquals(1920, birth("20<<<<", "100301"))
+        assertEquals(2020, birth("200301", "300301"))
+        assertEquals(2026, birth("260301", "990909"))
+        // Not typed yet.
+        assertEquals(2020, birth("200301", "10"))
     }
 
     @Test

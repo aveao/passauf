@@ -148,13 +148,13 @@ private fun EnteredDetails(form: AccessForm) {
                 Entered(
                     "Date of birth",
                     form.dateOfBirth,
-                    MrzDate.parse(form.dateOfBirth, isBirth = true)?.inWords(),
+                    MrzDate.parseBirth(form.dateOfBirth, form.dateOfExpiry)?.inWords(),
                 )
                 GroupDivider()
                 Entered(
                     "Date of expiry",
                     form.dateOfExpiry,
-                    MrzDate.parse(form.dateOfExpiry, isBirth = false)?.inWords(),
+                    MrzDate.parseExpiry(form.dateOfExpiry)?.inWords(),
                 )
             }
             KeyKind.CAN -> Entered("Card Access Number", form.cardAccessNumber)

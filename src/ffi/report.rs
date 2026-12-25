@@ -698,8 +698,11 @@ fn fill_from_mrz(document: &mut DocumentReport, mrz: &types::MRZ) {
     // A date that is not one (8501<<, or a 00 for an unknown day) is passed on as
     // written, which the app shows as it stands rather than as a wrong date. One that is
     // filler throughout was never filled in, and is left out.
+    let birth = DateKind::Birth {
+        expiry: date_of_expiry,
+    };
     document.date_of_birth =
-        iso_date_from_mrz(date_of_birth, DateKind::Past).or_else(|| raw_date(date_of_birth));
+        iso_date_from_mrz(date_of_birth, birth).or_else(|| raw_date(date_of_birth));
     document.date_of_expiry =
         iso_date_from_mrz(date_of_expiry, DateKind::Expiry).or_else(|| raw_date(date_of_expiry));
     document.optional_data = Some(optional_data).filter(|text| !text.is_empty());
