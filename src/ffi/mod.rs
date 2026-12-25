@@ -739,14 +739,15 @@ fn report(env: &mut Env<'_>, progress: &JObject<'_>, stage: &session::Progress) 
         session::Progress::Authenticating => "authenticating",
         session::Progress::Authenticated(_) => "authenticated",
         session::Progress::ReadingFile(..) => "readingFile",
-        session::Progress::CheckingChip => "checkingChip",
+        session::Progress::CheckingChip(_) => "checkingChip",
         session::Progress::Checking => "checking",
         session::Progress::Done => "done",
     };
 
     // Zeros where there is nothing to count, which spares the app a boxed null.
     let counts = match stage {
-        session::Progress::ReadingFile(_, Some(count)) => [
+        session::Progress::ReadingFile(_, Some(count))
+        | session::Progress::CheckingChip(Some(count)) => [
             count.number,
             count.total,
             count.bytes_read,

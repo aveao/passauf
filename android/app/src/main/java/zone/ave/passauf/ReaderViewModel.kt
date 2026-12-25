@@ -146,15 +146,23 @@ sealed interface ReadState {
         val fileLength: Int = 0,
         /** How the session was set up, PACE or BAC, or null until it has been. */
         val method: String? = null,
+        /** The step the read had got to before this, which it does not go back from. */
+        val reached: ReadStep = ReadStep.Connecting,
     ) : ReadState {
         val step: ReadStep
-            get() = when (stage) {
-                "connecting" -> ReadStep.Connecting
-                "checkingChip", "checking", "done" -> ReadStep.Checking
-                // Some files are read before there is a session, to find out how to set
-                // one up.
-                else -> if (method == null) ReadStep.SigningIn else ReadStep.ReadingFiles
-            }
+            get() = maxOf(
+                reached,
+                when (stage) {
+                    "connecting" -> ReadStep.Connecting
+                    // Some files are only handed over after a check of the chip.
+                    "checkingChip" ->
+                        if (files > 0) ReadStep.ReadingFiles else ReadStep.Checking
+                    "checking", "done" -> ReadStep.Checking
+                    // Some files are read before there is a session, to find out how to
+                    // set one up.
+                    else -> if (method == null) ReadStep.SigningIn else ReadStep.ReadingFiles
+                },
+            )
 
         /**
          * How far along the data groups are, from nothing to one.
@@ -166,6 +174,9 @@ sealed interface ReadState {
             get() {
                 if (files == 0) {
                     return 0f
+                }
+                if (stage == "checkingChip") {
+                    return file.toFloat() / files
                 }
                 val ofThisFile = if (fileLength == 0) 0f else bytesRead.toFloat() / fileLength
                 return (file - 1 + ofThisFile) / files
@@ -545,8 +556,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             method = authenticationMethod(message)
                         }
                         if (isActive) {
+                            val before = _state.value as? ReadState.Reading
                             _state.value = ReadState.Reading(
                                 stage, message, file, files, bytesRead, fileLength, method,
+                                before?.step ?: ReadStep.Connecting,
                             )
                         }
                     },

@@ -165,7 +165,9 @@ private fun FileProgress(reading: ReadState.Reading) {
     // Always a line of text high, so that nothing moves when there is something to say.
     Row(Modifier.fillMaxWidth()) {
         Text(
-            if (reading.files > 0) {
+            if (reading.stage == "checkingChip" && reading.files > 0) {
+                reading.message
+            } else if (reading.files > 0) {
                 "${reading.message.removePrefix("Reading ")}, " +
                     "file ${reading.file} of ${reading.files}"
             } else {

@@ -57,7 +57,8 @@ object PassaufNative {
          *   readingFile, checkingChip, checking, done.
          * @param message the same thing in words, ready to show.
          * @param file which of the document's data groups is being read, from one, or
-         *   zero when the read is not on one of them.
+         *   zero when the read is not on one of them. While checkingChip, the last one
+         *   that was read if there are more to come, or zero.
          * @param files how many there are to read, or zero likewise.
          * @param bytesRead how much of that data group has arrived. Called again for the
          *   same one each time more of it does.

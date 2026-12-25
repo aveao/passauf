@@ -54,6 +54,20 @@ class ReadMomentTest {
         assertEquals("BAC", authenticationMethod("Authenticated with BAC"))
     }
 
+    /** Fingerprints can come after a check of the chip, and the bar and steps go on. */
+    @Test
+    fun a_check_between_files_does_not_start_over() {
+        val check = ReadState.Reading("checkingChip", "", 4, 5, method = "PACE")
+        assertEquals(ReadStep.ReadingFiles, check.step)
+        assertEquals(0.8f, check.fraction)
+        val next = ReadState.Reading("readingFile", "", 5, 5, method = "PACE", reached = check.step)
+        assertEquals(ReadStep.ReadingFiles, next.step)
+        assertEquals(0.8f, next.fraction)
+        // LDS2 files come after everything else, and are not counted.
+        val late = ReadState.Reading("readingFile", "", method = "PACE", reached = ReadStep.Checking)
+        assertEquals(ReadStep.Checking, late.step)
+    }
+
     @Test
     fun a_saved_read_is_not() {
         assertEquals(ReadMoment.Quiet, readMoment(ReadState.Reading("opening", "")))

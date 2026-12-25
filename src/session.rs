@@ -119,8 +119,11 @@ pub enum Progress {
     /// and EF.SOD, which come first, have been read. Sent again for the same file each
     /// time more of it arrives.
     ReadingFile(&'static str, Option<FileCount>),
-    /// Checking that the chip holds the private key for a key it published.
-    CheckingChip,
+    /// Checking that the chip holds the private key for a key it published, and showing it
+    /// the terminal's certificates if there are any.
+    ///
+    /// Has the count of the last file while there are more to read once this is done.
+    CheckingChip(Option<FileCount>),
     /// Holding the data groups against EF.SOD.
     Checking,
     Done,
@@ -144,7 +147,7 @@ impl fmt::Display for Progress {
             Progress::Authenticating => write!(f, "Authenticating"),
             Progress::Authenticated(method) => write!(f, "Authenticated with {}", method),
             Progress::ReadingFile(name, _) => write!(f, "Reading {}", name),
-            Progress::CheckingChip => write!(f, "Checking the chip"),
+            Progress::CheckingChip(_) => write!(f, "Checking the chip"),
             Progress::Checking => write!(f, "Checking data group hashes"),
             Progress::Done => write!(f, "Done"),
         };
@@ -956,7 +959,14 @@ where
                 && listed_tags.contains(&dg_info.tag)
         })
         .partition(|dg_info| waits(dg_info));
-    let total = to_read.len();
+    let total = to_read.len() + to_wait.len();
+    #[cfg(feature = "pace")]
+    let read_so_far = (!to_wait.is_empty()).then_some(FileCount {
+        number: to_read.len(),
+        total,
+        bytes_read: 0,
+        file_length: 0,
+    });
     for (index, dg_info) in to_read.into_iter().enumerate() {
         let count = FileCount {
             number: index + 1,
@@ -1087,7 +1097,7 @@ where
                     session_keys.terminal_key.is_some(),
                 )
         }) {
-            progress(Progress::CheckingChip);
+            progress(Progress::CheckingChip(read_so_far));
             session = select_application(smartcard, &mut sm, None, &mut warnings);
             if session == SessionAfter::Up {
                 if chip_authentication == ChipAuthentication::NotAttempted {
@@ -1127,7 +1137,7 @@ where
             ChipAuthentication::NotAttempted | ChipAuthentication::Incomplete
         );
         if unchecked && session != SessionAfter::Ended && lists_dg14 {
-            progress(Progress::CheckingChip);
+            progress(Progress::CheckingChip(read_so_far));
             let check = run_chip_authentication(
                 smartcard,
                 &mut sm,
@@ -1153,7 +1163,8 @@ where
                     &mut warnings,
                 );
             }
-            for dg_info in to_wait {
+            let first = total - to_wait.len() + 1;
+            for (index, dg_info) in to_wait.into_iter().enumerate() {
                 if session == SessionAfter::Ended {
                     let warning = format!(
                         "{} was not read, because the session with the document had ended.",
@@ -1163,12 +1174,18 @@ where
                     warnings.push(warning);
                     continue;
                 }
+                let count = FileCount {
+                    number: first + index,
+                    total,
+                    bytes_read: 0,
+                    file_length: 0,
+                };
+                progress(Progress::ReadingFile(dg_info.name, Some(count)));
                 let report = &mut |bytes_read, file_length| {
                     let count = FileCount {
-                        number: total,
-                        total,
                         bytes_read,
                         file_length,
+                        ..count
                     };
                     progress(Progress::ReadingFile(dg_info.name, Some(count)));
                 };
@@ -1205,7 +1222,7 @@ where
         // second because a long signature is the likelier of the two to be more than the
         // reader can carry.
         if lists_dg15 {
-            progress(Progress::CheckingChip);
+            progress(Progress::CheckingChip(None));
             active_authentication =
                 run_active_authentication(smartcard, &mut sm, session, &files, &mut warnings);
         }
@@ -3808,6 +3825,40 @@ mod chip_check_tests {
         return TerminalAuthentication::Passed {
             terminal: "UTIS00001".to_string(),
         };
+    }
+
+    /// The files that wait for the terminal are in the count from the start, and the
+    /// checks they wait for say how far it has got.
+    #[test]
+    fn progress_counts_the_files_that_wait_for_the_terminal() {
+        let (root, options) = issuer_and_terminal();
+        for document in [with_fingerprints(&root), with_master_file(&root)] {
+            let options = ReadOptions {
+                access_key: match document.pace {
+                    Some(_) => AccessKey::Can("123456".to_string()),
+                    None => options.access_key.clone(),
+                },
+                ..options.clone()
+            };
+            let (mut card, _document) = document.present();
+            let mut stages = Vec::new();
+            read_document(&mut card, &options, &mut |stage| match stage {
+                Progress::ReadingFile(name, Some(count)) if count.file_length == 0 => {
+                    stages.push((name, count.number, count.total));
+                }
+                Progress::CheckingChip(count) => {
+                    let count = count.expect("There is a file left to read");
+                    stages.push(("check", count.number, count.total));
+                }
+                _ => {}
+            })
+            .unwrap();
+            stages.dedup();
+            assert_eq!(
+                stages,
+                [("EF.DG14", 1, 2), ("check", 1, 2), ("EF.DG3", 2, 2)]
+            );
+        }
     }
 
     #[test]
