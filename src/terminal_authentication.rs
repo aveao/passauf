@@ -262,6 +262,10 @@ impl PrivateKey {
     /// Read an unencrypted key: PKCS #8, or the older forms for one algorithm each.
     fn parse(contents: &[u8]) -> Result<PrivateKey, String> {
         const UNREADABLE: &str = "it is not a private key passauf can read";
+        // What a copy that went wrong can leave behind: the right size, and no contents.
+        if contents.iter().all(|byte| *byte == 0) {
+            return Err("its file is blank, so it may not have been copied properly".to_string());
+        }
         let der = from_pem(contents).unwrap_or_else(|| contents.to_vec());
         let fields = helpers::parse_tlv(&der)
             .filter(|key| helpers::get_tlv_tag(key) == 0x30)
@@ -438,7 +442,8 @@ impl TerminalCredentials {
                 }
             }
         }
-        let key = PrivateKey::parse(key).map_err(|error| format!("of the key ({})", error))?;
+        let key =
+            PrivateKey::parse(key).map_err(|error| format!("the key does not work: {}", error))?;
         let terminal = certificates
             .iter()
             .position(|certificate| {
@@ -775,7 +780,12 @@ zT3SznGxe/GNCNxUWefV0BRa9+uLoN1rKsDTmIlmYuQSy6PjUkgOWJU=
         assert!(refusal(&[vec![0x30, 0x00]], &terminal.key_file()).contains("card verifiable"));
         assert!(refusal(&[vec![]], &terminal.key_file()).contains("card verifiable"));
         assert!(refusal(&[own.clone()], ENCRYPTED_KEY.as_bytes()).contains("encrypted"));
-        assert!(refusal(&[own], b"nonsense").contains("not a private key"));
+        assert!(refusal(&[own.clone()], &[0; 138]).contains("file is blank"));
+        assert!(refusal(&[own.clone()], &[]).contains("file is blank"));
+        assert_eq!(
+            refusal(&[own], b"nonsense"),
+            "the key does not work: it is not a private key passauf can read"
+        );
     }
 
     #[test]
